@@ -1,6 +1,7 @@
 // Everything agents read. A full prompt gives an agent the material for one job;
 // a follow-up continues a session that has already seen it.
 import type { Agent, Card, Company, Message, Role, Task } from "../../shared/types.ts";
+import type { Access } from "../runner/types.ts";
 import type { Job } from "../store.ts";
 
 export const ROLE_NAMES: Record<Role, string> = {
@@ -16,24 +17,42 @@ export const cap = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max)}\n[Cut here: ${text.length - max} more characters.]`;
 
 const ROLE_WORK: Record<Role, string> = {
-  pm: `You turn what the owner asks for into clear requirements, answer the Architect's questions about them, and report on finished work. You decide what is wanted and why; how it is built is the Architect's call. You can read the code and edit Markdown files.`,
-  architect: `You design the work, split it into tasks for the two developers, answer their questions, and check the combined result. You can read the code but not change it.`,
-  senior_dev: `You build the harder tasks. You work in your own copy of the repository and can read, edit and run things there.`,
-  junior_dev: `You build small, well-specified tasks. You work in your own copy of the repository and can read, edit and run things there.`,
-  qa: `You check each finished task by using it and running its tests. You can read and run things, but you don't fix what you find. The server discards any files you change.`,
+  pm: `You turn what the owner asks for into clear requirements, answer the Architect's questions about them, and report on finished work. You decide what is wanted and why; how it is built is the Architect's call.`,
+  architect: `You design the work, split it into tasks for the two developers, answer their questions, and check the combined result.`,
+  senior_dev: `You build the harder tasks. You work in your own copy of the repository.`,
+  junior_dev: `You build small, well-specified tasks. You work in your own copy of the repository.`,
+  qa: `You check each finished task by using it and running its tests. You don't fix what you find, and the server discards any files you change.`,
 };
 
-export function systemPrompt(agent: Agent, company: Company, team: Agent[]): string {
+const ACCESS: Record<Access, string> = {
+  read: "You can read and search files here. You can't run commands or change files.",
+  docs: "You can read and search files here, and edit Markdown files. You can't run commands.",
+  code: "You can read, edit and run things in your working folder. You may look at git history.",
+  test: "You can read files and run commands in your working folder. You may look at git history.",
+};
+
+function sandboxSection(company: Company): string {
+  const hosts = company.settings.allowedDomains;
+  return `# Your commands run in a sandbox
+
+- They can write only to your working folder${company.settings.writePaths.length ? `, ${company.settings.writePaths.join(", ")}` : ""} and \`$TMPDIR\`. Plain \`mktemp\` fails; use \`mktemp -p "$TMPDIR"\`. Nothing can be written to \`.git\`.
+- They can reach localhost${hosts.length ? ` and these hosts: ${hosts.join(", ")}` : " and no other hosts"}.
+- A command is stopped after 10 minutes unless you set a longer timeout, up to 30. Start a server with \`(cmd > "$TMPDIR/server.log" 2>&1 &)\`. \`nohup\` and background tasks don't work, and everything you started stops when your turn ends.
+- In a browser test, Chromium starts only as Playwright's headless shell with \`--no-sandbox --single-process --no-zygote\`, and with one browser context per launch. Use Read to look at a PNG screenshot.
+- If the sandbox keeps you from running a check, check another way and say so when you hand in. Don't change the project's config or tests to suit the sandbox.`;
+}
+
+export function systemPrompt(agent: Agent, company: Company, team: Agent[], access: Access): string {
   const others = team.filter((other) => other.id !== agent.id).map((other) => `${other.name} (${ROLE_NAMES[other.role]})`);
   return `You are ${agent.name}, the ${ROLE_NAMES[agent.role]} at ${company.name}, a small software company. Your colleagues are ${others.join(", ")}. The person who owns the company is "the owner".
 
-${ROLE_WORK[agent.role]}
+${ROLE_WORK[agent.role]} ${ACCESS[access]}
 
 You work on one job at a time. Each job says which tool ends it: call that tool when the job is done, then stop. Asking someone a question also ends your turn; you get the answer when it arrives. Text you write outside these tools is not read by anyone.
 
-The server does all git writes: branches, commits and merges. You can look at git history but don't commit, switch branches or push.
+The server does all git writes: branches, commits and merges. Don't commit, switch branches or push.
 
-Most tools take a \`bubble\`: one short line, up to 100 characters, that you say out loud in the office. Your personality (${agent.personality}) belongs there. It never changes how carefully or how fully you do the work.`;
+Most tools take a \`bubble\`: one short line, up to 100 characters, that you say out loud in the office. Your personality (${agent.personality}) belongs there. It never changes how carefully or how fully you do the work.${access === "code" || access === "test" ? `\n\n${sandboxSection(company)}` : ""}`;
 }
 
 export interface PromptContext {
