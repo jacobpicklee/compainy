@@ -1,5 +1,5 @@
 // Helpers for the tests: a real store, a real git repository and a fake runner, all in temp folders.
-import { mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -106,7 +106,8 @@ export class World {
   }
   async destroy() {
     await this.crash();
-    await rm(this.root, { recursive: true, force: true });
+    // Removed worktrees may still be being deleted in the background, which makes rm miss a folder.
+    while (existsSync(this.root)) await rm(this.root, { recursive: true, force: true });
   }
 
   add(title: string): Card {
