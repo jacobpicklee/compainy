@@ -647,16 +647,15 @@ test("cards start from and merge into the chosen branch, which is fixed while on
   await expect(change("nope")).rejects.toThrow('no branch "nope"');
 
   // A message made this card's branch while the company still worked from main.
-  await world.engine.updateCompany(world.company.id, { paused: true });
+  // Another card keeps the PM busy meanwhile, so this one waits in the inbox.
+  world.script = (request) => (isTurn(request, "submit_requirements") ? untilAborted(request) : undefined);
+  const first = world.add("Slow");
   const { id } = world.add("Add a thing");
-  world.script = (request) => {
-    // Keep the PM busy with the message, so the card waits in the inbox.
-    if (!isTurn(request, "reply")) return;
-    return call(request, "reply", { message: "m", bubble: "b" }).then(() => world.engine.updateCompany(world.company.id, { paused: true })).then(() => ok());
-  };
-  world.engine.sendMessage(id, { to: world.agent("pm").id, body: "Hello?" });
-  await world.engine.updateCompany(world.company.id, { paused: false });
-  await until("the PM replied", () => world.card(id).branch && world.store.cardMessages(id).length === 2 && !world.engine.running.size);
+  world.engine.sendMessage(id, { to: world.agent("architect").id, body: "Hello?" });
+  await until("the Architect replied", () => world.card(id).branch && world.store.cardMessages(id).length === 2 && world.engine.running.size === 1);
+  await world.engine.updateCompany(world.company.id, { paused: true });
+  await world.engine.cancel(first.id);
+  world.script = () => undefined;
   expect(world.card(id).column).toBe("inbox");
   expect((await change("chat")).defaultBranch).toBe("chat");
   await world.engine.updateCompany(world.company.id, { paused: false });
@@ -684,4 +683,111 @@ test("prompts carry AGENTS.md and CLAUDE.md, once when they are the same", async
   const { prompt } = world.requests[0]!;
   expect(prompt.split("Always commit and push your work.")).toHaveLength(2);
   expect(prompt.indexOf("the company's way wins")).toBeLessThan(prompt.indexOf("Always commit"));
+});
+
+// ---- Talking with the Project Manager ----------------------------------------
+
+const answersTo = (id: string) => world.store.recentMessages(world.company.id, 500).filter((message) => message.replyTo === id);
+
+test("the PM adds a card when the owner asks for something, also while paused and busy", async () => {
+  await create();
+  world.script = (request) => (isTurn(request, "submit_requirements") ? untilAborted(request) : undefined);
+  await world.inColumn(world.add("Slow").id, "pm_review");
+  await until("the PM is at work", () => world.engine.isBusy(world.agent("pm").id));
+  await world.engine.updateCompany(world.company.id, { paused: true });
+
+  const sent = world.engine.tell(world.company.id, "I want something new [card]");
+  const reply = await until("the PM answered", () => answersTo(sent.id)[0]);
+  expect(reply).toMatchObject({ from: world.agent("pm").id, to: "user", kind: "answer", cardId: null });
+  expect(world.store.cards(world.company.id).map(({ title }) => title)).toEqual(["Slow", "Something the owner said"]);
+  const request = world.requests.findLast((other) => isTurn(other, "create_card"))!;
+  expect(request.prompt).toContain('Card 1, "Slow": pm review');
+  expect(request.prompt).toContain("The company is paused");
+  // The work on the card went on next to it.
+  expect(world.engine.isBusy(world.agent("pm").id)).toBe(true);
+
+  const next = world.engine.tell(world.company.id, "Thanks");
+  await until("the PM answered again", () => answersTo(next.id)[0]);
+  expect(world.requests.at(-1)!.prompt).toContain("You: It's on the board.");
+});
+
+test("the PM passes on answers, changes, retries and cancellations, and can't approve", async () => {
+  await create();
+  const reply = { message: "Done.", bubble: "b" };
+  const acts = async (name: string, input: Record<string, unknown>) => {
+    world.script = (request) => (isTurn(request, "create_card") ? call(request, name, input).then(() => call(request, "reply", reply)).then(() => ok()) : undefined);
+    const sent = world.engine.tell(world.company.id, "Do it");
+    await until(`${name} was answered`, () => answersTo(sent.id)[0]);
+  };
+  const { id } = world.add("Add a thing [ask]");
+  await world.needs(id, "question");
+  await acts("answer_question", { card: 1, answer: "Only signed-in people" });
+  await world.needs(id, "approval");
+  expect(world.requests.some((request) => isTurn(request, "submit_requirements") && request.prompt.includes("Only signed-in people"))).toBe(true);
+  expect(world.requests.findLast((request) => isTurn(request, "create_card"))!.tools.map(({ name }) => name)).not.toContain("approve");
+  await acts("request_changes", { card: 1, changes: "Make it blue" });
+  await world.needs(id, "approval");
+  expect(world.requests.some((request) => isTurn(request, "submit_design") && request.prompt.includes("Make it blue"))).toBe(true);
+  await acts("cancel_card", { card: 1 });
+  expect(world.card(id).column).toBe("cancelled");
+  await world.quiet();
+  expect(await branches()).toBe("main");
+  expect((await ownerGit(world.repo, "worktree", "list")).split("\n")).toHaveLength(1);
+});
+
+test("a message about a card is answered with its branch at hand, and the PM remembers it for the report", async () => {
+  await create();
+  let seen = false;
+  world.script = (request) => {
+    if (isTurn(request, "create_card")) seen = existsSync(join(request.cwd, "fake-work"));
+    return undefined;
+  };
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "approval");
+  const sent = world.engine.sendMessage(id, { to: world.agent("pm").id, body: "Mention the colour" });
+  expect(await until("the PM answered", () => answersTo(sent.id)[0])).toMatchObject({ cardId: id });
+  expect(seen).toBe(true);
+  world.engine.requestChanges(id, "Make it blue");
+  await world.needs(id, "approval");
+  expect(world.requests.findLast((request) => isTurn(request, "submit_report"))!.prompt).toContain("The owner: Mention the colour");
+});
+
+test("an answer survives a restart and a crash, and nothing is done twice", async () => {
+  await create();
+  let turns = 0;
+  world.script = (request) => {
+    if (!isTurn(request, "create_card")) return;
+    if (++turns > 1) return;
+    return (async () => {
+      await call(request, "create_card", { title: "Once", body: "b" });
+      return untilAborted(request);
+    })();
+  };
+  const sent = world.engine.tell(world.company.id, "Build it");
+  await until("the card is there", () => world.store.cards(world.company.id).length);
+  await world.restart();
+  await until("the PM answered", () => answersTo(sent.id)[0]);
+  const request = world.requests.findLast((other) => isTurn(other, "create_card"))!;
+  expect(request.prompt).toContain('Added card 1, "Once".');
+  expect(world.store.cards(world.company.id)).toHaveLength(1);
+
+  // Twice without success ends in an explanation, and the next message gets a new try.
+  world.script = (other) => (isTurn(other, "create_card") ? Promise.resolve(ok("error")) : undefined);
+  const lost = world.engine.tell(world.company.id, "Hello?");
+  expect(await until("somebody explained", () => answersTo(lost.id)[0])).toMatchObject({ from: "system", body: expect.stringContaining("It broke.") });
+  world.script = (other) => (isTurn(other, "create_card") ? Promise.resolve({ ...ok(), finalText: "Just words" }) : undefined);
+  const again = world.engine.tell(world.company.id, "Hello again?");
+  expect((await until("the PM answered", () => answersTo(again.id)[0])).body).toBe("Just words");
+});
+
+test("the PM can't answer once the budget is used up, and says why", async () => {
+  await create();
+  await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 0 } });
+  const sent = world.engine.tell(world.company.id, "Hi");
+  await Bun.sleep(100);
+  expect(answersTo(sent.id)).toEqual([]);
+  expect(world.engine.silence(world.company.id)).toContain("budget");
+  await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 5 } });
+  expect(world.engine.silence(world.company.id)).toBeNull();
+  await until("the PM answered", () => answersTo(sent.id)[0]);
 });

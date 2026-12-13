@@ -206,7 +206,7 @@ export interface Turn {
   agentId: string;
   cardId: string | null;
   taskId: string | null;
-  /** The kind of job, e.g. "pm.review", or "decorate" for a designer. */
+  /** The kind of job, e.g. "pm.review", "chat" for the PM talking with the owner, or "decorate" for a designer. */
   job: string;
   startedAt: number;
   endedAt: number | null;
@@ -333,6 +333,11 @@ export interface UpdateAgentRequest {
 /** POST /api/companies/:id/cards -> Card */
 export interface CreateCardRequest {
   title: string;
+  body: string;
+}
+
+/** POST /api/companies/:id/messages -> Message. Says something to the Project Manager that isn't about one card. */
+export interface TellRequest {
   body: string;
 }
 

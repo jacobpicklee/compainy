@@ -25,8 +25,12 @@ function colourOf(key: string, paint: Paint): string | null {
   return colour === undefined || colour === "transparent" ? null : colour;
 }
 
+let newCanvas = () => document.createElement("canvas");
+/** For drawing outside a browser. See server/discord/face.ts. */
+export const drawOn = (make: typeof newCanvas) => void (newCanvas = make);
+
 export function blank(w: number, h: number): [Picture, CanvasRenderingContext2D] {
-  const canvas = document.createElement("canvas");
+  const canvas = newCanvas();
   canvas.width = w;
   canvas.height = h;
   return [canvas, canvas.getContext("2d")!];

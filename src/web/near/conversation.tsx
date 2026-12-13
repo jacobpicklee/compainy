@@ -28,7 +28,7 @@ export function Conversation({ card, messages, state }: { card: Card; messages: 
 
 const LONG = 600;
 
-function MessageItem({ message, state }: { message: Message; state: CompanyState }) {
+export function MessageItem({ message, state }: { message: Message; state: CompanyState }) {
   const long = message.body.length > LONG;
   const [all, setAll] = useState(false);
   const task = message.taskId ? state.tasks[message.taskId] : undefined;

@@ -28,6 +28,7 @@ import { messageOf, Refusal } from "../errors.ts";
 import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
 import type { Access, AgentRunner, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
 import type { Job, Store } from "../store.ts";
+import { chatDue, recoverChat, say, startChat } from "./chat.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
 import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
@@ -37,6 +38,9 @@ import { toolsFor } from "./tools.ts";
 import { finishJob } from "./workflow.ts";
 
 const MINUTE = 60_000;
+
+/** What a card that waits for approval says when there is nothing special about it. */
+export const WORK_IS_FINISHED = "The work is finished. Approve it, or ask for changes.";
 
 interface Limit extends UsageLimit {
   at: number;
@@ -49,6 +53,8 @@ export interface Run {
   cardId: string;
   /** Null when only the last step of a job is being finished, with no agent involved. */
   turnId: string | null;
+  /** Takes no place among the turns that may run at once. */
+  beside?: boolean;
   cwd: string | null;
   abort: AbortController;
   lastSign: number;
@@ -141,6 +147,7 @@ export class Engine {
     for (const company of store.companies()) {
       await this.clearStaleLocks(company);
       await recoverDesigner(this, company);
+      await this.recoverChat(company);
     }
     this.started = true;
     store.onCommit((events) => {
@@ -162,6 +169,14 @@ export class Engine {
       this.inBackground(repo.emptyTrash());
     } catch (error) {
       console.warn(`Couldn't check ${company.repoPath}:`, messageOf(error));
+    }
+  }
+
+  private async recoverChat(company: Company) {
+    try {
+      await recoverChat(this, company.id);
+    } catch (error) {
+      console.warn(`Couldn't tidy up in ${company.repoPath}:`, messageOf(error));
     }
   }
 
@@ -345,11 +360,26 @@ export class Engine {
       if (agent.role !== "pm" && agent.role !== "architect") {
         throw new Refusal("You can write to the Project Manager or the Architect. They pass things on.", 400);
       }
+      // The PM can do something about it, whatever it is.
+      if (agent.role === "pm") return say(this, card.companyId, cardId, input.body);
       const message = newMessage({ ...fields, to: agent.id, kind: "chat" });
       this.store.putMessage(message);
       this.enqueue({ kind: "answer", agentId: agent.id, cardId, data: { messageId: message.id } });
       return message;
     });
+  }
+
+  /** Says something to the PM that isn't about a card. */
+  tell(companyId: string, body: string): Message {
+    return say(this, companyId, null, body);
+  }
+
+  /** Why the PM can't answer the owner now, or null. */
+  silence(companyId: string): string | null {
+    const company = this.company(companyId);
+    const pause = this.usagePause();
+    if (pause) return pause.reason;
+    return this.isOverBudget(company) ? `Today's budget of $${company.settings.dailyBudgetUsd} is used up.` : null;
   }
 
   async approve(cardId: string): Promise<Card> {
@@ -564,7 +594,7 @@ export class Engine {
   status(): EngineStatus {
     return {
       fake: this.fake,
-      runningTurns: this.turnsRunning(),
+      runningTurns: [...this.running.values()].filter((run) => run.turnId).length,
       queuedJobs: this.store.jobs("queued").length + this.store.companies().filter((company) => company.decorating?.state === "queued").length,
       settings: this.settings(),
       usagePause: this.usagePause(),
@@ -583,7 +613,7 @@ export class Engine {
     return this.todayUsd(company.id) >= company.settings.dailyBudgetUsd;
   }
 
-  private todayUsd(companyId: string): number {
+  todayUsd(companyId: string): number {
     return this.store.usdSince(companyId, new Date().setHours(0, 0, 0, 0));
   }
 
@@ -707,7 +737,7 @@ export class Engine {
     }
     if (card.column === "approval") {
       const note = this.store.get<string>(`note:${card.id}`);
-      return { reason: "approval", text: note ?? "The work is finished. Approve it, or ask for changes.", messageId: null };
+      return { reason: "approval", text: note ?? WORK_IS_FINISHED, messageId: null };
     }
     if (budgetHold) {
       const { settings } = this.company(card.companyId);
@@ -749,7 +779,7 @@ export class Engine {
   }
 
   private turnsRunning(): number {
-    return [...this.running.values()].filter((run) => run.turnId).length;
+    return [...this.running.values()].filter((run) => run.turnId && !run.beside).length;
   }
 
   private tick() {
@@ -765,6 +795,9 @@ export class Engine {
       const overBudget = this.isOverBudget(company);
       if (overBudget) wake.push(new Date().setHours(24, 0, 0, 0));
       this.showBudgetHold(company, overBudget);
+      const due = overBudget || pause ? null : chatDue(this, company.id);
+      if (due !== null && due > now) wake.push(due);
+      else if (due !== null) startChat(this, company);
       if (company.paused || overBudget || pause) continue;
       mayStart.add(company.id);
       this.startNextCard(company);
@@ -1067,7 +1100,7 @@ export class Engine {
   }
 
   /** What an agent shows while it isn't working. */
-  private rest(agentId: string) {
+  rest(agentId: string) {
     const { store } = this;
     const job = store.jobs("waiting").find((waiting) => waiting.agentId === agentId);
     const question = job?.waitingOn ? store.message(job.waitingOn) : null;
@@ -1108,7 +1141,7 @@ export class Engine {
       card = store.updateCard(card.id, { branch: await repo.freeBranch(`compainy/card-${card.number}`) });
     }
     await this.worktree(run, path, card.branch!, company.defaultBranch, [company.repoPath]);
-    // Nothing has been built yet. A message to the PM may have made the branch long ago, from an older state.
+    // Nothing has been built yet. A message to the Architect may have made the branch long ago, from an older state.
     if (job.kind === "pm.review") await repo.restart(path, company.defaultBranch);
     if (!job.taskId || !["dev.work", "dev.fix", "qa.test"].includes(job.kind)) return { cwd: path, conflicts: [] };
 

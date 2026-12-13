@@ -325,6 +325,17 @@ export class Store {
   recentMessages(companyId: string, limit: number) {
     return this.messageTable.where("companyId = ? ORDER BY n DESC LIMIT ?", companyId, limit).reverse();
   }
+  /** What the owner and this agent last said to each other about a card, or about none. */
+  talk(companyId: string, cardId: string | null, agentId: string, limit: number) {
+    return this.messageTable
+      .where(
+        `companyId = ?1 AND cardId IS ?2
+          AND ((json_extract(data, '$.from') = 'user' AND json_extract(data, '$.to') = ?3) OR (json_extract(data, '$.from') = ?3 AND json_extract(data, '$.to') = 'user'))
+          ORDER BY n DESC LIMIT ?4`,
+        companyId, cardId, agentId, limit,
+      )
+      .reverse();
+  }
   putMessage(message: Message) {
     this.tx(() => {
       this.messageTable.put(message);

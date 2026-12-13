@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { keyLink, localAddress } from "../shared/auth.ts";
+import { startDiscord } from "./discord/index.ts";
 import { Engine } from "./engine/index.ts";
 import { messageOf } from "./errors.ts";
 import { checkGitVersion } from "./git.ts";
@@ -58,8 +59,11 @@ async function main(): Promise<() => Promise<void>> {
     if (list.length) console.log(`On your other devices, over Tailscale:\n\n  ${list.map((address) => keyLink(address, key)).join("\n  ")}\n`);
   });
 
+  const stopDiscord = startDiscord(engine, home);
+
   return async () => {
     noteStopped(home);
+    await stopDiscord();
     // The agents first: one that was still running could take the port and be handed the key.
     await engine.stop();
     await server.stop(true);

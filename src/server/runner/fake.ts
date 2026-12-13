@@ -8,6 +8,7 @@
 //   [fail-qa-forever]  QA fails every time: the Architect rewrites the task, then the owner is asked
 //   [add-task]         the Architect adds a task at sign-off
 //   [limit]            the PM's first turn hits a plan limit that resets after 10 seconds
+//   [card]             said to the PM: they add a card
 //   [conflict]         both developers change the same line, so the second merge conflicts
 //   [silent]           developers end their turns without handing anything in
 //   [error]            developers' turns crash. In a wish for the office, the designer's do
@@ -194,6 +195,10 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
 
   if (tool("reply")) {
     await step("reading", "Looking it up");
+    if (tool("create_card") && has("card")) {
+      await call("create_card", { title: "Something the owner said", body: "They want it soon." });
+      return call("reply", { message: "It's on the board.", bubble: "One card, coming up!" });
+    }
     return call("reply", { message: "Yes, go with the simplest version.", bubble: "Good question!" });
   }
   if (tool("submit_theme")) {
