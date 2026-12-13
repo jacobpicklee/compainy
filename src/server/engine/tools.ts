@@ -9,6 +9,9 @@ import { type Engine, newMessage, type Run } from "./index.ts";
 import { MAX_QUESTIONS, MAX_SIGN_OFF_ROUNDS } from "./limits.ts";
 
 
+/** Nobody sees what an agent writes after its last tool call, so a summary there is wasted. */
+const STOP = "Stop here. Nothing you write now is read, so answer only \"Done\".";
+
 const text = (max: number) => z.string().trim().min(1).max(max);
 const bubble = text(300).describe("One short in-character line for the office, up to 100 characters.");
 
@@ -101,7 +104,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
     record({ type: "asked", messageId: question.id }, { waitingOn: question.id });
     if (to === "user") engine.refreshNeedsYou(start.cardId);
     else engine.enqueue({ kind: "answer", agentId: to, cardId: start.cardId, taskId: start.taskId, data: { messageId: question.id } });
-    return "Your question has been sent. End your turn now; you'll carry on when the answer arrives.";
+    return `Your question has been sent. You'll carry on when the answer arrives. ${STOP}`;
   };
 
   const createTasks = (inputs: TaskInput[]): Task[] => {
@@ -149,7 +152,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
 
   const handOver = (tasks: Task[], line: string) => {
     tasks.forEach((task, i) =>
-      say(task.assigneeId, "handoff", `**Task ${task.number}: ${task.title}**\n\n${task.description}`, i === 0 ? line : `Task ${task.number} is yours too.`, task.id),
+      say(task.assigneeId, "handoff", `**Task ${task.number}: ${task.title}**\n\n${task.description}`, i === 0 ? line : `Task ${task.number} is for you.`, task.id),
     );
   };
 
@@ -162,7 +165,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         store.updateCard(start.cardId, { requirements: input.requirements });
         say(architect.id, "handoff", input.requirements, input.bubble);
         record({ type: "submitted" });
-        return "The requirements are with the Architect. End your turn now.";
+        return `The requirements are with the Architect. ${STOP}`;
       }),
     ),
 
@@ -179,7 +182,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         store.updateCard(start.cardId, { design: input.design });
         handOver(tasks, input.bubble);
         record({ type: "submitted" });
-        return `The design is stored with tasks ${tasks.map((task) => task.number).join(", ")}. End your turn now.`;
+        return `The design is stored with tasks ${tasks.map((task) => task.number).join(", ")}. ${STOP}`;
       }),
     ),
 
@@ -208,7 +211,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         }
         say(pm.id, "report", input.notes, input.bubble);
         record({ type: "submitted" });
-        return input.approved ? "Signed off. End your turn now." : "The new tasks are with the developers. End your turn now.";
+        return input.approved ? `Signed off. ${STOP}` : `The new tasks are with the developers. ${STOP}`;
       }),
     ),
 
@@ -236,7 +239,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         });
         say(assigneeId, "handoff", input.description, input.bubble);
         record({ type: "submitted" });
-        return "The task has been rewritten. End your turn now.";
+        return `The task has been rewritten. ${STOP}`;
       }),
     ),
 
@@ -263,7 +266,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
             store.updateTask(task.id, { summary: input.summary });
             say(qa.id, "handoff", input.summary, input.bubble);
             record({ type: "submitted" });
-            return "Your work is committed and on its way to QA. End your turn now.";
+            return `Your work is committed and on its way to QA. ${STOP}`;
           });
         }),
     ),
@@ -276,7 +279,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         const task = store.updateTask(start.taskId!, { qaReport: input.report });
         say(task.assigneeId, "report", input.report, input.bubble);
         record({ type: "qa", passed: input.passed });
-        return "Your verdict is recorded. End your turn now.";
+        return `Your verdict is recorded. ${STOP}`;
       }),
     ),
 
@@ -298,7 +301,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
             store.updateCard(start.cardId, { report: input.report });
             say("user", "report", input.report, input.bubble);
             record({ type: "submitted" });
-            return "The report is with the owner. End your turn now.";
+            return `The report is with the owner. ${STOP}`;
           });
         }),
     ),
@@ -313,7 +316,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         if (original.kind === "question") engine.answer(original, newMessage({ ...fields, kind: "answer" }));
         else store.putMessage(newMessage({ ...fields, kind: "answer", replyTo: original.id }));
         record({ type: "submitted" });
-        return "Your answer has been sent. End your turn now.";
+        return `Your answer has been sent. ${STOP}`;
       }),
     ),
 

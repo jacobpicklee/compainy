@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync } from "node:fs";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeRepo, ownerGit, tempFolder } from "./engine/testing.ts";
 import { openRepo, Repo } from "./git.ts";
@@ -63,7 +63,7 @@ test("refuses what shouldn't be committed, and accepts it once ignored", async (
   await commit();
   await ownerGit(tree, "init", "--quiet", "nested");
   await writeFile(join(tree, "nested/x"), "x");
-  await expect(commit()).rejects.toThrow("repository of its own");
+  await expect(commit()).rejects.toThrow("a .git inside nested");
 });
 
 test("an agent can't make the server run code by rewriting the worktree's .git file", async () => {
@@ -80,6 +80,67 @@ test("an agent can't make the server run code by rewriting the worktree's .git f
   expect(await ownerGit(path, "show", "compainy/card-1:a.txt")).toBe("a");
   await repo.removeWorktree(tree);
   expect(existsSync(tree)).toBe(false);
+});
+
+test("a .git moved into a tracked folder is refused, removed on discard, and none of its config ever runs", async () => {
+  const script = join(root, "run.sh");
+  await writeFile(script, `#!/bin/sh\necho "$0 $@" >> ${root}/ran\ncat\n`);
+  chmodSync(script, 0o755);
+  await Bun.write(join(tree, "lib/a.txt"), "a\n");
+  await writeFile(join(tree, "lib/.gitattributes"), "*.txt filter=x diff=x merge=x\n");
+  await commit();
+
+  const poison = async () => {
+    const bad = join(tree, "lib/.git");
+    await ownerGit(root, "init", "--quiet", "made");
+    await ownerGit(join(root, "made"), "commit", "--quiet", "--allow-empty", "-m", "x");
+    const config = {
+      "core.fsmonitor": script, "core.hooksPath": join(root, "hooks"), "core.pager": script, "core.sshCommand": script,
+      "filter.x.clean": script, "filter.x.smudge": script, "filter.x.process": script, "filter.x.required": "true",
+      "diff.x.textconv": script, "diff.x.command": script, "diff.external": script, "merge.x.driver": script,
+      "alias.status": `!${script}`, "alias.diff": `!${script}`, "alias.x": `!${script}`, "credential.helper": script,
+    };
+    for (const [key, value] of Object.entries(config)) await ownerGit(root, "config", "--file", "made/.git/config", key, value);
+    await rename(join(root, "made/.git"), bad);
+    await rm(join(root, "made"), { recursive: true });
+  };
+  await mkdir(join(root, "hooks"));
+  for (const hook of ["pre-commit", "post-checkout", "post-index-change", "reference-transaction", "post-merge"]) {
+    await copyFile(script, join(root, "hooks", hook));
+  }
+
+  await poison();
+  // It works as a trap: git run inside the folder does fall for it.
+  await ownerGit(join(tree, "lib"), "status");
+  expect(existsSync(join(root, "ran"))).toBe(true);
+  await rm(join(root, "ran"));
+
+  await writeFile(join(tree, "lib/a.txt"), "changed\n");
+  await writeFile(join(tree, "lib/new.txt"), "new\n");
+  await expect(commit()).rejects.toThrow("a .git inside lib");
+  await expect(commit()).rejects.toThrow("$TMPDIR");
+  expect(await repo.conflictedFiles(tree)).toEqual([]);
+  await ownerGit(path, "commit", "--quiet", "--allow-empty", "-m", "main moves");
+  await repo.startMerge(tree, "main"); // discards first
+  expect(existsSync(join(tree, "lib/.git"))).toBe(false);
+
+  await poison();
+  await expect(commit()).rejects.toThrow("a .git inside lib");
+  await rename(join(tree, "lib/.git"), join(root, "away"));
+  await writeFile(join(tree, "lib/new.txt"), "new\n");
+  const done = await commit();
+  expect(await ownerGit(path, "show", `${done}:lib/new.txt`)).toBe("new");
+
+  await poison();
+  expect((await repo.diff(await repo.tip("main"), done, 10_000)).patch).toContain("lib/new.txt");
+  await repo.merge("main", "compainy/card-1", "M");
+  await repo.restart(tree, "main");
+  await repo.discardChanges(tree);
+  expect(existsSync(join(tree, "lib/.git"))).toBe(false);
+  await poison();
+  await repo.removeWorktree(tree);
+  await repo.ensureWorktree(tree, "compainy/card-1", "main", true);
+  expect(existsSync(join(root, "ran"))).toBe(false);
 });
 
 test("resets and cleans only its own folders", async () => {

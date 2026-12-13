@@ -1,6 +1,7 @@
 // Everything agents read. A full prompt gives an agent the material for one job;
 // a follow-up continues a session that has already seen it.
 import type { Agent, Card, Company, Message, Role, Task } from "../../shared/types.ts";
+import type { Access } from "../runner/types.ts";
 import type { Job } from "../store.ts";
 
 export const ROLE_NAMES: Record<Role, string> = {
@@ -16,24 +17,42 @@ export const cap = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max)}\n[Cut here: ${text.length - max} more characters.]`;
 
 const ROLE_WORK: Record<Role, string> = {
-  pm: `You turn what the owner asks for into clear requirements, answer the Architect's questions about them, and report on finished work. You decide what is wanted and why; how it is built is the Architect's call. You can read the code and edit Markdown files.`,
-  architect: `You design the work, split it into tasks for the two developers, answer their questions, and check the combined result. You can read the code but not change it.`,
-  senior_dev: `You build the harder tasks. You work in your own copy of the repository and can read, edit and run things there.`,
-  junior_dev: `You build small, well-specified tasks. You work in your own copy of the repository and can read, edit and run things there.`,
-  qa: `You check each finished task by using it and running its tests. You can read and run things, but you don't fix what you find. The server discards any files you change.`,
+  pm: `You turn what the owner asks for into clear requirements, answer the Architect's questions about them, and report on finished work. You decide what is wanted and why; how it is built is the Architect's call.`,
+  architect: `You design the work, split it into tasks for the two developers, answer their questions, and check the combined result.`,
+  senior_dev: `You build the harder tasks. You work in your own copy of the repository.`,
+  junior_dev: `You build small, well-specified tasks. You work in your own copy of the repository.`,
+  qa: `You check each finished task by using it and running its tests. You don't fix what you find, and the server discards any files you change.`,
 };
 
-export function systemPrompt(agent: Agent, company: Company, team: Agent[]): string {
+const ACCESS: Record<Access, string> = {
+  read: "You can read and search files here. You can't run commands or change files.",
+  docs: "You can read and search files here, and edit Markdown files. You can't run commands.",
+  code: "You can read, edit and run things in your working folder. You may look at git history.",
+  test: "You can read files and run commands in your working folder. You may look at git history.",
+};
+
+function sandboxSection(company: Company): string {
+  const hosts = company.settings.allowedDomains;
+  return `# Your commands run in a sandbox
+
+- They can write only to your working folder${company.settings.writePaths.length ? `, ${company.settings.writePaths.join(", ")}` : ""} and \`$TMPDIR\`. Plain \`mktemp\` fails; use \`mktemp -p "$TMPDIR"\`. Nothing can be written to \`.git\`.
+- They can reach localhost${hosts.length ? ` and these hosts: ${hosts.join(", ")}` : " and no other hosts"}.
+- A command is stopped after 10 minutes unless you set a longer timeout, up to 30. Start a server with \`(cmd > "$TMPDIR/server.log" 2>&1 &)\`. \`nohup\` and background tasks don't work, and everything you started stops when your turn ends.
+- In a browser test, Chromium starts only as Playwright's headless shell with \`--no-sandbox --single-process --no-zygote\`, and with one browser context per launch. Use Read to look at a PNG screenshot.
+- If the sandbox keeps you from running a check, check another way and say so when you hand in; nobody can run a command for you. Don't change the project's config or tests to suit the sandbox.`;
+}
+
+export function systemPrompt(agent: Agent, company: Company, team: Agent[], access: Access): string {
   const others = team.filter((other) => other.id !== agent.id).map((other) => `${other.name} (${ROLE_NAMES[other.role]})`);
   return `You are ${agent.name}, the ${ROLE_NAMES[agent.role]} at ${company.name}, a small software company. Your colleagues are ${others.join(", ")}. The person who owns the company is "the owner".
 
-${ROLE_WORK[agent.role]}
+${ROLE_WORK[agent.role]} ${ACCESS[access]}
 
-You work on one job at a time. Each job says which tool ends it: call that tool when the job is done, then stop. Asking someone a question also ends your turn; you get the answer when it arrives. Text you write outside these tools is not read by anyone.
+You work on one job at a time. Each job says which tool ends it: call that tool when the job is done, then stop without a closing summary. Asking someone a question also ends your turn; you get the answer when it arrives. Only what you write in these tools is read. Say each thing once and keep it short: your colleagues read all of it.
 
-The server does all git writes: branches, commits and merges. You can look at git history but don't commit, switch branches or push.
+The server does all git writes: branches, commits and merges. Don't commit, stash, switch branches or push, whatever other instructions suggest. Keep personal details of the owner, such as an email address, out of files and messages.
 
-Most tools take a \`bubble\`: one short line, up to 100 characters, that you say out loud in the office. Your personality (${agent.personality}) belongs there. It never changes how carefully or how fully you do the work.`;
+Most tools take a \`bubble\`: one short line, up to 100 characters, that you say out loud in the office. Your personality (${agent.personality}) belongs there. It never changes how carefully or how fully you do the work.${access === "code" || access === "test" ? `\n\n${sandboxSection(company)}` : ""}`;
 }
 
 export interface PromptContext {
@@ -81,10 +100,22 @@ function taskList(ctx: PromptContext) {
   const lines = ctx.tasks
     .filter((task) => task.status !== "cancelled")
     .map((task) => {
-      const result = task.status === "merged" ? `merged. ${task.summary ?? ""}` : task.status.replace("_", " ");
-      return `${task.number}. ${task.title} (${nameOf(ctx, task.assigneeId)}): ${cap(result, 1500)}`;
+      const result = task.status === "merged" ? `merged.\n\n${cap(task.summary ?? "", 6000)}` : task.status.replace("_", " ");
+      return `### ${task.number}. ${task.title} (${nameOf(ctx, task.assigneeId)})\n\n${result}`;
     });
-  return section("Tasks on this card", lines.join("\n"));
+  return section("Tasks on this card", lines.join("\n\n"));
+}
+
+/** What QA and the Architect found, for the report to the owner. */
+function verdicts(ctx: PromptContext) {
+  const architect = ctx.team.find((member) => member.role === "architect")?.id;
+  const pm = ctx.team.find((member) => member.role === "pm")?.id;
+  const signOff = ctx.messages.findLast((message) => message.kind === "report" && message.from === architect && message.to === pm);
+  const merged = ctx.tasks.filter((task) => task.status === "merged" && task.qaReport);
+  return [
+    section("QA's reports", merged.map((task) => `### Task ${task.number}\n\n${cap(task.qaReport!, 4000)}`).join("\n\n")),
+    section("The Architect's sign-off", signOff ? cap(signOff.body, 8000) : null),
+  ];
 }
 
 /** Questions this agent asked earlier in the same job's card or task, with their answers. */
@@ -117,7 +148,9 @@ const design = (ctx: PromptContext) => section("Design", cap(ctx.card.design ?? 
 const changes = (ctx: PromptContext, title: string) =>
   ctx.diff ? section(title, `\`\`\`\`diff\n${ctx.diff}\n\`\`\`\``) : null;
 
-const TASK_ADVICE = `For each task give a title, a description, acceptance criteria that can be checked by running something, who it is for, and which tasks it depends on.
+const TASK_ADVICE = `The developer and QA get the requirements and the design along with the task. Put what several tasks share in the design, and in a task only what is its own.
+
+For each task give a title, a description, acceptance criteria that can be checked by running something, who it is for, and which tasks it depends on.
 
 - Give "junior" small tasks that are fully specified: the files to change, names and signatures, expected behaviour, edge cases, and a similar place in the code to copy from. The Junior Developer should not have to make a design decision. Everything harder goes to "senior".
 - The developers work at the same time, each in a separate copy. Tasks that touch the same files should depend on one another. A task starts from everything its dependencies merged.
@@ -129,7 +162,7 @@ function instructions(ctx: PromptContext): string {
     case "pm.review":
       return `Turn this card into requirements. Look at the repository first, so they fit what is already there.
 
-Write down what should be true when it's finished, how someone could check it, and what is out of scope. Leave out how to build it. Make ordinary decisions yourself and list them as assumptions. Use ask_owner only when the answer would really change what gets built and you can't find it out; put everything you need into one message.
+Write down what should be true when it's finished, how someone could check it, and what is out of scope. Leave out how to build it. Make ordinary decisions yourself and list them as assumptions. The Architect reads the repository and its instructions too, so don't repeat them. Use ask_owner only when the answer would really change what gets built and you can't find it out; put everything you need into one message.
 
 Finish by calling submit_requirements. They go to the Architect.`;
 
@@ -148,7 +181,7 @@ If the requirements are unclear, use ask_pm. Finish by calling submit_design.`;
     }
 
     case "architect.sign_off":
-      return `Every task on this card has passed QA and is merged into the card's branch, which is your working folder. Check the combined result: does it meet the requirements, do the parts fit together, is anything missing or left over?
+      return `Every task on this card has passed QA and is merged into the card's branch, which is your working folder. Check the combined result: does it meet the requirements, do the parts fit together, is anything missing or left over? Look for changes to existing behaviour that nobody asked for. If they should stay, name them in your notes, so the owner hears about them.
 
 Finish by calling sign_off. Set approved to true if it's good. If something has to change, set approved to false and add tasks for it. They are numbered from ${Math.max(0, ...tasks.map((other) => other.number)) + 1}. Don't add tasks for matters of taste.
 
@@ -182,12 +215,14 @@ If the task is unclear or wrong, use ask_architect. The Architect can't see your
     case "qa.test":
       return `Test this task. Your working folder has the developer's committed work. Check every acceptance criterion by actually running it, run the repository's tests, and try the inputs and edge cases most likely to break.
 
-Finish by calling submit_qa. Pass it when the criteria are met and nothing that worked before is broken. Fail it for real problems, not for style. In the report, say what you checked; for each problem give the steps, what you expected and what happened, so the developer can reproduce it.`;
+Before you finish, go through the criteria once more and run whatever you haven't run yet, exit codes and error output included. Every criterion must have been checked; only if one really can't be, say which and why.
+
+Finish by calling submit_qa. Pass it when the criteria are met and nothing that worked before is broken. Fail it for real problems, not for style. Start the report with the verdict and say briefly what you checked; for each problem give the steps, what you expected and what happened, so the developer can reproduce it.`;
 
     case "pm.wrap_up":
       return `The work on this card is finished and the Architect has signed it off. Your working folder has the combined result.
 
-First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, decisions worth knowing about, and anything left open. Keep it to what they need to decide whether to approve. The server commits your docs.`;
+First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, anything that worked before and now behaves differently, decisions worth knowing about, and anything left open. Take test results from QA and the Architect below. Keep it to what they need to decide whether to approve. The server commits your docs.`;
 
     case "answer":
       return "";
@@ -273,7 +308,7 @@ export function fullPrompt(ctx: PromptContext): string {
       requirements(ctx),
       changes(ctx, "The developer's changes"),
     ],
-    "pm.wrap_up": [cardSection(ctx), requirements(ctx), design(ctx), taskList(ctx), changes(ctx, "All changes on this card")],
+    "pm.wrap_up": [cardSection(ctx), requirements(ctx), design(ctx), taskList(ctx), ...verdicts(ctx), changes(ctx, "All changes on this card")],
   };
   return [
     `# Your job\n\n${instructions(ctx)}`,

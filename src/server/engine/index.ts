@@ -506,7 +506,16 @@ export class Engine {
 
   private noteLimit(limit: UsageLimit) {
     if (this.stopped) return;
-    this.store.set("limits", { ...this.limits(), [limit.type]: { ...limit, at: Date.now() } });
+    const limits = this.limits();
+    // A limit that hasn't reset is still the same window, so what was known about it stays known.
+    const known = limits[limit.type];
+    const merged: Limit = {
+      ...limit,
+      utilization: limit.utilization ?? known?.utilization ?? null,
+      resetsAt: limit.resetsAt ?? known?.resetsAt ?? null,
+      at: Date.now(),
+    };
+    this.store.set("limits", { ...limits, [limit.type]: merged });
     this.poke();
   }
 
@@ -901,7 +910,7 @@ export class Engine {
       role: agent.role,
       model: agent.model,
       effort: agent.effort,
-      systemPrompt: systemPrompt(agent, company, context.team),
+      systemPrompt: systemPrompt(agent, company, context.team, limits.access),
       prompt,
       cwd,
       resumeSessionId: session,
@@ -993,7 +1002,9 @@ export class Engine {
         default: {
           const why = result.error ?? (result.outcome === "aborted" ? "The agent stopped responding." : "Something went wrong.");
           // The old session may be what's broken, so the retry starts a new one with the whole job.
-          if (!heard) store.setSession(job.agentId, this.sessionScope(job), null);
+          // The runner gives no session back when it is gone or can't be used again.
+          const sessionGone = !heard || result.sessionId === null;
+          if (sessionGone) store.setSession(job.agentId, this.sessionScope(job), null);
           if (job.errors < 1) again({ errors: 1, notBefore: Date.now() + this.retryDelayMs, ...resend("The last turn was cut off by an error.") });
           else this.fail(job, `It went wrong twice. The last error: ${cap(why, 1000)}`);
         }
