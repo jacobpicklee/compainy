@@ -33,10 +33,11 @@ const ACCESS: Record<Access, string> = {
 
 function sandboxSection(company: Company): string {
   const hosts = company.settings.allowedDomains;
+  const ports = company.settings.localPorts ?? [];
   return `# Your commands run in a sandbox
 
 - They can write only to your working folder${company.settings.writePaths.length ? `, ${company.settings.writePaths.join(", ")}` : ""} and \`$TMPDIR\`. Plain \`mktemp\` fails; use \`mktemp -p "$TMPDIR"\`. Nothing can be written to \`.git\`.
-- They can reach localhost${hosts.length ? ` and these hosts: ${hosts.join(", ")}` : " and no other hosts"}.
+- They can reach ${hosts.length ? `these hosts: ${hosts.join(", ")}` : "no other hosts"}. On localhost they can reach servers you start in the same turn${ports.length ? `, and port${ports.length > 1 ? "s" : ""} ${ports.join(", ")}` : ""}, but nothing else that runs on this Mac. If a port is taken, use another one.
 - A command is stopped after 10 minutes unless you set a longer timeout, up to 30. Start a server with \`(cmd > "$TMPDIR/server.log" 2>&1 &)\`. \`nohup\` and background tasks don't work, and everything you started stops when your turn ends.
 - In a browser test, Chromium starts only as Playwright's headless shell with \`--no-sandbox --single-process --no-zygote\`, and with one browser context per launch. Use Read to look at a PNG screenshot.
 - If the sandbox keeps you from running a check, check another way and say so when you hand in; nobody can run a command for you. Don't change the project's config or tests to suit the sandbox.`;
