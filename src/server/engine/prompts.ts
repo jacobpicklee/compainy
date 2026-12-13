@@ -165,7 +165,7 @@ function instructions(ctx: PromptContext): string {
     case "pm.review":
       return `Turn this card into requirements. Look at the repository first, so they fit what is already there.
 
-Write down what should be true when it's finished, how someone could check it, and what is out of scope. Leave out how to build it. Make ordinary decisions yourself and list them as assumptions. The Architect reads the repository and its instructions too, so don't repeat them. Use ask_owner only when the answer would really change what gets built and you can't find it out; put everything you need into one message.
+Write down what should be true when it's finished, how someone could check it, and what is out of scope. Leave out how to build it. Make ordinary decisions yourself and list them as assumptions. An assumption fills a gap; it never settles for less than the owner asked for. If part of the request may not be possible, keep it as a requirement and say so, or use ask_owner. The Architect reads the repository and its instructions too, so don't repeat them. Use ask_owner only when the answer would really change what gets built and you can't find it out; put everything you need into one message.
 
 Finish by calling submit_requirements. They go to the Architect.`;
 
@@ -225,7 +225,7 @@ Finish by calling submit_qa. Pass it when the criteria are met and nothing that 
     case "pm.wrap_up":
       return `The work on this card is finished and the Architect has signed it off. Your working folder has the combined result.
 
-First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, anything that worked before and now behaves differently, decisions worth knowing about, and anything left open. Take test results from QA and the Architect below. Keep it to what they need to decide whether to approve. The server commits your docs.`;
+First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, anything that worked before and now behaves differently, decisions worth knowing about, and anything left open. Say plainly if something the owner asked for is missing or only partly there. Your team's assumptions are your team's: never write that the owner wanted or allowed something that isn't in the card or their messages. Take test results from QA and the Architect below. Keep it to what they need to decide whether to approve. The server commits your docs.`;
 
     case "answer":
       return "";
