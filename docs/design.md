@@ -2,9 +2,8 @@
 
 A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager, an Architect, two developers and
-a QA tester turn them into merged code. Later, a pixel-art office shows the
-agents at work. This document covers step 1: the whole workflow, with a plain
-board and activity feed.
+a QA tester turn them into merged code. The website is a pixel-art office building
+where you see them at work.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -14,8 +13,8 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
    whose turn it is. An agent changes the company only through the tools the
    engine gives it for that job.
 2. **Everything is an event.** Every change is stored and sent to the browser in
-   the same step. The board and the future office both draw from the event log,
-   so they can't show something that didn't happen.
+   the same step. The office draws from the event log,
+   so it can't show something that didn't happen.
 3. **Idle agents cost nothing.** An agent runs only when there is a job for it.
 4. **State survives a restart.** Nothing important lives only in memory.
 5. **Nobody loops forever.** Every back-and-forth has a limit that ends with the
@@ -31,7 +30,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
 | HTTP | `src/server/http.ts`, `main.ts` | API, WebSocket, serves the website |
-| Website | `src/web/` | React |
+| Website | `src/web/` | React. The drawing is in `office/`, what you hold close in `near/`, and everything without a page in `lib/` |
 
 Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
 `worktrees/<company id>/…`, the access key in `key`, and the running server's port in
@@ -123,6 +122,27 @@ session if they have one.
 QA keep one per task. Agents share knowledge through stored documents and the repo,
 never through each other's transcripts.
 
+## The office
+
+- **The address says where you are.** `/` is the street, `/companies/<id>` an office, and
+  anything after that is something held close over it: a card, the board, a person, the
+  computer. So links, reloading and the back button work. The lift's doors stay shut until
+  the next place has loaded.
+- **The room shows everything the owner needs.** There are no bars or counters around it.
+  `src/web/lib/room.ts` turns a company's state into the room: who does what, who stands at the
+  owner's desk, the cards on the wall and the papers in the tray. It's pure, and so is
+  `office/world.ts`, which knows who walks where.
+- **Who comes to the desk.** For a question, whoever asked it. For an approval, the PM. After a
+  failure, whoever couldn't finish, or else the PM. Somebody with several cards comes once. Three
+  can stand there, and the others wait at their own desk.
+- **What nobody comes to tell** hangs on a sign: a lost connection, a plan limit, the daily
+  limit, a designer at work. Screen readers hear it too.
+- **Messages become life.** A new message between colleagues with a `bubble` is a walk to the
+  other's desk, and one to the owner is a line of speech. Messages older than 30 seconds aren't
+  acted out.
+- **Pictures are canvases in the art's own pixels,** shown enlarged. Everything that does
+  something is a real button over its drawing, so keyboards and screen readers work.
+
 ## Git
 
 - The company owns one repo. The server does every git write; agents do none.
@@ -194,7 +214,7 @@ never through each other's transcripts.
   the owner's key: a random one in `key` in the data folder (mode 0600), as a bearer token
   on every API request and as a WebSocket subprotocol. The website's own files need no key
   and don't contain it. The owner gets it in a link's fragment, from the server's output or
-  `bun run open`. For other devices, Settings shows the link and a QR code, drawn in the
+  `bun run open`. For other devices, the front desk shows the link and a QR code, drawn in the
   page, once the owner asks for them. The page keeps it in localStorage, not in a cookie, because cookies are
   shared between ports. On the Mac the site always uses `127.0.0.1`: `localhost` can also mean `::1`,
   where another program could serve a page on the same port. This only holds while agents
@@ -203,5 +223,4 @@ never through each other's transcripts.
 
 ## Later
 
-Step 2: the office. Step 3: company directory, hiring, reports and budgets. Step 4:
-personality and polish.
+Hiring, reports and budgets across companies.

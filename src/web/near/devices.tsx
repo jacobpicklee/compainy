@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { encode } from "uqr";
-import { keyLink } from "../shared/auth.ts";
-import { access } from "./lib/access.ts";
-import { api } from "./lib/api.ts";
-import { Problem, useAction } from "./ui.tsx";
+import { keyLink } from "../../shared/auth.ts";
+import { access } from "../lib/access.ts";
+import { api } from "../lib/api.ts";
+import { Problem, useAction } from "../ui.tsx";
 
 /** Hands the sign-in link to a phone or another computer. Hidden until asked for, because the link is a password. */
 export function OtherDevices() {
@@ -13,7 +13,7 @@ export function OtherDevices() {
   const look = () => run(async () => setAddresses((await api.addresses()).addresses));
   const address = addresses?.[0];
   return (
-    <section className="box devices" aria-labelledby="devices">
+    <section className="devices" aria-labelledby="devices">
       <h3 id="devices">Open on another device</h3>
       <p>Use compAIny from your phone or another computer that's on your Tailscale network.</p>
       {address ? (
@@ -29,9 +29,9 @@ export function OtherDevices() {
       <Problem text={error} />
       <div className="buttons">
         {address ? (
-          <button type="button" onClick={() => setAddresses(null)}>Hide the link and code</button>
+          <button type="button" className="plain" onClick={() => setAddresses(null)}>Hide the link and code</button>
         ) : (
-          <button type="button" disabled={busy} onClick={look}>{busy ? "Looking…" : addresses ? "Look again" : "Show the link and code"}</button>
+          <button type="button" className="plain" disabled={busy} onClick={look}>{busy ? "Looking…" : addresses ? "Look again" : "Show the link and code"}</button>
         )}
       </div>
     </section>
@@ -60,7 +60,7 @@ function SignInLink({ link }: { link: string }) {
       <p>Or open this link on the other device:</p>
       <p><code ref={text} className="link-text">{link}</code></p>
       <div className="buttons">
-        <button type="button" className="primary" onClick={copy}>Copy link</button>
+        <button type="button" className="ink" onClick={copy}>Copy link</button>
         <span role="status" className="help">{copied === "yes" ? "Copied" : copied === "no" && "Couldn't copy it. The link is selected, so copy it yourself."}</span>
       </div>
     </div>

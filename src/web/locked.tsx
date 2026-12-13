@@ -8,7 +8,7 @@ const ON_THE_MAC = location.hostname === "127.0.0.1";
 
 export const useLocked = () => useSyncExternalStore(access.subscribe, access.isLocked);
 
-/** Covers the site while the key is missing or wrong. What's behind it stays as it was, typed text included. */
+/** The building's locked front door. Covers the site while the key is missing or wrong. What's behind it stays as it was, typed text included. */
 export function Locked() {
   const locked = useLocked();
   return locked ? <KeyScreen /> : null;
@@ -34,9 +34,10 @@ function KeyScreen() {
       onCancel={(event) => event.preventDefault()}
       onClose={() => access.isLocked() && dialog.current?.showModal()}
     >
-      <div className="box">
-        <h2 id="locked" tabIndex={-1} autoFocus>Open compAIny with your own link</h2>
-        <p>This page doesn't have your key, or the key has changed. The key makes sure that only you can give orders, and not your agents or another program on your Mac.</p>
+      <div className="front-door" aria-hidden="true"><i /><i /></div>
+      <div className="taped">
+        <h2 id="locked" tabIndex={-1} autoFocus>The front door is locked</h2>
+        <p>This page doesn't have your key to compAIny, or the key has changed. It makes sure that only you can give orders, and not your agents or another program on your Mac.</p>
         {ON_THE_MAC ? (
           <>
             <p>In Terminal, go to the compAIny folder and run:</p>
@@ -46,7 +47,7 @@ function KeyScreen() {
           <>
             <p>On the Mac that runs compAIny:</p>
             <ol className="steps">
-              <li>Open compAIny and go to Settings.</li>
+              <li>Open compAIny and click the entrance of the building.</li>
               <li>Under "Open on another device", choose "Show the link and code".</li>
               <li>Scan the code with this device's camera, or open the link here.</li>
             </ol>
@@ -54,6 +55,7 @@ function KeyScreen() {
         )}
         <p>If this page was already open, it carries on where you left off.</p>
         <form
+          className="fields"
           onSubmit={(event) => {
             event.preventDefault();
             void run(async () => {
@@ -69,7 +71,7 @@ function KeyScreen() {
             <input value={text} onChange={(event) => setText(event.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} required />
           </label>
           <Problem text={error} />
-          <div className="buttons"><button className="primary" disabled={busy}>{busy ? "Checking…" : "Sign in"}</button></div>
+          <div className="buttons"><button className="ink" disabled={busy}>{busy ? "Checking…" : "Unlock"}</button></div>
         </form>
       </div>
     </dialog>

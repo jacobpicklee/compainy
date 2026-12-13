@@ -1,4 +1,4 @@
-/* The building and its offices. What you look at closely is in props.css. */
+/* The building and its offices. What you look at closely is in near/near.css. */
 
 .room, .street { position: fixed; inset: 0; overflow: hidden; background: #12131e; }
 .street { overflow: hidden auto; overscroll-behavior: none; scrollbar-width: none; }
@@ -7,7 +7,7 @@
 .street-camera { position: relative; overflow: hidden; }
 .room canvas, .street canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
 
-.hotspot, .hotspot:hover, .hotspot:active { position: absolute; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; filter: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.hotspot { position: absolute; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; filter: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .hotspot:not([style*="left"]) { left: 0; top: 0; }
 .hotspot:focus-visible { outline: 2px dashed #fff6c9; outline-offset: 2px; }
 .name {
@@ -20,5 +20,21 @@
   box-shadow: 0 -3px #16121a, 0 3px #16121a, -3px 0 #16121a, 3px 0 #16121a;
 }
 .says::after { content: ""; position: absolute; left: clamp(8px, calc(var(--tail, 50%) - 4px), calc(100% - 16px)); bottom: -9px; width: 8px; height: 9px; background: #fffdf3; box-shadow: -3px 0 #16121a, 3px 0 #16121a, 0 3px #16121a; }
+/* A note on the wall, held up by two bits of tape. */
+.sign {
+  position: absolute; width: max-content; max-width: 150px; min-height: 44px; margin: 0; padding: 10px 12px 8px; border: 0;
+  background: #f6d55c; color: #26212c; box-shadow: 0 0 0 3px #16121a, 4px 6px #00000050;
+  font: 20px/1.05 "Nook", sans-serif; -webkit-font-smoothing: none; text-align: center; text-wrap: balance; cursor: pointer;
+}
+.sign::before { content: ""; position: absolute; left: calc(50% - 16px); top: -7px; width: 32px; height: 12px; background: #fffdf3cc; }
+button.sign:hover { background: #ffe88a; }
+.sign:focus-visible { outline: 2px dashed #fff6c9; outline-offset: 5px; }
+.sign.over-door { translate: -50% 0; }
+.hotspot .sign { left: 50%; translate: -50% 0; min-height: 0; max-width: none; padding: 4px 10px 2px; white-space: nowrap; }
+.hotspot .sign::before { display: none; }
+.entrance:is(:hover, :focus-visible) { box-shadow: 0 0 0 var(--line) #fff6c9; outline: none; background: #ffe7a026; }
+
 .near-by .says, .near-by .name, .says[hidden] { display: none; }
+/* On a phone it's as wide as the lift, so the light switch stays free. */
+@media (max-width: 700px) { .room .sign { max-width: 88px; padding: 9px 4px 6px; font: 600 13px/1.2 system-ui, sans-serif; -webkit-font-smoothing: auto; } }
 @media (prefers-reduced-motion: reduce) { .room-camera, .street-camera { transition: none; } }

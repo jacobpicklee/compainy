@@ -112,6 +112,9 @@ export function applyReply(state: CompanyState, body: EventBody): CompanyState {
 /** The feed for events that happened before the snapshot, newest first. */
 export const feedFromHistory = (events: CompanyEvent[]): FeedItem[] => events.reduce(applyEvent, EMPTY).feed;
 
+/** From left to right on the task board. Cancelled cards have their own place. */
+export const BOARD: Column[] = ["inbox", "pm_review", "design", "in_progress", "qa", "approval", "done"];
+
 export const COLUMN_NAMES: Record<Column, string> = {
   inbox: "Inbox",
   pm_review: "PM review",
@@ -169,7 +172,7 @@ function describe(before: CompanyState, { seq, at, body }: CompanyEvent): FeedIt
   }
 }
 
-const shorten = (text: string) => {
+export const shorten = (text: string) => {
   const line = text.replace(/^\s*[-*] +(\[[ x]\] )?/gm, "").replace(/[#*`>]/g, "").replace(/\s+/g, " ").trim();
   return line.length > 120 ? `${line.slice(0, 119).trimEnd()}…` : line;
 };

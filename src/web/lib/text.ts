@@ -1,4 +1,20 @@
-import type { TurnOutcome } from "../../shared/types.ts";
+import type { ActivityState, Agent, Role, TurnOutcome } from "../../shared/types.ts";
+
+export const ROLE_NAMES: Record<Role, string> = {
+  pm: "Project Manager",
+  architect: "Architect",
+  senior_dev: "Senior Developer",
+  junior_dev: "Junior Developer",
+  qa: "QA",
+};
+const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
+export const byRole = (a: Agent, b: Agent) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role);
+
+export const DOING: Record<ActivityState, string> = {
+  idle: "Free right now", thinking: "Thinking", reading: "Reading", typing: "Writing", running: "Running a command", talking: "Talking", waiting: "Waiting for an answer",
+};
+
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** One path per line. Paths may contain spaces, so only whole lines are split. */
 export const toLines = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
