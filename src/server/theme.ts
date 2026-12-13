@@ -5,7 +5,7 @@ import { FLOORS, OUTSIDES, PLACES, PROP_SIZES, WALLS, type OfficeProp, type Offi
 import { Refusal } from "./errors.ts";
 
 const MIN_SIZE = 6;
-const MAX_COLOURS = 16;
+const MAX_COLOURS = 32;
 /** Enough to fix a drawing with, without burying the agent. */
 const MAX_PROBLEMS_EACH = 12;
 

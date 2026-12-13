@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { OfficeProp } from "../shared/theme.ts";
+import { THEMES } from "../web/dev/themes.ts";
 import { EXAMPLE_THEME } from "./example-theme.ts";
 import { checkTheme, parseTheme } from "./theme.ts";
 
@@ -26,7 +27,7 @@ test("a row of the wrong length is named, with both lengths, even when it's the 
 });
 
 test("every other mistake in a drawing says what to do", () => {
-  const many = Object.fromEntries([..."abcdefghijklmnopq"].map((key) => [key, "#112233"]));
+  const many = Object.fromEntries([..."abcdefghijklmnopqrstuvwxyzABCDEFG"].map((key) => [key, "#112233"]));
   const cases: [Partial<OfficeProp>, string][] = [
     [{ frames: [block(8, 6), block(8, 7)] }, "frame 2 has 7 rows, but frame 1 has 6"],
     [{ frames: [[...block(8, 5), "aaaxaaxa"]] }, 'row 6 uses "x", which isn\'t in the palette'],
@@ -36,7 +37,7 @@ test("every other mistake in a drawing says what to do", () => {
     [{ place: "desk", frames: [block(15, 10)] }, "at most 14 wide and 16 high"],
     [{ frames: Array(5).fill(block(8, 6)) }, "frames"],
     [{ frames: [] }, "frames"],
-    [{ palette: many }, "has 17 colours. Use at most 16"],
+    [{ palette: many }, "has 33 colours. Use at most 32"],
     [{ palette: { a: "#112233", ".": "#112233" } }, '"." is always see-through'],
     [{ palette: { a: "#112233", bb: "#112233" } }, '"bb" has to be a single visible character'],
     [{ palette: { a: "#112233", " ": "#112233" } }, "single visible character"],
@@ -85,4 +86,8 @@ test("the limits on numbers of things, and values of the wrong kind", () => {
     expect(checkTheme(theme(more)).problems?.length).toBeGreaterThan(0);
   }
   for (const value of [null, undefined, 3, "theme", []]) expect(checkTheme(value).problems?.length).toBeGreaterThan(0);
+});
+
+test("the sample offices could be anyone's", () => {
+  for (const sample of Object.values(THEMES)) expect(checkTheme(sample)).toEqual({ value: sample, problems: null });
 });
