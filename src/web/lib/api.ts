@@ -1,6 +1,6 @@
 import { access } from "./access.ts";
 import type {
-  Agent, Card, CardDiff, Company, CompanyEvent, CompanySnapshot, CompanySummary, CreateCardRequest,
+  Addresses, Agent, Card, CardDiff, Company, CompanyEvent, CompanySnapshot, CompanySummary, CreateCardRequest,
   CreateCompanyRequest, EngineStatus, Message, RequestChangesRequest, SendMessageRequest, Settings,
   UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
@@ -13,22 +13,31 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown, key = access.key()): Promise<T> {
+const UNREACHABLE = location.hostname === "127.0.0.1"
+  ? "Can't reach compAIny. Check that it's still running on this Mac, then try again."
+  : "Can't reach compAIny. Check that it's running on your Mac, and that this device is connected to Tailscale. Then try again.";
+/** A phone that just woke up can leave a request hanging. Reading is quick and safe to do again. */
+const READ_TIMEOUT = 15_000;
+
+async function call<T>(method: string, path: string, body?: unknown, key = access.key(), timeout = method === "GET" ? READ_TIMEOUT : 0): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
       headers: { ...(key !== null && { authorization: `Bearer ${key}` }), ...(body !== undefined && { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: timeout ? AbortSignal.timeout(timeout) : undefined,
     });
   } catch {
-    throw new ApiError("Can't reach compAIny. Check that it's still running on this Mac, then try again.", 0);
+    throw new ApiError(UNREACHABLE, 0);
   }
-  access.answered(key, response.status !== 401);
   const data: unknown = await response.json().catch(() => null);
-  if (response.ok && data !== null) return data as T;
   const error = (data as { error?: unknown } | null)?.error;
-  throw new ApiError(typeof error === "string" ? error : `Something went wrong (error ${response.status}). Try again.`, response.status);
+  // compAIny explains every refusal. Without that, it was Tailscale that answered, for a server it can't reach.
+  if (data === null || (!response.ok && typeof error !== "string")) throw new ApiError(UNREACHABLE, 0);
+  access.answered(key, response.status !== 401);
+  if (response.ok) return data as T;
+  throw new ApiError(error as string, response.status);
 }
 
 const id = encodeURIComponent;
@@ -42,10 +51,12 @@ export const api = {
   /** Throws when the server doesn't take this key. */
   tryKey: async (key: string) => {
     await call<EngineStatus>("GET", "/status", undefined, key).catch((error: ApiError) => {
-      throw error.status === 401 ? new ApiError("That key doesn't work here. Run bun run open for the right one.", 401) : error;
+      throw error.status === 401 ? new ApiError("That key doesn't work any more. Get a new link from compAIny on your Mac.", 401) : error;
     });
   },
-  diff: (cardId: string) => call<CardDiff>("GET", `/cards/${id(cardId)}/diff`),
+  addresses: () => call<Addresses>("GET", "/addresses"),
+  // Git may need a while for this on a large repository.
+  diff: (cardId: string) => call<CardDiff>("GET", `/cards/${id(cardId)}/diff`, undefined, undefined, 0),
 
   createCompany: (body: CreateCompanyRequest) => call<Company>("POST", "/companies", body),
   updateCompany: (companyId: string, body: UpdateCompanyRequest) => call<Company>("PATCH", `/companies/${id(companyId)}`, body),

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { Agent, Company, Effort, EngineStatus } from "../shared/types.ts";
 import { PageTitle, useApp } from "./app.tsx";
+import { OtherDevices } from "./devices.tsx";
 import { api } from "./lib/api.ts";
 import { Link, urls } from "./lib/router.tsx";
 import type { CompanyState } from "./lib/state.ts";
@@ -69,6 +70,7 @@ export function SettingsPage() {
     <div className="narrow">
       <PageTitle title="Settings" />
       <GlobalSettings />
+      <OtherDevices />
       <p>Budgets, auto-merge and your agents' models are set per company. Open a company and choose Company settings.</p>
     </div>
   );

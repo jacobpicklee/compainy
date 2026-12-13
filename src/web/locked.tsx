@@ -3,6 +3,9 @@ import { api } from "./lib/api.ts";
 import { access, keyFrom } from "./lib/access.ts";
 import { Problem, useAction } from "./ui.tsx";
 
+/** Whether this is the computer that compAIny runs on. */
+const ON_THE_MAC = location.hostname === "127.0.0.1";
+
 export const useLocked = () => useSyncExternalStore(access.subscribe, access.isLocked);
 
 /** Covers the site while the key is missing or wrong. What's behind it stays as it was, typed text included. */
@@ -33,9 +36,22 @@ function KeyScreen() {
     >
       <div className="box">
         <h2 id="locked" tabIndex={-1} autoFocus>Open compAIny with your own link</h2>
-        <p>This page doesn't have your key, or the key has changed. The key makes sure that only you can give orders, and not your agents or another program on this Mac.</p>
-        <p>In Terminal, go to the compAIny folder and run:</p>
-        <pre><code>bun run open</code></pre>
+        <p>This page doesn't have your key, or the key has changed. The key makes sure that only you can give orders, and not your agents or another program on your Mac.</p>
+        {ON_THE_MAC ? (
+          <>
+            <p>In Terminal, go to the compAIny folder and run:</p>
+            <pre><code>bun run open</code></pre>
+          </>
+        ) : (
+          <>
+            <p>On the Mac that runs compAIny:</p>
+            <ol className="steps">
+              <li>Open compAIny and go to Settings.</li>
+              <li>Under "Open on another device", choose "Show the link and code".</li>
+              <li>Scan the code with this device's camera, or open the link here.</li>
+            </ol>
+          </>
+        )}
         <p>If this page was already open, it carries on where you left off.</p>
         <form
           onSubmit={(event) => {
@@ -49,7 +65,7 @@ function KeyScreen() {
           }}
         >
           <label>
-            Or paste the link that compAIny printed when it started
+            {ON_THE_MAC ? "Or paste the link that compAIny printed when it started" : "Or paste the link here"}
             <input value={text} onChange={(event) => setText(event.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} required />
           </label>
           <Problem text={error} />

@@ -79,6 +79,7 @@
 /* Basics ------------------------------------------------------------------- */
 
 *, ::before, ::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   margin: 0;
   background: var(--ground);
@@ -86,7 +87,7 @@ body {
   font: 16px/1.5 system-ui, sans-serif;
   overflow-wrap: break-word;
 }
-main { padding: 8px clamp(12px, 2vw, 28px) 48px; outline: none; }
+main { padding: 8px clamp(12px, 2vw, 28px) calc(48px + var(--keyboard, 0px)); outline: none; }
 h1, h2, h3, h4, h5, p, ul, ol, dl, dd, pre, fieldset { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 h1, h2 { font: 20px/1.2 var(--heading); -webkit-font-smoothing: none; }
@@ -168,10 +169,10 @@ dialog.box { position: fixed; max-width: min(440px, calc(100vw - 32px)); margin:
 dialog[open] { display: grid; gap: 12px; }
 dialog::backdrop { background: #0a121199; }
 
-.locked { align-content: start; width: 100%; max-width: none; height: 100%; max-height: none; padding: 24px 16px; border: 0; background: var(--ground); color: inherit; box-shadow: none; }
+.locked { align-content: start; width: 100%; max-width: none; height: 100%; max-height: none; padding: 24px 16px calc(24px + var(--keyboard, 0px)); border: 0; background: var(--ground); color: inherit; box-shadow: none; }
 .locked .box { display: grid; align-content: start; gap: 14px; max-width: 520px; margin: 10vh auto 0; }
 .locked h2 { outline: none; }
-.locked pre { padding: 10px 14px; background: var(--sunk); user-select: all; }
+.locked pre, .devices pre { padding: 10px 14px; background: var(--sunk); -webkit-user-select: all; user-select: all; }
 
 /* Top of every screen ------------------------------------------------------ */
 
@@ -410,6 +411,10 @@ summary { cursor: pointer; }
 .limits li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
 meter { width: 100%; height: 14px; grid-column: 1 / -1; }
 
+.devices, .devices-link, .devices-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; outline: none; }
+.qr { width: min(100%, 260px); }
+.link-text { overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+
 /* Smaller windows ---------------------------------------------------------- */
 
 @media (max-width: 960px) {
@@ -430,4 +435,31 @@ meter { width: 100%; height: 14px; grid-column: 1 / -1; }
   .needs-text span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .track li { font-size: 0; padding: 0; }
   .track .here { flex: 3; font-size: 14px; padding-top: 6px; }
+}
+
+@media (max-width: 359px) {
+  .wordmark span { display: none; }
+}
+
+/* Fingers ------------------------------------------------------------------ */
+
+@media (pointer: coarse) {
+  button, .button, .needs-count, .needs-tag, .needs a { min-height: 44px; }
+  .button { display: inline-flex; align-items: center; }
+  button.quiet { margin-block: -6px; }
+  input:not([type=checkbox], [type=radio]), select { min-height: 44px; }
+  /* Safari gives its own menus a fixed height. */
+  select {
+    appearance: none;
+    padding-right: 30px;
+    background: linear-gradient(45deg, #0000 50%, var(--soft) 50%) calc(100% - 16px) 55% / 6px 6px no-repeat, linear-gradient(-45deg, #0000 50%, var(--soft) 50%) calc(100% - 10px) 55% / 6px 6px no-repeat, var(--sunk);
+  }
+  .top > a, .back a, .jump a { display: inline-flex; align-items: center; min-height: 44px; }
+  .back, .jump { margin-block: 0; }
+  .to { gap: 0; }
+  .to label, .check { align-items: center; min-height: 44px; }
+  .tasks summary, .file summary, .more summary { padding-block: 12px; }
+  .about a { padding-block: 13px; margin-block: -9px; }
+  .doing a { margin: -14px; padding: 14px; }
+  .wordmark { min-height: 44px; }
 }
