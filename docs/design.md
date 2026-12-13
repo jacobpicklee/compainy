@@ -34,7 +34,8 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Website | `src/web/` | React |
 
 Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
-`worktrees/<company id>/…`.
+`worktrees/<company id>/…`, the access key in `key`, and the running server's port in
+`running.json`.
 
 ## The team
 
@@ -168,6 +169,14 @@ never through each other's transcripts.
 - **Long builds.** Commands may run for up to 30 minutes, and 10 by default.
 - **The server** listens on 127.0.0.1 and checks the `Host` and `Origin` headers, so
   other websites can't drive it.
+- **The access key.** Agents' commands may reach local ports, so the server also wants
+  the owner's key: a random one in `key` in the data folder (mode 0600), as a bearer token
+  on every API request and as a WebSocket subprotocol. The website's own files need no key
+  and don't contain it. The owner gets it in a link's fragment, from the server's output or
+  `bun run open`. The page keeps it in localStorage, not in a cookie, because cookies are
+  shared between ports. The site always uses `127.0.0.1`: `localhost` can also mean `::1`,
+  where another program could serve a page on the same port. This only holds while agents
+  can't read the data folder or the owner's browser profile, so the sandbox has to deny both.
 - Text from cards, code and messages is shown as Markdown without raw HTML.
 
 ## Later

@@ -15,6 +15,12 @@ bun install
 bun start
 ```
 
+It prints a link that signs you in. Use that link, or run `bun run open` in another
+Terminal window to open it. Your browser remembers the key after the first time.
+
+The key is in `~/.compainy/key`. Don't share the link. For a new key, stop compAIny,
+delete that file and start again.
+
 Agents use your Claude plan's limits. `bun run dev:fake` runs the whole workflow
 with pretend agents and uses nothing.
 
