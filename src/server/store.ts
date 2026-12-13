@@ -217,6 +217,12 @@ export class Store {
     return rows.map((row) => ({ seq: row.seq, companyId, at: row.at, body: JSON.parse(row.body) as EventBody }));
   }
 
+  /** False when events after `seq` may be missing from the log, or `seq` comes from another log. */
+  hasEventsSince(seq: number): boolean {
+    const { first } = this.db.query("SELECT COALESCE(MIN(seq), 1) AS first FROM events").get() as { first: number };
+    return seq >= first - 1 && seq <= this.lastSeq();
+  }
+
   lastSeq(): number {
     return (this.db.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM events").get() as { seq: number }).seq;
   }

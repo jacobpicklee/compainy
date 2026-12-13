@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Card, CompanyEvent, CompanySnapshot, ServerMessage } from "../shared/types.ts";
-import { makeRepo, ownerGit, tempFolder, World } from "./engine/testing.ts";
+import { makeRepo, ownerGit, tempFolder, until, World } from "./engine/testing.ts";
 import { startServer } from "./http.ts";
 
 setDefaultTimeout(60_000);
@@ -88,6 +88,9 @@ test("a client that joins or rejoins gets every event once, in order", async () 
   const stored = world.store.events(world.company.id, 0, 10_000).map((event) => event.seq);
   expect(numbers).toEqual(stored.slice(0, numbers.length));
 
+  // Numbers this log can't go on from.
+  await expect(listen(world.store.lastSeq() + 1000, () => false)).rejects.toThrow("Load the company again");
+
   const middle = numbers[Math.floor(numbers.length / 2)]!;
   const again = await listen(middle, isApproval);
   expect(again.filter((event) => event.companyId).map((event) => event.seq)).toEqual(numbers.filter((seq) => seq > middle));
@@ -95,6 +98,40 @@ test("a client that joins or rejoins gets every event once, in order", async () 
   const snapshot = (await (await fetch(`${base}/api/companies/${world.company.id}`)).json()) as CompanySnapshot;
   expect(snapshot.cards[0]).toEqual(world.card(card.id));
   expect(snapshot.lastSeq).toBeGreaterThanOrEqual(numbers.at(-1)!);
+});
+
+test("a socket that never subscribed gets the status, and nothing about companies", async () => {
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+  const bodies: CompanyEvent[] = [];
+  socket.onmessage = ({ data }) => void bodies.push((JSON.parse(data as string) as { event: CompanyEvent }).event);
+  await until("the first status", () => bodies.length);
+  world.engine.updateSettings({ maxConcurrentTurns: 5 });
+  world.add("Add a thing");
+  await until("a change of status", () => bodies.some(({ body }) => body.type === "engine.status" && body.status.settings.maxConcurrentTurns === 5));
+  expect(bodies.every((event) => event.companyId === null && event.body.type === "engine.status")).toBe(true);
+  expect(world.store.events(world.company.id, 0, 10_000).some(({ body }) => body.type === "engine.status")).toBe(false);
+  socket.close();
+});
+
+test("answers go to whoever asked, and responses match their events", async () => {
+  const { id } = world.add("Add a thing [ask]");
+  const replyTo = (await world.needs(id, "question")).needsYou!.messageId!;
+  const { agents } = world.engine.snapshot(world.company.id);
+  const response = await post(`/api/cards/${id}/messages`, { to: agents.at(-1)!.id, body: "Everyone", replyTo });
+  expect(await response.json()).toMatchObject({ to: world.agent("pm").id, replyTo });
+  await world.needs(id, "approval");
+  const approved = (await (await post(`/api/cards/${id}/approve`, {})).json()) as Card;
+  const events = world.store.events(world.company.id, 0, 10_000).map((event) => event.body);
+  expect(events.filter((body) => body.type === "card.updated").at(-1)).toEqual({ type: "card.updated", card: approved });
+});
+
+test("retry on a card held by the budget looks again", async () => {
+  await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 0 } });
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "stuck");
+  const response = await post(`/api/cards/${id}/retry`, {});
+  expect(response.status).toBe(200);
+  expect(((await response.json()) as Card).needsYou?.text).toContain("Raise it in the settings");
 });
 
 test("the real server finishes a card correctly while being killed again and again", async () => {

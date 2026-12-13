@@ -6,11 +6,8 @@ import type { Message, Task } from "../../shared/types.ts";
 import type { OfficeTool } from "../runner/types.ts";
 import type { Job, JobKind, JobResult } from "../store.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
+import { MAX_QUESTIONS, MAX_SIGN_OFF_ROUNDS } from "./limits.ts";
 
-/** Questions between two colleagues on one task (or card) before they have to settle it. */
-const MAX_QUESTIONS = 5;
-/** Times the Architect may add tasks at sign-off before the owner is asked. */
-const MAX_SIGN_OFF_ROUNDS = 2;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const bubble = text(300).describe("One short in-character line for the office, up to 100 characters.");

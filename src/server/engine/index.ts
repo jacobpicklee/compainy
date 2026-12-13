@@ -9,7 +9,6 @@ import type {
   Card,
   CardDiff,
   Company,
-  CompanySettings,
   CompanySnapshot,
   CompanySummary,
   CreateCardRequest,
@@ -24,38 +23,17 @@ import type {
   UpdateCompanyRequest,
 } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
-import { openRepo, Repo } from "../git.ts";
-import type { Access, AgentRunner, RunResult, UsageLimit } from "../runner/types.ts";
-import type { Job, JobKind, Store } from "../store.ts";
+import { checkBaseBranch, openRepo, Repo } from "../git.ts";
+import type { AgentRunner, RunResult, UsageLimit } from "../runner/types.ts";
+import type { Job, Store } from "../store.ts";
+import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
+import { checkPaths } from "./settings.ts";
 import { newTeam } from "./team.ts";
 import { toolsFor } from "./tools.ts";
 import { finishJob } from "./workflow.ts";
 
 const MINUTE = 60_000;
-/** How long to hold back when a plan limit doesn't say when it resets. */
-const UNKNOWN_RESET = 30 * MINUTE;
-
-const DEFAULT_SETTINGS: Settings = { maxConcurrentTurns: 2, usagePauseAt: 0.8 };
-const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
-  autoMerge: false,
-  dailyBudgetUsd: 25,
-  maxQaFailures: 3,
-  allowedDomains: ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "github.com"],
-};
-
-/** What each job may touch, and where one turn is cut off. */
-const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; maxUsd: number }> = {
-  "pm.review": { access: "read", maxTurns: 60, maxUsd: 3 },
-  "pm.wrap_up": { access: "docs", maxTurns: 60, maxUsd: 3 },
-  "architect.design": { access: "read", maxTurns: 100, maxUsd: 8 },
-  "architect.sign_off": { access: "read", maxTurns: 80, maxUsd: 6 },
-  "architect.escalation": { access: "read", maxTurns: 80, maxUsd: 6 },
-  "dev.work": { access: "code", maxTurns: 200, maxUsd: 12 },
-  "dev.fix": { access: "code", maxTurns: 200, maxUsd: 12 },
-  "qa.test": { access: "test", maxTurns: 100, maxUsd: 5 },
-  answer: { access: "read", maxTurns: 50, maxUsd: 3 },
-};
 
 interface Limit extends UsageLimit {
   at: number;
@@ -80,11 +58,9 @@ export interface EngineOptions {
   /** Real path of the data folder. */
   home: string;
   fake?: boolean;
-  /** Wait before the one retry after an error. */
+  // For the tests. See limits.ts.
   retryDelayMs?: number;
-  /** How long an agent may go on after calling the tool that ends its job. */
   graceMs?: number;
-  /** A turn with no sign of life for this long counts as an error. */
   silenceMs?: number;
 }
 
@@ -126,9 +102,9 @@ export class Engine {
     this.runner = options.runner;
     this.home = options.home;
     this.fake = options.fake ?? false;
-    this.retryDelayMs = options.retryDelayMs ?? 10_000;
-    this.graceMs = options.graceMs ?? 30_000;
-    this.silenceMs = options.silenceMs ?? 30 * MINUTE;
+    this.retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
+    this.graceMs = options.graceMs ?? GRACE_MS;
+    this.silenceMs = options.silenceMs ?? SILENCE_MS;
   }
 
   // ---- Starting and stopping
@@ -164,6 +140,7 @@ export class Engine {
       for (const { branch } of [...this.store.cards(company.id), ...this.store.companyTasks(company.id)]) {
         if (branch) await repo.clearStaleBranchLock(branch);
       }
+      this.inBackground(repo.emptyTrash());
     } catch (error) {
       console.warn(`Couldn't check ${company.repoPath}:`, messageOf(error));
     }
@@ -180,6 +157,12 @@ export class Engine {
       Promise.all([...runs.map((run) => run.done), ...this.background]),
       Bun.sleep(10_000),
     ]);
+  }
+
+  private inBackground(work: Promise<void>) {
+    const tracked = work.catch((error) => console.warn("Tidying up failed:", messageOf(error)));
+    this.background.add(tracked);
+    void tracked.finally(() => this.background.delete(tracked));
   }
 
   get isStopped() {
@@ -241,7 +224,7 @@ export class Engine {
   // ---- What the owner can do
 
   async createCompany(input: CreateCompanyRequest): Promise<Company> {
-    const { path, defaultBranch } = await openRepo(input.repoPath, input.createRepo ?? false, this.home);
+    const { path, defaultBranch } = await openRepo(input.repoPath, input.createRepo ?? false, this.home, input.defaultBranch);
     return this.store.tx(() => {
       const other = this.store.companies().find((company) => company.repoPath === path);
       if (other) throw new Refusal(`${other.name} already works on ${path}.`);
@@ -260,10 +243,21 @@ export class Engine {
     });
   }
 
-  updateCompany(id: string, patch: UpdateCompanyRequest): Company {
+  async updateCompany(id: string, patch: UpdateCompanyRequest): Promise<Company> {
+    const { repoPath } = this.company(id);
+    if (patch.defaultBranch !== undefined) await checkBaseBranch(repoPath, patch.defaultBranch);
+    const settings = await checkPaths(patch.settings ?? {}, repoPath, this.home);
     return this.store.tx(() => {
       const company = this.company(id);
-      const next = { ...company, ...patch, settings: { ...company.settings, ...patch.settings } };
+      if (patch.defaultBranch !== undefined && patch.defaultBranch !== company.defaultBranch) {
+        const busy = this.store.cards(id).filter((card) => !["inbox", "done", "cancelled"].includes(card.column));
+        if (busy.length) {
+          throw new Refusal(
+            `The branch can only be changed while no card is in progress. Finish or cancel ${busy.map((card) => `card ${card.number}`).join(", ")} first.`,
+          );
+        }
+      }
+      const next = { ...company, ...patch, settings: { ...company.settings, ...settings } };
       this.store.putCompany(next);
       return next;
     });
@@ -306,25 +300,26 @@ export class Engine {
   sendMessage(cardId: string, input: SendMessageRequest): Message {
     return this.store.tx(() => {
       const card = this.card(cardId);
-      const agent = this.store.agent(input.to);
-      if (!agent || agent.companyId !== card.companyId) throw new Refusal("That agent doesn't work here.", 404);
-      const fields = { companyId: card.companyId, cardId, from: "user", to: agent.id, body: input.body };
+      const fields = { companyId: card.companyId, cardId, from: "user", body: input.body };
 
+      // The website may not know who asked, so the question decides who gets the answer.
       if (input.replyTo) {
         const question = this.store.message(input.replyTo);
         if (!question || question.cardId !== cardId || question.kind !== "question" || question.to !== "user") {
           throw new Refusal("That question doesn't exist on this card.", 404);
         }
         if (question.answeredAt) throw new Refusal("That question has already been answered.");
-        if (question.from !== agent.id) throw new Refusal("Someone else asked that question. Send the answer to them.", 400);
         if (!this.asker(question)) throw new Refusal("Nobody is waiting for that answer any more.");
-        return this.answer(question, newMessage({ ...fields, taskId: question.taskId, kind: "answer" }));
+        return this.answer(question, newMessage({ ...fields, to: question.from, taskId: question.taskId, kind: "answer" }));
       }
+
+      const agent = this.store.agent(input.to);
+      if (!agent || agent.companyId !== card.companyId) throw new Refusal("That agent doesn't work here.", 404);
 
       if (agent.role !== "pm" && agent.role !== "architect") {
         throw new Refusal("You can write to the Project Manager or the Architect. They pass things on.", 400);
       }
-      const message = newMessage({ ...fields, kind: "chat" });
+      const message = newMessage({ ...fields, to: agent.id, kind: "chat" });
       this.store.putMessage(message);
       this.enqueue({ kind: "answer", agentId: agent.id, cardId, data: { messageId: message.id } });
       return message;
@@ -437,7 +432,12 @@ export class Engine {
 
   retry(cardId: string): Card {
     return this.store.tx(() => {
-      this.card(cardId);
+      const card = this.card(cardId);
+      if (this.isBudgetHold(card)) {
+        // Going over the budget is decided in the settings. This only looks again.
+        this.poke();
+        return this.refreshNeedsYou(cardId, this.isOverBudget(this.company(card.companyId)));
+      }
       const failed = this.store.cardJobs(cardId).filter((job) => job.state === "failed");
       if (!failed.length) throw new Refusal("Nothing on this card has failed.");
       for (const job of failed) {
@@ -458,7 +458,12 @@ export class Engine {
 
   async cancel(cardId: string): Promise<Card> {
     const { store } = this;
-    const { companyId } = this.card(cardId);
+    const { companyId, column } = this.card(cardId);
+    const stopRuns = () => {
+      for (const run of this.running.values()) if (run.cardId === cardId) run.abort.abort();
+    };
+    // Cloning a large folder is the one slow step that would keep the owner waiting below.
+    if (column !== "done" && column !== "cancelled") stopRuns();
     // Waits for a git step in progress, so a card is never both merged and cancelled.
     return this.repo(companyId).lock(async () => {
       const card = store.tx(() => {
@@ -476,7 +481,7 @@ export class Engine {
         for (const agent of store.agents(companyId)) if (!this.isBusy(agent.id)) this.rest(agent.id);
         return this.refreshNeedsYou(cardId);
       });
-      for (const run of this.running.values()) if (run.cardId === cardId) run.abort.abort();
+      stopRuns();
       return card;
     });
   }
@@ -509,7 +514,7 @@ export class Engine {
     const { usagePauseAt } = this.settings();
     let pause: { reason: string; until: number } | null = null;
     for (const limit of Object.values(this.limits())) {
-      const until = limit.resetsAt ?? limit.at + UNKNOWN_RESET;
+      const until = limit.resetsAt ?? limit.at + UNKNOWN_RESET_MS;
       if (until <= Date.now() || (pause && pause.until >= until)) continue;
       const name = limit.type.replaceAll("_", " ");
       if (limit.rejected) pause = { reason: `The ${name} limit of your plan has been reached.`, until };
@@ -537,6 +542,10 @@ export class Engine {
   onStatus(listener: (status: EngineStatus) => void): () => void {
     this.statusListeners.add(listener);
     return () => this.statusListeners.delete(listener);
+  }
+
+  private isOverBudget(company: Company): boolean {
+    return this.todayUsd(company.id) >= company.settings.dailyBudgetUsd;
   }
 
   private todayUsd(companyId: string): number {
@@ -718,7 +727,7 @@ export class Engine {
 
     const mayStart = new Set<string>();
     for (const company of store.companies()) {
-      const overBudget = this.todayUsd(company.id) >= company.settings.dailyBudgetUsd;
+      const overBudget = this.isOverBudget(company);
       if (overBudget) wake.push(new Date().setHours(24, 0, 0, 0));
       this.showBudgetHold(company, overBudget);
       if (company.paused || overBudget || pause) continue;
@@ -873,6 +882,7 @@ export class Engine {
 
     const { cwd, conflicts } = await this.repo(company.id).lock(() => this.prepare(run, start));
     if (this.stopped) throw new Error("The server is stopping.");
+    if (run.abort.signal.aborted) throw new Error("The turn was stopped before it began.");
     const tools = toolsFor(this, run, start);
     const agent = store.agent(start.agentId)!;
     const scope = this.sessionScope(start);
@@ -898,6 +908,8 @@ export class Engine {
       access: limits.access,
       tools,
       allowedDomains: company.settings.allowedDomains,
+      readPaths: company.settings.readPaths,
+      writePaths: company.settings.writePaths,
       maxTurns: limits.maxTurns,
       maxBudgetUsd: Math.min(limits.maxUsd, Math.max(left, 0.25)),
       signal: run.abort.signal,
@@ -1023,15 +1035,16 @@ export class Engine {
 
     if (isOver) {
       // The branch is gone. A question about the card is answered from the default branch.
-      await this.worktree(repo, path, null, company.defaultBranch);
+      await this.worktree(run, path, null, company.defaultBranch, null);
       return { cwd: path, conflicts: [] };
     }
     if (!card.branch) {
       // Recorded before it is made, so a crash in between can't leave a branch nobody knows about.
       card = store.updateCard(card.id, { branch: await repo.freeBranch(`compainy/card-${card.number}`) });
     }
-    await this.worktree(repo, path, card.branch!, company.defaultBranch);
-    if (job.kind === "pm.review") await repo.freshen(path, card.branch!, company.defaultBranch);
+    await this.worktree(run, path, card.branch!, company.defaultBranch, [company.repoPath]);
+    // Nothing has been built yet. A message to the PM may have made the branch long ago, from an older state.
+    if (job.kind === "pm.review") await repo.restart(path, company.defaultBranch);
     if (!job.taskId || !["dev.work", "dev.fix", "qa.test"].includes(job.kind)) return { cwd: path, conflicts: [] };
 
     let task = store.task(job.taskId)!;
@@ -1040,7 +1053,7 @@ export class Engine {
     if (!task.branch) {
       task = store.updateTask(task.id, { branch: await repo.freeBranch(`compainy/card-${card.number}-task-${task.number}`) });
     }
-    await this.worktree(repo, taskPath, task.branch!, card.branch!);
+    await this.worktree(run, taskPath, task.branch!, card.branch!, [path, company.repoPath]);
     if (job.kind === "qa.test") {
       if (!job.promptedSession) await repo.discardChanges(taskPath);
     } else if (job.data.mergeFrom) {
@@ -1050,11 +1063,23 @@ export class Engine {
     return { cwd: taskPath, conflicts: [] };
   }
 
-  private async worktree(repo: Repo, path: string, branch: string | null, base: string) {
+  /** `cloneFrom`: where to look for the company's copyPaths, in order. Null for a folder nobody builds in. */
+  private async worktree(run: Run, path: string, branch: string | null, base: string, cloneFrom: string[] | null) {
+    const { companyId } = this.card(run.cardId);
+    const repo = this.repo(companyId);
     const ready = this.store.get(`ready:${path}`) !== null;
     if (ready && existsSync(path)) return;
     this.store.set(`ready:${path}`, null);
     await repo.ensureWorktree(path, branch, base, true);
+    if (cloneFrom) {
+      for (const folder of this.company(companyId).settings.copyPaths) {
+        if (this.stopped || run.abort.signal.aborted) throw new Error("The turn was stopped before it began.");
+        const from = cloneFrom.find((place) => existsSync(join(place, folder))) ?? cloneFrom.at(-1)!;
+        const problem = await repo.cloneInto(path, from, folder, run.abort.signal).catch(messageOf);
+        if (this.stopped || run.abort.signal.aborted) throw new Error("The turn was stopped before it began.");
+        if (problem) this.log({ companyId, cardId: run.cardId, agentId: run.agentId }, `The build starts cold, because ${problem}.`, "warn");
+      }
+    }
     this.store.set(`ready:${path}`, true);
   }
 
@@ -1063,9 +1088,11 @@ export class Engine {
     for (const cardId of this.store.keys("cleanup:")) {
       if (this.cleanupSkipped.has(cardId)) continue;
       this.cleanupSkipped.add(cardId);
-      const work = this.repo(this.card(cardId).companyId)
+      const repo = this.repo(this.card(cardId).companyId);
+      const work = repo
         .lock(() => this.cleanUpCard(cardId))
-        .then((done) => {
+        .then(async (done) => {
+          this.inBackground(repo.emptyTrash());
           if (this.stopped) return;
           // Otherwise someone is still in there. Their run lifts the skip when it ends.
           if (!done) return;
@@ -1076,8 +1103,7 @@ export class Engine {
           // Left for the next start.
           if (!this.stopped) this.log(this.card(cardId), `Couldn't tidy up after card ${this.card(cardId).number}: ${messageOf(error)}`, "warn");
         });
-      this.background.add(work);
-      void work.finally(() => this.background.delete(work));
+      this.inBackground(work);
     }
   }
 
@@ -1121,7 +1147,7 @@ export class Engine {
       task,
       tasks: store.tasks(card.id),
       messages: store.cardMessages(card.id),
-      claudeMd: await this.claudeMd(cwd),
+      repoInstructions: await this.repoInstructions(cwd),
       diff: await this.promptDiff(job, card, task),
       conflicts,
     };
@@ -1139,10 +1165,16 @@ export class Engine {
     return truncated ? `${patch}\n[Cut here. Look at the files for the rest.]` : patch;
   }
 
-  private async claudeMd(cwd: string): Promise<string | null> {
-    // An agent could have made it a link to something outside the repository.
-    const path = await realpath(join(cwd, "CLAUDE.md")).catch(() => null);
-    if (!path?.startsWith(cwd + sep) || !(await lstat(path)).isFile()) return null;
-    return cap(await readFile(path, "utf8"), 20_000);
+  /** The repository's CLAUDE.md and AGENTS.md. Often one is a copy of the other, or a link to it. */
+  private async repoInstructions(cwd: string): Promise<PromptContext["repoInstructions"]> {
+    const found: PromptContext["repoInstructions"] = [];
+    for (const name of ["CLAUDE.md", "AGENTS.md"]) {
+      // An agent could have made it a link to something outside the repository.
+      const path = await realpath(join(cwd, name)).catch(() => null);
+      if (!path?.startsWith(cwd + sep) || !(await lstat(path)).isFile()) continue;
+      const text = (await readFile(path, "utf8")).trim();
+      if (text && !found.some((other) => other.text === text)) found.push({ name, text });
+    }
+    return found;
   }
 }

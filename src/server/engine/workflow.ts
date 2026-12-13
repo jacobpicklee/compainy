@@ -5,9 +5,7 @@ import type { Job } from "../store.ts";
 import type { Task } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
 import { type Engine, newMessage } from "./index.ts";
-
-/** Conflicts with the default branch that are sorted out without the owner when autoMerge is on. */
-const MAX_AUTO_CONFLICTS = 2;
+import { MAX_AUTO_CONFLICTS } from "./limits.ts";
 
 export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
   const { store } = engine;

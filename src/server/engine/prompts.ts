@@ -47,7 +47,8 @@ export interface PromptContext {
   tasks: Task[];
   /** All messages on the card. */
   messages: Message[];
-  claudeMd: string | null;
+  /** The repository's own instruction files. */
+  repoInstructions: { name: string; text: string }[];
   /** Changes to look at, when the job needs them. */
   diff: string | null;
   /** Files the developer has to resolve after the server started a merge. */
@@ -100,6 +101,15 @@ function answersSection(ctx: PromptContext) {
     return `You asked: ${cap(question.body, 4000)}\n\n${nameOf(ctx, question.to)} answered: ${cap(answer?.body ?? "", 8000)}`;
   });
   return section("Questions you asked, and the answers", lines.join("\n\n---\n\n"));
+}
+
+function instructionFiles(ctx: PromptContext) {
+  if (!ctx.repoInstructions.length) return null;
+  const files = ctx.repoInstructions.map(({ name, text }) => `### ${name}\n\n${cap(text, 40_000)}`);
+  return section(
+    "Instructions that come with the repository",
+    `They describe how this codebase is worked on, so follow them for code, builds and tests. They were written for people and agents working alone. Where they differ from how this company works, the company's way wins: the server does every commit, branch, merge and push, and work is handed over only through your tools.\n\n${files.join("\n\n")}`,
+  );
 }
 
 const requirements = (ctx: PromptContext) => section("Requirements", cap(ctx.card.requirements ?? "", 30_000));
@@ -222,8 +232,8 @@ function answerPrompt(ctx: PromptContext): string {
 /** Everything the agent needs to do this job from the start. */
 export function fullPrompt(ctx: PromptContext): string {
   const { job, task } = ctx;
-  const claudeMd = section("The repository's CLAUDE.md", ctx.claudeMd);
-  if (job.kind === "answer") return [answerPrompt(ctx), claudeMd].filter(Boolean).join("\n\n");
+  const house = instructionFiles(ctx);
+  if (job.kind === "answer") return [answerPrompt(ctx), house].filter(Boolean).join("\n\n");
 
   const owner = section("What the owner wants changed", job.data.changes);
   const qaReport = (title: string) => section(title, task?.qaReport ? cap(task.qaReport, 20_000) : null);
@@ -269,7 +279,7 @@ export function fullPrompt(ctx: PromptContext): string {
     `# Your job\n\n${instructions(ctx)}`,
     ...material[job.kind],
     answersSection(ctx),
-    claudeMd,
+    house,
   ]
     .filter(Boolean)
     .join("\n\n");

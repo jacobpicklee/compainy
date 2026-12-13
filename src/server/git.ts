@@ -1,14 +1,16 @@
 // Every git command compAIny runs. The repository belongs to the owner, so:
 // nothing here pushes, stashes, or changes the owner's own checkout, except for
 // the fast-forward at approval when their checkout is clean and on that branch.
-import { existsSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { messageOf, Refusal } from "./errors.ts";
 
 const MB = 1024 * 1024;
 const BRANCH_PREFIX = "compainy/";
+/** Folders that are on their way out, next to the worktrees. */
+const TRASH_PREFIX = "trash-";
 
 /**
  * The owner's git settings apply, except the ones that could block an automated
@@ -90,9 +92,10 @@ export async function openRepo(
   input: string,
   createRepo: boolean,
   home: string,
+  wantedBranch?: string,
 ): Promise<{ path: string; defaultBranch: string }> {
   const bad = (message: string) => new Refusal(message, 400);
-  const expanded = input === "~" || input.startsWith("~/") ? join(homedir(), input.slice(1)) : input;
+  const expanded = expandHome(input);
   if (!isAbsolute(expanded)) throw bad('Give the full path of the repository, starting with "/" or "~/".');
   let path = resolve(expanded);
 
@@ -119,9 +122,13 @@ export async function openRepo(
         `${path} already has files but isn't a git repository. Run "git init" there and commit the files you want the team to see, then add it again.`,
       );
     }
+    const first = wantedBranch ?? "main";
+    if ((await git(["check-ref-format", "--branch", first], { cwd: homedir(), ok: [0, 128] })).code !== 0) {
+      throw bad(`"${first}" isn't a possible branch name.`);
+    }
     await mkdir(path, { recursive: true });
     path = await realpath(path);
-    await git(["init", "--quiet", "--initial-branch=main"], { cwd: path });
+    await git(["init", "--quiet", `--initial-branch=${first}`], { cwd: path });
   }
 
   const branches = (await git(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], { cwd: path })).out
@@ -137,6 +144,9 @@ export async function openRepo(
       );
     }
     const defaultBranch = current || "main";
+    if (wantedBranch && wantedBranch !== defaultBranch) {
+      throw bad(`${path} has no commits yet, so its only branch is "${defaultBranch}".`);
+    }
     // An empty first commit gives branches something to start from.
     const tree = (await git(["hash-object", "-t", "tree", "-w", "--stdin"], { cwd: path })).out.trim();
     const commit = (await git(["commit-tree", tree, "-m", "Initial commit"], { cwd: path })).out.trim();
@@ -144,14 +154,42 @@ export async function openRepo(
     return { path, defaultBranch };
   }
 
-  const remote = (
-    await git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { cwd: path, ok: [0, 1, 128] })
-  ).out
-    .trim()
-    .replace(/^origin\//, "");
-  const defaultBranch = [remote, "main", "master", current].find((name) => name && branches.includes(name));
-  if (!defaultBranch) throw bad(`Couldn't tell which branch of ${path} is the main one. Check out that branch first.`);
+  const defaultBranch = wantedBranch ?? current;
+  if (!defaultBranch) throw bad(`${path} has no branch checked out. Say which branch the team should work from.`);
+  await checkBaseBranch(path, defaultBranch);
   return { path, defaultBranch };
+}
+
+/** A branch that cards may start from and merge into. */
+export async function checkBaseBranch(path: string, branch: string): Promise<void> {
+  if (branch.startsWith(BRANCH_PREFIX)) throw new Refusal(`"${branch}" is a branch of compAIny's own. Pick one of yours.`, 400);
+  if ((await git(["show-ref", "--verify", "--quiet", ref(branch)], { cwd: path, ok: [0, 1, 128] })).code !== 0) {
+    throw new Refusal(`There is no branch "${branch}" in ${path}.`, 400);
+  }
+}
+
+/** Whether git ignores a path, and nothing in it is tracked. */
+export async function isIgnored(repoPath: string, path: string): Promise<boolean> {
+  if ((await git(["ls-files", "-z", "--", `:(literal)${path}`], { cwd: repoPath })).out) return false;
+  // A pattern like "target/" only matches a folder that isn't there yet with the slash.
+  for (const form of [path, `${path}/`]) {
+    if ((await git(["check-ignore", "--quiet", "--", form], { cwd: repoPath, ok: [0, 1] })).code === 0) return true;
+  }
+  return false;
+}
+
+export const expandHome = (path: string) => (path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path);
+
+/** True if `path`, below `root`, can be reached without going through a symlink. */
+async function isPlainPath(root: string, path: string): Promise<boolean> {
+  let at = root;
+  for (const part of path.split("/")) {
+    at = join(at, part);
+    const stat = await lstat(at).catch(() => null);
+    if (!stat) return true;
+    if (stat.isSymbolicLink()) return false;
+  }
+  return true;
 }
 
 // ---- What agents may hand in ----------------------------------------------
@@ -279,8 +317,42 @@ export class Repo {
 
   async removeWorktree(path: string): Promise<void> {
     const registered = await this.gitDirOf(path); // also checks that the path is ours
-    await rm(path, { recursive: true, force: true });
+    // Moved aside first: deleting a build folder takes a while, and this holds up the repository.
+    if (existsSync(path)) await rename(path, join(this.worktreeRoot, `${TRASH_PREFIX}${crypto.randomUUID()}`));
     if (registered) await this.git(["worktree", "remove", "--force", "--force", path]);
+  }
+
+  /** Deletes the folders of removed worktrees. Needs no lock. */
+  async emptyTrash(): Promise<void> {
+    for (const name of await readdir(this.worktreeRoot).catch(() => [])) {
+      if (name.startsWith(TRASH_PREFIX)) await rm(join(this.worktreeRoot, name), { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Clones a git-ignored folder, such as a build cache, into a new worktree without
+   * using disk space for it. Returns why it didn't, or null. `cp -c` quietly makes a
+   * full copy where cloning isn't possible, so that is ruled out first.
+   */
+  async cloneInto(worktree: string, from: string, path: string, signal: AbortSignal): Promise<string | null> {
+    const [source, target] = [join(from, path), join(worktree, path)];
+    if (!(await isPlainPath(from, path)) || !(await isPlainPath(worktree, path))) return `${path} goes through a symlink`;
+    const stat = await lstat(source).catch(() => null);
+    if (!stat) return `${source} doesn't exist`;
+    if (existsSync(target)) return `the branch has its own ${path}`;
+    if ((await this.inWorktree(worktree, ["check-ignore", "--quiet", "--", `${path}/`], { ok: [0, 1] })).code !== 0) {
+      return `git doesn't ignore ${path} on this branch, so it could end up in a commit`;
+    }
+    await mkdir(join(target, ".."), { recursive: true });
+    if (!(await canClone(stat.dev, join(target, "..")))) {
+      return `${source} can't be cloned to ${this.worktreeRoot} without copying all of it. Both have to be on the same APFS disk`;
+    }
+    const child = Bun.spawn(["cp", "-c", "-R", "-p", source, target], { stdin: "ignore", stdout: "ignore", stderr: "pipe", signal });
+    const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    if (code === 0) return null;
+    // Half a build cache or package folder is worse than none.
+    await rm(target, { recursive: true, force: true });
+    return `cloning ${source} failed: ${cutLines(err) || `exit code ${code}`}`;
   }
 
   async deleteBranch(branch: string): Promise<void> {
@@ -371,12 +443,14 @@ export class Repo {
     const folders = new Set(
       added.flatMap((file) => {
         const parts = file.split("/");
+        // Build tools mark their output folders, such as Rust's target/, with this file.
+        if (parts.length > 1 && parts.at(-1) === "CACHEDIR.TAG") return [`${parts.slice(0, -1).join("/")}/`];
         const at = parts.findIndex((part, i) => i < parts.length - 1 && DEPENDENCY_FOLDERS.has(part));
         return at < 0 ? [] : [`${parts.slice(0, at + 1).join("/")}/`];
       }),
     );
     if (folders.size) {
-      throw new Refusal(`Installed packages can't be committed: ${list([...folders])}. Add them to .gitignore, then submit again.`);
+      throw new Refusal(`Installed packages and build output can't be committed: ${list([...folders])}. Add them to .gitignore, then submit again.`);
     }
     const secrets = added.filter((file) => SECRET_FILES.test(basename(file)) && !SAFE_SECRET_FILES.test(file));
     if (secrets.length) {
@@ -497,12 +571,10 @@ export class Repo {
     return { status: "merged" };
   }
 
-  /** Brings a branch that has no work of its own up to date with `base`. */
-  async freshen(path: string, branch: string, base: string): Promise<void> {
-    const [tip, target] = [await this.tip(branch), await this.tip(base)];
-    if (tip === target || !(await this.isAncestor(tip, target))) return;
-    await this.discardChanges(path);
-    await this.inWorktree(path, ["merge", "--quiet", "--ff-only", target]);
+  /** Points a worktree whose branch has no work yet at the newest `base`. */
+  async restart(path: string, base: string): Promise<void> {
+    await this.inWorktree(path, ["reset", "--quiet", "--hard", await this.tip(base)]);
+    await this.inWorktree(path, ["clean", "--quiet", "-ffd"]);
   }
 
   /** The folder that has a branch checked out, or null. */
@@ -538,5 +610,22 @@ export class Repo {
   async diff(from: string, to: string, maxChars: number): Promise<{ patch: string; truncated: boolean }> {
     const { out } = await this.git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", from, to]);
     return { patch: out.slice(0, maxChars), truncated: out.length > maxChars };
+  }
+}
+
+const cutLines = (text: string) => text.trim().split("\n").slice(0, 3).join("; ").slice(0, 500);
+
+async function canClone(sourceDevice: number, folder: string): Promise<boolean> {
+  if ((await lstat(folder)).dev !== sourceDevice) return false;
+  const probe = join(folder, `.compainy-${crypto.randomUUID()}`);
+  try {
+    await writeFile(probe, "x");
+    await copyFile(probe, `${probe}-clone`, constants.COPYFILE_FICLONE_FORCE);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await rm(probe, { force: true });
+    await rm(`${probe}-clone`, { force: true });
   }
 }

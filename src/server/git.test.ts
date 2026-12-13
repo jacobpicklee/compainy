@@ -45,6 +45,7 @@ test("refuses what shouldn't be committed, and accepts it once ignored", async (
     ["web/node_modules/x/index.js", "x", "web/node_modules/"],
     [".env", "A=1", "secrets"],
     ["notes.md", `token: ghp_${"a".repeat(36)}`, "GitHub token"],
+    ["out/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55", "out/"],
     ["big.bin", "x".repeat(5 * 1024 * 1024 + 1), "5 MB"],
   ];
   for (const [file, text, message] of bad) {
@@ -129,7 +130,14 @@ test("opens repositories, and explains the ones it can't use", async () => {
   const open = (input: string, create = false) => openRepo(input, create, join(root, "home"));
   expect(await open(path)).toEqual({ path, defaultBranch: "main" });
   await ownerGit(path, "checkout", "--quiet", "-b", "other");
-  expect((await open(path)).defaultBranch).toBe("main");
+  expect((await open(path)).defaultBranch).toBe("other");
+  const pick = (branch: string, at = path) => openRepo(at, true, join(root, "home"), branch);
+  expect((await pick("main")).defaultBranch).toBe("main");
+  await expect(pick("nope")).rejects.toThrow('no branch "nope"');
+  await expect(pick("compainy/card-1")).rejects.toThrow("compAIny's own");
+  expect((await pick("trunk", join(root, "new"))).defaultBranch).toBe("trunk");
+  await ownerGit(path, "checkout", "--quiet", "--detach");
+  await expect(open(path)).rejects.toThrow("no branch checked out");
   await mkdir(join(path, "sub"));
   await expect(open(join(path, "sub"))).rejects.toThrow("inside another repository");
   await expect(open("relative")).rejects.toThrow("full path");

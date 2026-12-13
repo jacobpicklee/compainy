@@ -9,6 +9,9 @@ import { messageOf, Refusal } from "./errors.ts";
 const name = z.string().trim().min(1).max(100);
 const body = z.string().trim().min(1).max(100_000);
 
+const branch = z.string().trim().min(1).max(250);
+const paths = z.array(z.string().trim().min(1).max(4000)).max(50);
+
 const companySettings = z
   .object({
     autoMerge: z.boolean(),
@@ -17,12 +20,15 @@ const companySettings = z
     allowedDomains: z
       .array(z.string().trim().toLowerCase().regex(/^(\*\.)?([a-z0-9-]+\.)*[a-z0-9-]+$/, 'must look like "example.com" or "*.example.com"'))
       .max(200),
+    readPaths: paths,
+    writePaths: paths,
+    copyPaths: paths,
   })
   .partial();
 
 const schemas = {
-  createCompany: z.object({ name, repoPath: z.string().trim().min(1).max(4000), createRepo: z.boolean().optional() }),
-  updateCompany: z.object({ name: name.optional(), paused: z.boolean().optional(), settings: companySettings.optional() }),
+  createCompany: z.object({ name, repoPath: z.string().trim().min(1).max(4000), createRepo: z.boolean().optional(), defaultBranch: branch.optional() }),
+  updateCompany: z.object({ name: name.optional(), defaultBranch: branch.optional(), paused: z.boolean().optional(), settings: companySettings.optional() }),
   updateAgent: z.object({
     name: name.optional(),
     model: z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "isn't a model name").optional(),
@@ -85,6 +91,7 @@ export function startServer({ engine, port, website, development = false }: Serv
     async (request: Bun.BunRequest<P>, server: Server<SocketData>): Promise<Response> => {
       const refused = refusal(request, server);
       if (refused) return refused;
+      server.timeout(request, 0); // Approving or cancelling may wait for git on a large repository.
       try {
         return Response.json(await handler(request));
       } catch (error) {
@@ -148,11 +155,10 @@ export function startServer({ engine, port, website, development = false }: Serv
   // ---- Live events
 
   const subscribe = (socket: Socket, { companyId, after }: ClientMessage) => {
-    if (!store.company(companyId)) {
-      socket.data.companyId = null;
-      send(socket, { type: "error", error: "That company doesn't exist." });
-      return;
-    }
+    socket.data.companyId = null;
+    if (!store.company(companyId)) throw new Refusal("That company doesn't exist.");
+    // Happens when the data folder was replaced. The website then loads everything again.
+    if (!store.hasEventsSince(after)) throw new Refusal("The event log doesn't go on from there. Load the company again.");
     // Nothing else runs between reading the log and subscribing, so no event is missed or sent twice.
     for (let seq = after; ; ) {
       const events = store.events(companyId, seq, 1000);
@@ -161,12 +167,11 @@ export function startServer({ engine, port, website, development = false }: Serv
       seq = events.at(-1)!.seq;
     }
     socket.data.companyId = companyId;
-    send(socket, { type: "event", event: statusEvent(engine.status()) });
   };
 
-  // Not stored, so it borrows the latest number instead of getting one.
+  // Not stored, so it has no number.
   const statusEvent = (status: EngineStatus): CompanyEvent => ({
-    seq: store.lastSeq(),
+    seq: 0,
     companyId: null,
     at: Date.now(),
     body: { type: "engine.status", status },
@@ -204,7 +209,10 @@ export function startServer({ engine, port, website, development = false }: Serv
       backpressureLimit: 64 * 1024 * 1024,
       closeOnBackpressureLimit: true,
       maxPayloadLength: 64 * 1024,
-      open: (socket) => void sockets.add(socket),
+      open(socket) {
+        sockets.add(socket);
+        send(socket, { type: "event", event: statusEvent(engine.status()) });
+      },
       close: (socket) => void sockets.delete(socket),
       message(socket, data) {
         try {

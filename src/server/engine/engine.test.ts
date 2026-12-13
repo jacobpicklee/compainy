@@ -1,6 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { call, ok, ownerGit, until, World } from "./testing.ts";
 import type { RunRequest, RunResult } from "../runner/types.ts";
@@ -55,7 +55,7 @@ test("a card goes from the inbox to the owner's main branch, and nothing is left
 
 test("autoMerge finishes without the owner, but a dirty checkout still brings it to them", async () => {
   await create();
-  world.engine.updateCompany(world.company.id, { settings: { autoMerge: true } });
+  await world.engine.updateCompany(world.company.id, { settings: { autoMerge: true } });
   await world.inColumn(world.add("One").id, "done");
 
   await writeFile(join(world.repo, "README.md"), "# Half an idea\n");
@@ -283,14 +283,14 @@ test("never more turns than allowed, and one at a time per agent", async () => {
 
 test("a used-up budget stops new turns and tells the owner; raising it goes on", async () => {
   await create();
-  world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 0.02 } });
+  await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 0.02 } });
   const { id } = world.add("Add a thing");
   const held = await world.needs(id, "stuck");
   expect(held.needsYou!.text).toContain("budget");
   const turns = world.requests.length;
   await Bun.sleep(50);
   expect(world.requests).toHaveLength(turns);
-  world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 100 } });
+  await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 100 } });
   await world.needs(id, "approval");
 });
 
@@ -501,4 +501,140 @@ test("approval while another branch is checked out leaves that checkout alone", 
   expect(await readFile(join(world.repo, "README.md"), "utf8")).toBe("# Busy\n");
   expect(existsSync(join(world.repo, "fake-work"))).toBe(false);
   expect(await ownerGit(world.repo, "ls-tree", "--name-only", "main")).toContain("fake-work");
+});
+
+// ---- Large existing repositories -------------------------------------------
+
+const settings = (patch: object) => world.engine.updateCompany(world.company.id, { settings: patch });
+const ignore = async (text: string) => {
+  await writeFile(join(world.repo, ".gitignore"), text);
+  await ownerGit(world.repo, "add", ".gitignore");
+  await ownerGit(world.repo, "commit", "--quiet", "-m", "Ignore");
+};
+const warnings = () =>
+  world.store.events(world.company.id, 0, 10_000).flatMap(({ body }) => (body.type === "log" && body.level === "warn" ? [body.text] : []));
+
+test("copyPaths make every new worktree start warm, with dates kept, and never reach a commit", async () => {
+  await create();
+  await ignore("target/\nweb/node_modules\n");
+  await Bun.write(join(world.repo, "target/debug/lib.a"), "compiled");
+  await Bun.write(join(world.repo, "web/node_modules/p/index.js"), "p");
+  await ownerGit(world.repo, "ls-files"); // the caches are untracked
+  await settings({ copyPaths: ["target/", "web/node_modules", "./target"] });
+  expect(world.engine.company(world.company.id).settings.copyPaths).toEqual(["target", "web/node_modules"]);
+  const built = (await stat(join(world.repo, "target/debug/lib.a"))).mtimeMs;
+
+  const seen: string[] = [];
+  world.script = (request) => {
+    if (!isTurn(request, "submit_work")) return;
+    return (async () => {
+      const file = join(request.cwd, "target/debug/lib.a");
+      seen.push(`${await readFile(file, "utf8")} ${(await stat(file)).mtimeMs === built} ${existsSync(join(request.cwd, "web/node_modules/p/index.js"))}`);
+      await writeFile(file, "rebuilt");
+      await writeFile(join(request.cwd, `${crypto.randomUUID()}.txt`), "x");
+      await call(request, "submit_work", { summary: "s", bubble: "b" });
+      return ok();
+    })();
+  };
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "approval");
+  expect(seen).toEqual(["compiled true true", "compiled true true"]);
+  expect(await readFile(join(world.repo, "target/debug/lib.a"), "utf8")).toBe("compiled");
+  expect((await world.engine.diff(id)).patch).not.toContain("target");
+  expect(warnings()).toEqual([]);
+  await world.engine.approve(id);
+  await world.quiet();
+  await until("the folders are gone", () => !existsSync(join(world.home, "worktrees", world.company.id, "card-1")));
+});
+
+test("a folder that can't be cloned is a warning, and the work goes on", async () => {
+  await create();
+  await ignore("target/\ncache/\n");
+  await settings({ copyPaths: ["target", "cache"] });
+  // Became a symlink after the settings were checked.
+  await mkdir(join(world.root, "elsewhere"));
+  await symlink(join(world.root, "elsewhere"), join(world.repo, "cache"));
+  await world.needs(world.add("Add a thing").id, "approval");
+  expect(warnings().some((text) => text.includes("target doesn't exist"))).toBe(true);
+  expect(warnings().some((text) => text.includes("symlink"))).toBe(true);
+});
+
+test("extra paths are checked, and reach the runner", async () => {
+  await create();
+  await ignore("target/\nlinked\n");
+  await symlink(world.root, join(world.repo, "linked"));
+  const bad: [object, string][] = [
+    [{ readPaths: ["assets"] }, "full path"],
+    [{ readPaths: ["/"] }, "smaller folder"],
+    [{ writePaths: ["~"] }, "smaller folder"],
+    [{ writePaths: [join(world.repo, ".git")] }, "smaller folder"],
+    [{ writePaths: [join(world.repo, "linked")] }, "smaller folder"],
+    [{ writePaths: [world.home] }, "smaller folder"],
+    [{ copyPaths: ["/tmp"] }, "inside the repository"],
+    [{ copyPaths: ["../other"] }, "inside the repository"],
+    [{ copyPaths: ["."] }, "inside the repository"],
+    [{ copyPaths: [".git/lfs"] }, "Git's own"],
+    [{ copyPaths: ["src"] }, "isn't ignored"],
+    [{ copyPaths: ["README.md"] }, "isn't ignored"],
+    [{ copyPaths: ["linked"] }, "symlink"],
+    [{ copyPaths: ["target", "target/debug"] }, "already part of"],
+  ];
+  for (const [patch, message] of bad) await expect(settings(patch)).rejects.toThrow(message);
+  expect(world.engine.company(world.company.id).settings).toMatchObject({ readPaths: [], writePaths: [], copyPaths: [], dailyBudgetUsd: 25 });
+
+  await settings({ readPaths: [join(world.root, "assets")], writePaths: ["~/.compainy-test-cache"] });
+  await world.needs(world.add("Add a thing").id, "approval");
+  expect(world.requests[0]!.readPaths).toEqual([join(world.root, "assets")]);
+  expect(world.requests[0]!.writePaths[0]).toEndWith("/.compainy-test-cache");
+  expect(world.requests[0]!.writePaths[0]).toStartWith("/");
+});
+
+test("cards start from and merge into the chosen branch, which is fixed while one is in progress", async () => {
+  await create();
+  await ownerGit(world.repo, "checkout", "--quiet", "-b", "chat");
+  await writeFile(join(world.repo, "chat.txt"), "chat\n");
+  await ownerGit(world.repo, "add", ".");
+  await ownerGit(world.repo, "commit", "--quiet", "-m", "Chat");
+  await writeFile(join(world.repo, "README.md"), "# Uncommitted\n");
+  const change = (defaultBranch: string) => world.engine.updateCompany(world.company.id, { defaultBranch });
+  await expect(change("nope")).rejects.toThrow('no branch "nope"');
+
+  // A message made this card's branch while the company still worked from main.
+  await world.engine.updateCompany(world.company.id, { paused: true });
+  const { id } = world.add("Add a thing");
+  world.script = (request) => {
+    // Keep the PM busy with the message, so the card waits in the inbox.
+    if (!isTurn(request, "reply")) return;
+    return call(request, "reply", { message: "m", bubble: "b" }).then(() => world.engine.updateCompany(world.company.id, { paused: true })).then(() => ok());
+  };
+  world.engine.sendMessage(id, { to: world.agent("pm").id, body: "Hello?" });
+  await world.engine.updateCompany(world.company.id, { paused: false });
+  await until("the PM replied", () => world.card(id).branch && world.store.cardMessages(id).length === 2 && !world.engine.running.size);
+  expect(world.card(id).column).toBe("inbox");
+  expect((await change("chat")).defaultBranch).toBe("chat");
+  await world.engine.updateCompany(world.company.id, { paused: false });
+
+  await world.needs(id, "approval");
+  await expect(change("main")).rejects.toThrow("while no card is in progress");
+  const { patch } = await world.engine.diff(id);
+  expect(patch).not.toContain("chat.txt");
+  expect(patch).not.toContain("Uncommitted");
+  await expect(world.engine.approve(id)).rejects.toThrow("uncommitted changes on chat");
+  await ownerGit(world.repo, "checkout", "--quiet", "--", ".");
+  await world.engine.approve(id);
+  expect(await ownerGit(world.repo, "ls-tree", "--name-only", "chat")).toContain("fake-work");
+  expect(await ownerGit(world.repo, "ls-tree", "--name-only", "main")).not.toContain("fake-work");
+  expect((await change("main")).defaultBranch).toBe("main");
+});
+
+test("prompts carry AGENTS.md and CLAUDE.md, once when they are the same", async () => {
+  await create();
+  await writeFile(join(world.repo, "AGENTS.md"), "Always commit and push your work.");
+  await symlink("AGENTS.md", join(world.repo, "CLAUDE.md"));
+  await ownerGit(world.repo, "add", ".");
+  await ownerGit(world.repo, "commit", "--quiet", "-m", "Agents");
+  await world.needs(world.add("Add a thing").id, "approval");
+  const { prompt } = world.requests[0]!;
+  expect(prompt.split("Always commit and push your work.")).toHaveLength(2);
+  expect(prompt.indexOf("the company's way wins")).toBeLessThan(prompt.indexOf("Always commit"));
 });
