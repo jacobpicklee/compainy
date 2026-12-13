@@ -116,6 +116,7 @@
 .conversation > .quiet { justify-self: start; }
 .conversation > ol > li { min-width: 0; padding-left: 14px; border-left: 4px solid var(--hair); }
 .conversation > ol > .mine { padding-block: 8px; border-color: var(--ink); background: var(--sunk); }
+.discuss > ol { max-height: min(38vh, 340px); overflow: auto; overscroll-behavior: contain; }
 .conversation .prose { font-size: 15px; line-height: 1.5; }
 .message-head { margin-bottom: 4px; color: var(--soft); font-size: 13px; }
 .message-head > :not(.who) { margin-left: 8px; }

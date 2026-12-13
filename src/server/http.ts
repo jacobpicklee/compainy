@@ -43,6 +43,7 @@ const schemas = {
   }),
   createCard: z.object({ title: z.string().trim().min(1).max(300), body: z.string().max(100_000) }),
   sendMessage: z.object({ to: z.string().min(1), body, replyTo: z.string().min(1).optional() }),
+  tell: z.object({ body }),
   requestChanges: z.object({ body }),
   settings: z
     .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable(), christmas: z.enum(["auto", "on", "off"]) })
@@ -138,6 +139,11 @@ export function startServer({ engine, port, key, website, addresses, development
     "/api/companies/:id/cards": {
       POST: route<"/api/companies/:id/cards">(async (request) =>
         engine.createCard(request.params.id, await read(request, schemas.createCard)),
+      ),
+    },
+    "/api/companies/:id/messages": {
+      POST: route<"/api/companies/:id/messages">(async (request) =>
+        engine.tell(request.params.id, (await read(request, schemas.tell)).body),
       ),
     },
     "/api/companies/:id/events": {

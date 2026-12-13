@@ -29,13 +29,14 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Git | `src/server/git.ts` | Branches, worktrees, commits, merges |
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
+| Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
 | HTTP | `src/server/http.ts`, `main.ts` | API, WebSocket, serves the website |
 | Website | `src/web/` | React. The drawing is in `office/`, what you hold close in `near/`, and everything without a page in `lib/` |
 
 Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
-`worktrees/<company id>/…`, the access key in `key`, and the running server's port in
-`running.json`.
+`worktrees/<company id>/…`, the access key in `key`, the running server's port in
+`running.json`, and the Discord bot's token in `discord.json`.
 
 ## The team
 
@@ -89,8 +90,15 @@ like. A theme with mistakes goes back to it with the drawing and the row to fix.
   for days and through restarts.
 - **Being asked is a job.** The colleague gets an `answer` job, and calls `reply`.
   The Architect may ask the owner first.
-- **The owner can write to the PM or the Architect** on any card at any time.
-  That is also an `answer` job.
+- **The owner can write to the Architect** on any card at any time. That is also an
+  `answer` job.
+- **The owner can talk with the PM** about a card or about anything (`engine/chat.ts`), and
+  the PM can act on it: add a card, pass on an answer, send a finished card back, retry or cancel.
+  Approving stays with the owner. This isn't a job. It runs beside the PM's work, takes no
+  place among the `maxConcurrentTurns`, and goes on while the company is paused, because the
+  owner is waiting. The daily budget and a usage pause do hold it back. Every answer is a
+  new session that gets the state of the board and what was last said. What was already done
+  is stored with the unanswered messages, so a turn that is cut off doesn't do it twice.
 - A question to the owner sets the card's `needsYou`. It clears when answered.
 - At most 5 questions per task between a developer and the Architect. After that
   the tool tells the developer to decide, or the Architect to ask the owner.
@@ -157,6 +165,23 @@ turns `company.decorating` says why, and the old theme stays.
   acted out.
 - **Pictures are canvases in the art's own pixels,** shown enlarged. Everything that does
   something is a real button over its drawing, so keyboards and screen readers work.
+
+## Discord
+
+An extra that starts only if `discord.json` is there. Whatever goes wrong with it, the
+companies go on working.
+
+- **A channel per company, a thread per card that needs the owner.** Everybody posts through a
+  webhook of their own, with their name and face (`face.ts` draws it from the office's art).
+  Only what needs the owner, or is finished, is posted.
+- **What the owner writes** in a channel goes to the PM. In a card's thread it answers the
+  open question, or goes to the PM if there is none. The bot reads nobody else, and the
+  channels are made private.
+- **Nothing is missed or said twice.** The bot reads the event log from where it was, so news
+  waits until Discord can be reached. After every reconnect it asks for messages that came in
+  between. What it has shown for each card is stored.
+- **The connection** (`gateway.ts`) is our own, because the usual library can throw where
+  nobody can catch it, which would end the agents' turns too.
 
 ## Git
 

@@ -1,0 +1,232 @@
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { DiscordAPIError } from "@discordjs/rest";
+import { ok, until, World } from "../engine/testing.ts";
+import type { Discord, Hook, Interaction, Post, Said } from "./api.ts";
+import { Bot } from "./bot.ts";
+
+setDefaultTimeout(40_000);
+
+const OWNER = "1";
+const press: Interaction = { id: "i", token: "t" };
+const refused = (status: number, code: number) => new DiscordAPIError({ code, message: "No" }, code, status, "POST", "url", { body: undefined, files: undefined });
+
+interface Posted extends Post {
+  id: string;
+  as: string;
+  channel: string;
+}
+
+/** A server in memory. */
+class Pretend implements Discord {
+  next = 100;
+  offline = false;
+  places: { id: string; name: string; topic?: string; parent?: string; isThread?: boolean; archived?: boolean }[] = [];
+  hooks = new Map<string, { name: string; channel: string }>();
+  posts: Posted[] = [];
+  history: Said[] = [];
+  reactions: string[] = [];
+  whispers: string[] = [];
+  asked: string[] = [];
+  private id = () => String(this.next++);
+  private reach(place?: string) {
+    if (this.offline) throw new Error("fetch failed");
+    if (place && !this.places.some(({ id }) => id === place)) throw refused(404, 10003);
+  }
+  private place(fields: Omit<Pretend["places"][number], "id">) {
+    const id = this.id();
+    this.places.push({ id, ...fields });
+    return id;
+  }
+
+  owner = async () => OWNER;
+  channels = async () => (this.reach(), this.places.filter(({ isThread }) => !isThread).map(({ id }) => id));
+  threads = async () => (this.reach(), this.places.filter(({ isThread, archived }) => isThread && !archived).map(({ id }) => id));
+  createCategory = async (name: string) => (this.reach(), this.place({ name }));
+  createChannel = async (parent: string, name: string, topic: string) => (this.reach(parent), this.place({ name, topic, parent }));
+  updateChannel = async (id: string, name: string, topic: string) => void Object.assign(this.places.find((place) => place.id === id)!, { name, topic });
+  async createHook(channel: string, name: string) {
+    this.reach(channel);
+    const id = this.id();
+    this.hooks.set(id, { name, channel });
+    return { id, token: "secret" };
+  }
+  updateHook = async (hook: Hook, name: string) => void (this.hooks.get(hook.id)!.name = name);
+  async post(hook: Hook, post: Post) {
+    const known = this.hooks.get(hook.id);
+    this.reach();
+    if (!known) throw refused(404, 10015);
+    const channel = post.thread ?? known.channel;
+    this.reach(channel);
+    const id = this.id();
+    this.posts.push({ ...post, id, as: known.name, channel });
+    return id;
+  }
+  removeButtons = async (_: Hook, message: string) => void (this.posts.find(({ id }) => id === message)!.buttons = undefined);
+  say = async (channel: string, content: string) => (this.reach(channel), void this.posts.push({ id: this.id(), as: "bot", channel, content }));
+  startThread = async (parent: string, _: string, name: string) => (this.reach(parent), this.place({ name, parent, isThread: true }));
+  archive = async (thread: string) => void (this.places.find(({ id }) => id === thread)!.archived = true);
+  typing = async () => {};
+  react = async (_: string, message: string, emoji: string) => void this.reactions.push(`${emoji} ${message}`);
+  messagesAfter = async (channel: string, after: string) => (this.reach(channel), this.history.filter((said) => said.channel === channel && Number(said.id) > Number(after)));
+  acknowledge = async () => {};
+  whisper = async (_: Interaction, content: string) => void this.whispers.push(content);
+  ask = async (_: Interaction, id: string) => void this.asked.push(id);
+
+  write(channel: string, text: string, author = OWNER): Said {
+    const said = { id: this.id(), channel, author, text, attachments: [] };
+    this.history.push(said);
+    return said;
+  }
+}
+
+let world: World;
+let discord: Pretend;
+let bot: Bot;
+afterEach(async () => {
+  await bot.stop();
+  await world.destroy();
+});
+async function create() {
+  world = await World.create();
+  discord = new Pretend();
+  connect();
+  await bot.idle();
+}
+function connect() {
+  bot = new Bot({ engine: world.engine, discord, retryMs: 20 });
+  bot.ready();
+}
+const channel = () => discord.places.find(({ name }) => name === "testers")!.id;
+const thread = () => until("there is a thread", () => discord.places.find(({ isThread }) => isThread));
+const posted = (text: string) => until(`"${text}" was posted`, () => discord.posts.find(({ content }) => content.includes(text)));
+const write = (place: string, text: string, author?: string) => {
+  const said = discord.write(place, text, author);
+  bot.said(said);
+  return said;
+};
+
+test("every company gets a channel, and what the owner writes there is answered by the PM", async () => {
+  await create();
+  const pm = world.agent("pm").name;
+  expect(discord.posts).toHaveLength(1);
+  expect(await posted(`I'm ${pm}`)).toMatchObject({ as: pm, channel: channel() });
+
+  write(channel(), "Not for you", "666");
+  write(channel(), "Please build it [card]");
+  expect(await posted("It's on the board.")).toMatchObject({ as: pm, channel: channel() });
+  expect(world.store.cards(world.company.id)).toHaveLength(1);
+  expect(world.store.recentMessages(world.company.id, 50).some(({ body }) => body === "Not for you")).toBe(false);
+
+  // What is said on the website is answered there.
+  const sent = world.engine.tell(world.company.id, "Hello from the website");
+  await until("the PM answered", () => world.store.recentMessages(world.company.id, 50).find(({ replyTo }) => replyTo === sent.id));
+  await bot.idle();
+  expect(discord.posts.filter(({ content }) => content.includes("simplest version"))).toEqual([]);
+
+  await world.engine.createCompany({ name: "Café Two", repoPath: `${world.root}/two`, createRepo: true });
+  await until("the new company has a channel", () => discord.places.some(({ name }) => name === "cafe-two"));
+});
+
+test("a card that needs the owner gets a thread, from the question to the merge", async () => {
+  await create();
+  const { id } = world.add("Add a thing [ask]");
+  const place = (await thread()).id;
+  expect(await posted("I have a question about card 1")).toMatchObject({ channel: channel() });
+  expect(await posted("Should this work for everyone")).toMatchObject({ channel: place, buttons: undefined });
+  const said = write(place, "Only signed-in people");
+  await until("the answer was taken", () => discord.reactions.includes(`✅ ${said.id}`));
+
+  const done = await until("it can be approved", () => discord.posts.find(({ buttons }) => buttons?.length === 2));
+  expect(done).toMatchObject({ channel: place, mention: OWNER });
+  expect(done.content).toContain("is ready.");
+  expect(discord.places.filter(({ isThread }) => isThread)).toHaveLength(1);
+
+  await bot.pressed(press, "666", done.id, `approve:${id}`);
+  expect(discord.whispers.at(-1)).toContain("Only the owner");
+  await bot.pressed(press, OWNER, done.id, `changes:${id}`);
+  expect(discord.asked).toEqual([`send-changes:${id}`]);
+  await bot.submitted(press, OWNER, `send-changes:${id}`, "Make it blue");
+  expect(await posted("> Make it blue")).toMatchObject({ channel: place });
+  const again = await until("it can be approved again", () => discord.posts.find(({ id, buttons }) => buttons?.length === 2 && id !== done.id));
+  expect(done.buttons).toBeUndefined();
+
+  // An old button does nothing.
+  await bot.pressed(press, OWNER, done.id, `approve:${id}`);
+  expect(discord.whispers.at(-1)).toContain("dealt with");
+  expect(world.card(id).column).toBe("approval");
+
+  write(place, "Why blue?");
+  expect(await posted("simplest version")).toMatchObject({ channel: place });
+
+  await bot.pressed(press, OWNER, again.id, `approve:${id}`);
+  expect(await posted("Merged into main.")).toMatchObject({ channel: place });
+  await until("the thread is put away", () => discord.places.find(({ id }) => id === place)!.archived);
+  expect(world.card(id).column).toBe("done");
+});
+
+test("a card that failed can be tried again, and one that merges by itself is announced", async () => {
+  await create();
+  await world.engine.updateCompany(world.company.id, { settings: { autoMerge: true } });
+  world.script = (request) => (request.tools.some(({ name }) => name === "submit_work") ? Promise.resolve(ok()) : undefined);
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "failed");
+  const failed = await until("it can be tried again", () => discord.posts.find(({ buttons }) => buttons?.[0]?.label === "Try again"));
+  await bot.pressed(press, OWNER, failed.id, `retry:${id}`);
+  expect(discord.whispers).toEqual([]);
+  await world.engine.cancel(id);
+  await posted("cancelled");
+
+  world.script = () => undefined;
+  world.add("Second");
+  expect(await posted("is finished and merged into main")).toMatchObject({ channel: channel() });
+});
+
+test("what happened while the line was down is told later, once, and missed messages are read", async () => {
+  await create();
+  discord.offline = true;
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "approval");
+  discord.write(channel(), "Are you there?");
+  discord.offline = false;
+  await posted("waits for your approval");
+  await posted("simplest version");
+  await bot.idle();
+
+  const before = discord.posts.length;
+  await bot.stop();
+  await world.restart();
+  discord.write(channel(), "And now? [card]");
+  connect();
+  await posted("It's on the board.");
+  await bot.idle();
+  expect(discord.posts).toHaveLength(before + 1);
+});
+
+test("what the owner removes on Discord is made again when it's needed", async () => {
+  await create();
+  const { id } = world.add("Add a thing [ask]");
+  const first = await thread();
+  await posted("Should this work for everyone");
+  await bot.idle();
+  discord.hooks.clear();
+  discord.places = discord.places.filter((place) => place !== first);
+  world.engine.sendMessage(id, { to: world.agent("pm").id, body: "Everyone", replyTo: world.card(id).needsYou!.messageId! });
+  const done = await until("it can be approved", () => discord.posts.find(({ buttons }) => buttons?.length === 2));
+  expect(done.channel).toBe((await thread()).id);
+  await bot.idle();
+
+  discord.places = [];
+  discord.hooks.clear();
+  await world.engine.approve(id);
+  await until("there is a new channel", () => discord.places.some(({ name }) => name === "testers"));
+});
+
+test("the PM who can't answer now is excused", async () => {
+  await create();
+  await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 0 } });
+  write(channel(), "Hello?");
+  expect(await posted("is used up")).toMatchObject({ as: "bot", channel: channel() });
+  world.add("One");
+  expect((await until("the PM says so", () => discord.posts.find(({ as, content }) => as !== "bot" && content.includes("budget")))).channel).toBe(channel());
+  expect(discord.places.some(({ isThread }) => isThread)).toBe(false);
+});

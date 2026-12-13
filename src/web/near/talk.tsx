@@ -1,14 +1,15 @@
 // Somebody from the team, standing right in front of you.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Agent, Card } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { Link, urls } from "../lib/router.tsx";
 import { lastWords, visits } from "../lib/room.ts";
-import { isOpen, shorten } from "../lib/state.ts";
+import { isOpen, shorten, type CompanyState } from "../lib/state.ts";
 import { DOING, ROLE_NAMES } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { Ago, Problem, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
+import { MessageItem } from "./conversation.tsx";
 import { UpClose } from "./face.tsx";
 import { Near, PutBack } from "./near.tsx";
 import { Needs } from "./needs.tsx";
@@ -16,7 +17,8 @@ import { Needs } from "./needs.tsx";
 export function Talk({ agent, state, close }: Close & { agent: Agent }) {
   const about = visits(state)[agent.id] ?? [];
   const [skipped, setSkipped] = useState(0);
-  const card = about[skipped % about.length];
+  const [aside, setAside] = useState(false);
+  const card = aside ? undefined : about[skipped % about.length];
   const role = ROLE_NAMES[agent.role];
   // They came with several things, so stay until the last one is dealt with.
   const words = useRef<HTMLDivElement>(null);
@@ -41,6 +43,7 @@ export function Talk({ agent, state, close }: Close & { agent: Agent }) {
             <div className="buttons">
               {card.needsYou!.reason === "approval" && <Link to={urls.card(card.companyId, card.number)} className="ink">Let me see</Link>}
               {about.length > 1 && <button type="button" className="quiet" onClick={() => setSkipped(skipped + 1)}>What else?</button>}
+              {agent.role === "pm" && <button type="button" className="quiet" onClick={() => setAside(true)}>Talk about something else</button>}
             </div>
           </>
         ) : (
@@ -57,20 +60,57 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
   const card = activity.cardId ? state.cards[activity.cardId] : undefined;
   const last = lastWords(agent.id, state.messages);
   const pm = Object.values(state.agents).find(({ role }) => role === "pm");
-  const listens = agent.role === "pm" || agent.role === "architect";
   return (
     <>
       <p>
         {activity.detail ?? DOING[activity.state]}{card && <>, for <Link to={urls.card(card.companyId, card.number)}>{card.title}</Link></>}.
         {state.company!.paused && activity.state === "idle" && " Work is paused."}
       </p>
-      {last && <p className="last"><q>{last.bubble ?? shorten(last.body)}</q> <span className="help">To <Who id={last.to} agents={state.agents} />, <Ago at={last.createdAt} /></span></p>}
-      {listens ? (
+      {last && agent.role !== "pm" && <p className="last"><q>{last.bubble ?? shorten(last.body)}</q> <span className="help">To <Who id={last.to} agents={state.agents} />, <Ago at={last.createdAt} /></span></p>}
+      {agent.role === "pm" ? (
+        <Discuss agent={agent} state={state} />
+      ) : agent.role === "architect" ? (
         <Write agent={agent} state={state} first={card} close={close} />
       ) : (
         pm && <p className="help">If something should be different, tell <Link to={urls.person(pm.companyId, pm.id)} replace>{pm.name}</Link>. They pass it on.</p>
       )}
     </>
+  );
+}
+
+/** How much of what was said before is in sight. */
+const LATEST = 12;
+
+/** Anything the owner wants to say to the PM, who can act on it. */
+function Discuss({ agent, state }: { agent: Agent; state: CompanyState }) {
+  const { live } = useApp();
+  const [text, setText] = useDraft(`tell:${agent.id}`);
+  const { busy, error, run } = useAction();
+  const said = Object.values(state.messages).filter(({ cardId }) => cardId === null).sort((a, b) => a.createdAt - b.createdAt).slice(-LATEST);
+  const last = said.at(-1);
+  const list = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [last?.id]);
+  return (
+    <div className="conversation discuss">
+      {last && <ol ref={list} tabIndex={0} aria-label="What was said" aria-live="polite">{said.map((message) => <MessageItem key={message.id} message={message} state={state} />)}</ol>}
+      {last?.from === "user" && <p className="help">{agent.name} will answer you here.</p>}
+      <form
+        className="fields"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            live.put({ type: "message.updated", message: await api.tell(agent.companyId, { body: text.trim() }) });
+            setText("");
+          });
+        }}
+      >
+        <textarea aria-label={`Message to ${agent.name}`} placeholder={last ? undefined : "Something you want, or a question about the work"} value={text} rows={2} required onChange={(event) => setText(event.target.value)} onKeyDown={sendOnEnter} />
+        <Problem text={error} />
+        <div className="buttons"><button className="ink" disabled={busy || !text.trim()}>{busy ? "Saying…" : "Say it"}</button></div>
+      </form>
+    </div>
   );
 }
 

@@ -45,6 +45,23 @@ the entrance of the building, choose "Open on another device", and scan the code
 The address stays until you run `bun run share --off`. If a phone asks you to sign in
 again, scan a new code: Safari forgets the key of a site you haven't used for a week.
 
+## On Discord
+
+Every company can have a channel on your own Discord server, where its Project Manager
+answers you. Ask for something and they add a card; ask how it's going and they tell you.
+A card that needs you gets a thread with the question, or with buttons to approve it.
+
+```sh
+bun run discord
+```
+
+It tells you how to make the bot, and gives you the link that adds it to your server. Then
+restart compAIny. Only the owner of the server is listened to, and only they can see the
+channels, unless you change that. What you and your Project Managers write there is stored
+by Discord.
+
+To stop it, delete `~/.compainy/discord.json` and restart.
+
 How it works: [docs/design.md](docs/design.md).
 
 ## Credits

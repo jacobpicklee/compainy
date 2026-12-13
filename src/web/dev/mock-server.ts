@@ -13,7 +13,7 @@ import type { OfficeTheme } from "../../shared/theme.ts";
 import type {
   Activity, Agent, Card, CardDiff, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
   CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Message, RequestChangesRequest, Role,
-  SendMessageRequest, ServerMessage, Settings, Task, Turn, UpdateAgentRequest, UpdateCompanyRequest,
+  SendMessageRequest, ServerMessage, Settings, Task, TellRequest, Turn, UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
 
 type Socket = ServerWebSocket<{ companyId: string | null }>;
@@ -483,6 +483,23 @@ async function api(request: Request, url: URL): Promise<unknown> {
         throw new Refused("A designer is already working on this office. Wait until it's finished, then ask again.", 409);
       void playDesigner(company, (await body<DecorateRequest>()).wish);
       return company;
+    }
+    case "POST companies/:id/messages": {
+      const company = find(companies, id, "company");
+      const pm = of(agents, company).find(({ role }) => role === "pm")!;
+      const put = (fields: Pick<Message, "from" | "to" | "kind" | "body"> & Partial<Message>): Message => {
+        const message: Message = { id: crypto.randomUUID(), companyId: company.id, cardId: null, taskId: null, bubble: null, replyTo: null, answeredAt: null, createdAt: Date.now(), ...fields };
+        messages.set(message.id, message);
+        emit(company.id, { type: "message.updated", message });
+        return message;
+      };
+      const message = put({ from: "user", to: pm.id, kind: "chat", body: (await body<TellRequest>()).body });
+      setTimeout(() => {
+        const card = addCard(company.id, message.body.slice(0, 60), message.body);
+        put({ from: pm.id, to: "user", kind: "answer", replyTo: message.id, body: `That's card ${card.number} now. I'll get to it next.`, bubble: "Straight onto the board!" });
+        void runInbox(company.id);
+      }, 3000 / speed);
+      return message;
     }
     case "POST companies/:id/cards": {
       const company = find(companies, id, "company");

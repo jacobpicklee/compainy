@@ -35,6 +35,7 @@ const JOBS: Record<string, string> = {
   "dev.work": "Building",
   "dev.fix": "Fixing what QA found",
   "qa.test": "Testing",
+  chat: "Talking with you",
 };
 
 export const jobName = (job: string) => JOBS[job] ?? (/(^|\.)answer$/.test(job) ? "Answering a question" : job);

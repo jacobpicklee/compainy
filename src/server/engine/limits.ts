@@ -22,6 +22,9 @@ export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; max
 /** The designer reads a little and draws a lot. */
 export const DESIGN_LIMITS = { access: "read", maxTurns: 80, maxUsd: 5 } as const;
 
+/** Answering the owner, who is waiting. */
+export const CHAT_LIMITS = { access: "read", maxTurns: 60, maxUsd: 3 } as const;
+
 /** A turn with no sign of life for this long counts as an error. One command may run for 30 minutes. */
 export const SILENCE_MS = 45 * MINUTE;
 /** How long an agent may go on after calling the tool that ends its job. */
