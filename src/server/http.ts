@@ -1,0 +1,245 @@
+// The API, the WebSocket and the website. Only this computer can reach it, and
+// only pages it served itself may use it.
+import type { HTMLBundle, Server, ServerWebSocket } from "bun";
+import { z } from "zod";
+import type { ClientMessage, CompanyEvent, EngineStatus, ServerMessage } from "../shared/types.ts";
+import type { Engine } from "./engine/index.ts";
+import { messageOf, Refusal } from "./errors.ts";
+
+const name = z.string().trim().min(1).max(100);
+const body = z.string().trim().min(1).max(100_000);
+
+const branch = z.string().trim().min(1).max(250);
+const paths = z.array(z.string().trim().min(1).max(4000)).max(50);
+
+const companySettings = z
+  .object({
+    autoMerge: z.boolean(),
+    dailyBudgetUsd: z.number().min(0).max(100_000),
+    maxQaFailures: z.number().int().min(1).max(20),
+    allowedDomains: z
+      .array(z.string().trim().toLowerCase().regex(/^(\*\.)?([a-z0-9-]+\.)*[a-z0-9-]+$/, 'must look like "example.com" or "*.example.com"'))
+      .max(200),
+    readPaths: paths,
+    writePaths: paths,
+    copyPaths: paths,
+  })
+  .partial();
+
+const schemas = {
+  createCompany: z.object({ name, repoPath: z.string().trim().min(1).max(4000), createRepo: z.boolean().optional(), defaultBranch: branch.optional() }),
+  updateCompany: z.object({ name: name.optional(), defaultBranch: branch.optional(), paused: z.boolean().optional(), settings: companySettings.optional() }),
+  updateAgent: z.object({
+    name: name.optional(),
+    model: z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "isn't a model name").optional(),
+    effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  }),
+  createCard: z.object({ title: z.string().trim().min(1).max(300), body: z.string().max(100_000) }),
+  sendMessage: z.object({ to: z.string().min(1), body, replyTo: z.string().min(1).optional() }),
+  requestChanges: z.object({ body }),
+  settings: z
+    .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1) })
+    .partial(),
+};
+
+const clientMessage = z.object({
+  type: z.literal("subscribe"),
+  companyId: z.string(),
+  after: z.number().int().min(0),
+}) satisfies z.ZodType<ClientMessage>;
+
+const eventsQuery = z.object({
+  after: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(1000).default(500),
+});
+
+interface SocketData {
+  companyId: string | null;
+}
+type Socket = ServerWebSocket<SocketData>;
+
+export interface ServerOptions {
+  engine: Engine;
+  port: number;
+  /** The website. Without it, only the API is served. */
+  website?: HTMLBundle;
+  development?: boolean;
+}
+
+export function startServer({ engine, port, website, development = false }: ServerOptions): Server<SocketData> {
+  const { store } = engine;
+  const sockets = new Set<Socket>();
+  const send = (socket: Socket, message: ServerMessage) => socket.send(JSON.stringify(message));
+
+  // ---- Who may ask
+
+  const refusal = (request: Request, server: Server<SocketData>): Response | null => {
+    const hosts = [`127.0.0.1:${server.port}`, `localhost:${server.port}`];
+    // Another site can point its own name at 127.0.0.1, but the browser then sends that name.
+    if (!hosts.includes(request.headers.get("host") ?? "")) return fail("This address isn't allowed.", 403);
+    const origin = request.headers.get("origin");
+    if (origin !== null && !hosts.some((host) => origin === `http://${host}`)) {
+      return fail("Other websites can't use compAIny.", 403);
+    }
+    // Catches reads by other sites, which browsers send without an Origin.
+    if (request.headers.get("sec-fetch-site") === "cross-site") return fail("Other websites can't use compAIny.", 403);
+    return null;
+  };
+
+  const route =
+    <P extends string>(handler: (request: Bun.BunRequest<P>) => unknown) =>
+    async (request: Bun.BunRequest<P>, server: Server<SocketData>): Promise<Response> => {
+      const refused = refusal(request, server);
+      if (refused) return refused;
+      server.timeout(request, 0); // Approving or cancelling may wait for git on a large repository.
+      try {
+        return Response.json(await handler(request));
+      } catch (error) {
+        if (error instanceof Refusal) return fail(error.message, error.status);
+        console.error(`${request.method} ${new URL(request.url).pathname} failed:`, error);
+        return fail(`Something went wrong: ${messageOf(error)}`, 500);
+      }
+    };
+
+  // ---- The API. See shared/types.ts.
+
+  const api = {
+    "/api/status": { GET: route(() => engine.status()) },
+    "/api/settings": { PATCH: route(async (request) => engine.updateSettings(await read(request, schemas.settings))) },
+    "/api/companies": {
+      GET: route(() => engine.companies()),
+      POST: route(async (request) => engine.createCompany(await read(request, schemas.createCompany))),
+    },
+    "/api/companies/:id": {
+      GET: route<"/api/companies/:id">((request) => engine.snapshot(request.params.id)),
+      PATCH: route<"/api/companies/:id">(async (request) =>
+        engine.updateCompany(request.params.id, await read(request, schemas.updateCompany)),
+      ),
+    },
+    "/api/companies/:id/cards": {
+      POST: route<"/api/companies/:id/cards">(async (request) =>
+        engine.createCard(request.params.id, await read(request, schemas.createCard)),
+      ),
+    },
+    "/api/companies/:id/events": {
+      GET: route<"/api/companies/:id/events">((request) => {
+        engine.company(request.params.id);
+        const query = check(Object.fromEntries(new URL(request.url).searchParams), eventsQuery);
+        return store.events(request.params.id, query.after, query.limit);
+      }),
+    },
+    "/api/agents/:id": {
+      PATCH: route<"/api/agents/:id">(async (request) =>
+        engine.updateAgent(request.params.id, await read(request, schemas.updateAgent)),
+      ),
+    },
+    "/api/cards/:id/messages": {
+      POST: route<"/api/cards/:id/messages">(async (request) =>
+        engine.sendMessage(request.params.id, await read(request, schemas.sendMessage)),
+      ),
+    },
+    "/api/cards/:id/request-changes": {
+      POST: route<"/api/cards/:id/request-changes">(async (request) =>
+        engine.requestChanges(request.params.id, (await read(request, schemas.requestChanges)).body),
+      ),
+    },
+    "/api/cards/:id/approve": { POST: route<"/api/cards/:id/approve">((request) => engine.approve(request.params.id)) },
+    "/api/cards/:id/retry": { POST: route<"/api/cards/:id/retry">((request) => engine.retry(request.params.id)) },
+    "/api/cards/:id/cancel": { POST: route<"/api/cards/:id/cancel">((request) => engine.cancel(request.params.id)) },
+    "/api/cards/:id/diff": { GET: route<"/api/cards/:id/diff">((request) => engine.diff(request.params.id)) },
+    "/api/*": route(() => {
+      throw new Refusal("There is nothing at this address.", 404);
+    }),
+  };
+
+  // ---- Live events
+
+  const subscribe = (socket: Socket, { companyId, after }: ClientMessage) => {
+    socket.data.companyId = null;
+    if (!store.company(companyId)) throw new Refusal("That company doesn't exist.");
+    // Happens when the data folder was replaced. The website then loads everything again.
+    if (!store.hasEventsSince(after)) throw new Refusal("The event log doesn't go on from there. Load the company again.");
+    // Nothing else runs between reading the log and subscribing, so no event is missed or sent twice.
+    for (let seq = after; ; ) {
+      const events = store.events(companyId, seq, 1000);
+      for (const event of events) send(socket, { type: "event", event });
+      if (events.length < 1000) break;
+      seq = events.at(-1)!.seq;
+    }
+    socket.data.companyId = companyId;
+  };
+
+  // Not stored, so it has no number.
+  const statusEvent = (status: EngineStatus): CompanyEvent => ({
+    seq: 0,
+    companyId: null,
+    at: Date.now(),
+    body: { type: "engine.status", status },
+  });
+
+  store.onCommit((events) => {
+    for (const event of events) {
+      for (const socket of sockets) if (socket.data.companyId === event.companyId) send(socket, { type: "event", event });
+    }
+  });
+  engine.onStatus((status) => {
+    const event = statusEvent(status);
+    for (const socket of sockets) send(socket, { type: "event", event });
+  });
+
+  return Bun.serve<SocketData>({
+    hostname: "127.0.0.1",
+    port,
+    development: development && { hmr: true, console: false },
+    maxRequestBodySize: 1024 * 1024,
+    idleTimeout: 120,
+    routes: {
+      ...api,
+      "/ws": (request: Request, server: Server<SocketData>) =>
+        refusal(request, server) ??
+        (server.upgrade(request, { data: { companyId: null } }) ? undefined : fail("This address is for WebSockets.", 426)),
+      "/*": website ?? new Response("The website isn't part of this build. The API is at /api.\n", { status: 404 }),
+    } as Bun.Serve.Routes<SocketData, string>,
+    error(error) {
+      console.error(error);
+      return fail("Something went wrong.", 500);
+    },
+    websocket: {
+      // A browser that falls this far behind is cut off, reconnects and catches up from the log.
+      backpressureLimit: 64 * 1024 * 1024,
+      closeOnBackpressureLimit: true,
+      maxPayloadLength: 64 * 1024,
+      open(socket) {
+        sockets.add(socket);
+        send(socket, { type: "event", event: statusEvent(engine.status()) });
+      },
+      close: (socket) => void sockets.delete(socket),
+      message(socket, data) {
+        try {
+          subscribe(socket, check(JSON.parse(String(data)), clientMessage));
+        } catch (error) {
+          send(socket, { type: "error", error: messageOf(error) });
+        }
+      },
+    },
+  });
+}
+
+const fail = (error: string, status: number) => Response.json({ error }, { status });
+
+function check<T>(value: unknown, schema: z.ZodType<T>): T {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const problems = parsed.error.issues.map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message));
+  throw new Refusal(problems.join("; "), 400);
+}
+
+async function read<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  let value: unknown;
+  try {
+    value = await request.json();
+  } catch {
+    throw new Refusal("The request body isn't valid JSON.", 400);
+  }
+  return check(value, schema);
+}

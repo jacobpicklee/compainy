@@ -1,0 +1,199 @@
+// Pretend agents for `bun run dev:fake` and the tests. Every role does its job by
+// calling the tools it is given, and developers really change files.
+//
+// Put these in a card's title or text to see the less ordinary paths:
+//   [ask]              the PM asks the owner a question first
+//   [ask-architect]    each developer asks the Architect a question first
+//   [fail-qa]          QA fails each task once
+//   [fail-qa-forever]  QA fails every time: the Architect rewrites the task, then the owner is asked
+//   [add-task]         the Architect adds a task at sign-off
+//   [limit]            the PM's first turn hits a plan limit that resets after 10 seconds
+//   [conflict]         both developers change the same line, so the second merge conflicts
+//   [silent]           developers end their turns without handing anything in
+//   [error]            developers' turns crash
+//   [hang]             developers never finish (cancel the card to stop them)
+//
+// The text is only in a job's full prompt, not in follow-ups, so "ask first" and
+// "hit a limit" happen once per job without the fake remembering anything.
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { ActivityState } from "../../shared/types.ts";
+import type { AgentRunner, RunRequest, RunResult } from "./types.ts";
+
+export interface FakeOptions {
+  /** Length of one step. A turn has three or four. */
+  delayMs?: number;
+}
+
+class Stop extends Error {
+  constructor(readonly outcome: RunResult["outcome"]) {
+    super(outcome);
+  }
+}
+
+export function createFakeRunner({ delayMs = 1100 }: FakeOptions = {}): AgentRunner {
+  return {
+    async run(request) {
+      const sessionId = request.resumeSessionId ?? `fake-${crypto.randomUUID()}`;
+      const result = (outcome: RunResult["outcome"], error: string | null = null): RunResult => ({
+        outcome,
+        error,
+        sessionId,
+        finalText: null,
+        usage: { inputTokens: 1200, outputTokens: 300, cacheReadTokens: 8000, cacheWriteTokens: 900, estimatedUsd: 0.01 },
+      });
+      const step = async (state: ActivityState, detail: string | null = null) => {
+        if (request.signal.aborted) throw new Stop("aborted");
+        request.onActivity(state, detail);
+        await pause(delayMs, request.signal);
+        if (request.signal.aborted) throw new Stop("aborted");
+      };
+      try {
+        request.onSession(sessionId);
+        await step("thinking");
+        await play(request, step);
+        return result("completed");
+      } catch (error) {
+        if (error instanceof Stop) return result(error.outcome);
+        return result("error", error instanceof Error ? error.message : String(error));
+      }
+    },
+  };
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (ms <= 0 || signal.aborted) return resolve();
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms * (0.7 + Math.random() * 0.6));
+    signal.addEventListener("abort", finish);
+  });
+}
+
+async function play(request: RunRequest, step: (state: ActivityState, detail?: string | null) => Promise<void>) {
+  const { prompt, cwd } = request;
+  const has = (trigger: string) => prompt.includes(`[${trigger}]`);
+  const tool = (name: string) => request.tools.find((candidate) => candidate.name === name);
+  const call = async (name: string, input: Record<string, unknown>) => {
+    const found = tool(name);
+    if (!found) throw new Error(`The fake agent has no tool ${name}.`);
+    await step("talking", null);
+    await found.handler(input);
+  };
+  const alreadyAnswered = prompt.includes("## Questions you asked, and the answers");
+  const title = prompt.match(/^## Card \d+: (.+)$/m)?.[1]?.replace(/\[[\w-]+\]/g, "").trim() || "the card";
+
+  if (tool("submit_requirements")) {
+    await step("reading", "Reading README.md");
+    if (has("limit")) {
+      request.onUsageLimit({ type: "five_hour", utilization: 1, resetsAt: Date.now() + 10_000, rejected: true, usingOverage: false });
+      throw new Stop("rate_limited");
+    }
+    if (has("ask") && !alreadyAnswered) {
+      return call("ask_owner", { question: "Should this work for everyone, or only for signed-in people? I'd suggest everyone.", bubble: "Quick one for the boss!" });
+    }
+    return call("submit_requirements", {
+      requirements: `**Goal:** ${title}\n\n- It works as described on the card\n- It is covered by a check\n\n**Out of scope:** anything else`,
+      bubble: "Requirements, fresh from the oven.",
+    });
+  }
+
+  if (tool("submit_design")) {
+    await step("reading", "Looking through src/");
+    const first = Number(prompt.match(/They are numbered from (\d+)/)?.[1] ?? 1);
+    return call("submit_design", {
+      design: `A small module for the core and another that uses it.\n\nBoth live in \`fake-work/\`.`,
+      tasks: [
+        { title: "Build the core", description: "Add the core module.", acceptance: ["The module exists"], assignee: "senior", dependsOn: [] },
+        {
+          title: "Add the page text",
+          description: "Add the text in its own file.",
+          acceptance: ["The text exists"],
+          assignee: "junior",
+          dependsOn: has("conflict") ? [] : [first],
+        },
+      ],
+      bubble: "Two boxes and an arrow. Beautiful.",
+    });
+  }
+
+  if (tool("sign_off")) {
+    await step("reading", "Checking the combined result");
+    const tasks = Number(prompt.match(/They are numbered from (\d+)/)?.[1] ?? 1) - 1;
+    if (has("add-task") && tasks <= 2) {
+      return call("sign_off", {
+        approved: false,
+        notes: "One loose end.",
+        tasks: [{ title: "Tie up the loose end", description: "Add the missing note.", acceptance: ["The note exists"], assignee: "junior" }],
+        bubble: "Nearly. One more thing.",
+      });
+    }
+    return call("sign_off", { approved: true, notes: "The parts fit together.", bubble: "Ship-shape." });
+  }
+
+  if (tool("revise_task")) {
+    await step("reading", "Reading QA's report");
+    return call("revise_task", {
+      description: "Do it again, with the steps spelled out: write the file, then check it.",
+      acceptance: ["The file exists"],
+      bubble: "Let me put that more clearly.",
+    });
+  }
+
+  if (tool("submit_work")) {
+    if (has("error")) throw new Error("The fake developer tripped over a cable.");
+    if (has("silent")) return;
+    if (has("ask-architect") && !alreadyAnswered) {
+      return call("ask_architect", { question: "Should the module have a default export?", bubble: "Psst, got a second?" });
+    }
+    const conflicts = [...prompt.matchAll(/^- `(.+)`$/gm)].map((match) => match[1]!);
+    if (conflicts.length) {
+      for (const file of conflicts) {
+        await step("typing", `Resolving ${file}`);
+        const text = await readFile(join(cwd, file), "utf8");
+        await writeFile(join(cwd, file), text.replace(/^(<{7} .*|={7}|>{7} .*)\n/gm, ""));
+      }
+    } else {
+      const task = prompt.match(/^## Task (\d+)/m)?.[1] ?? "x";
+      const name = has("conflict") ? "shared.txt" : `task-${task}-${cwd.split("/").pop()}.txt`;
+      const file = join(cwd, "fake-work", name);
+      await step("typing", `Editing fake-work/${name}`);
+      await mkdir(join(cwd, "fake-work"), { recursive: true });
+      const before = await readFile(file, "utf8").catch(() => "");
+      await writeFile(file, `${before}${title}: task ${task}, version ${before.split("\n").length}\n`);
+      if (has("hang")) while (true) await step("typing", `Still editing ${name}`).then(() => pause(50, request.signal));
+    }
+    await step("running", "Running the tests");
+    return call("submit_work", { summary: "Wrote the file and checked it.", bubble: "Done and dusted!" });
+  }
+
+  if (tool("submit_qa")) {
+    await step("running", "Running the tests");
+    // QA leaves things behind; the server must not keep them.
+    await writeFile(join(cwd, "qa-scratch.txt"), "QA was here\n");
+    const firstLook = !prompt.includes("## Your report on the previous version");
+    const passed = !(has("fail-qa-forever") || (has("fail-qa") && firstLook));
+    return call("submit_qa", {
+      passed,
+      report: passed ? "Everything on the list works." : "The file is there, but the text is wrong.\n\n1. Open the file\n2. Read it",
+      bubble: passed ? "Can't break it. Annoying." : "Found one!",
+    });
+  }
+
+  if (tool("submit_report")) {
+    await step("typing", "Editing FAKE-NOTES.md");
+    const before = await readFile(join(cwd, "FAKE-NOTES.md"), "utf8").catch(() => "# Notes\n");
+    if (!before.includes(`- ${title}\n`)) await writeFile(join(cwd, "FAKE-NOTES.md"), `${before}- ${title}\n`);
+    return call("submit_report", { report: `**${title}** is ready.\n\nLook in \`fake-work/\` to see it.`, bubble: "Drumroll, please." });
+  }
+
+  if (tool("reply")) {
+    await step("reading", "Looking it up");
+    return call("reply", { message: "Yes, go with the simplest version.", bubble: "Good question!" });
+  }
+  throw new Error("The fake agent doesn't know this job.");
+}

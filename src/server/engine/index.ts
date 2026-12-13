@@ -1,0 +1,1180 @@
+// The engine decides whose turn it is. It is a state machine over the store:
+// a job's tool call records a result, and when the turn ends the result moves the
+// work on. Anything in memory here can be lost at any moment without harm.
+import { existsSync } from "node:fs";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { join, sep } from "node:path";
+import type {
+  Agent,
+  Card,
+  CardDiff,
+  Company,
+  CompanySnapshot,
+  CompanySummary,
+  CreateCardRequest,
+  CreateCompanyRequest,
+  EngineStatus,
+  Message,
+  NeedsYou,
+  SendMessageRequest,
+  Settings,
+  Task,
+  UpdateAgentRequest,
+  UpdateCompanyRequest,
+} from "../../shared/types.ts";
+import { messageOf, Refusal } from "../errors.ts";
+import { checkBaseBranch, openRepo, Repo } from "../git.ts";
+import type { AgentRunner, RunResult, UsageLimit } from "../runner/types.ts";
+import type { Job, Store } from "../store.ts";
+import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
+import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
+import { checkPaths } from "./settings.ts";
+import { newTeam } from "./team.ts";
+import { toolsFor } from "./tools.ts";
+import { finishJob } from "./workflow.ts";
+
+const MINUTE = 60_000;
+
+interface Limit extends UsageLimit {
+  at: number;
+}
+
+/** One job being worked on in this process. */
+export interface Run {
+  jobId: string;
+  agentId: string;
+  cardId: string;
+  /** Null when only the last step of a job is being finished, with no agent involved. */
+  turnId: string | null;
+  cwd: string | null;
+  abort: AbortController;
+  lastSign: number;
+  done: Promise<void>;
+}
+
+export interface EngineOptions {
+  store: Store;
+  runner: AgentRunner;
+  /** Real path of the data folder. */
+  home: string;
+  fake?: boolean;
+  // For the tests. See limits.ts.
+  retryDelayMs?: number;
+  graceMs?: number;
+  silenceMs?: number;
+}
+
+export const newMessage = (
+  fields: Pick<Message, "companyId" | "cardId" | "from" | "to" | "kind" | "body"> & Partial<Message>,
+): Message => ({
+  id: crypto.randomUUID(),
+  taskId: null,
+  bubble: null,
+  replyTo: null,
+  answeredAt: null,
+  createdAt: Date.now(),
+  ...fields,
+});
+
+export class Engine {
+  readonly store: Store;
+  readonly running = new Map<string, Run>();
+  private runner: AgentRunner;
+  private home: string;
+  private fake: boolean;
+  private retryDelayMs: number;
+  readonly graceMs: number;
+  private silenceMs: number;
+
+  private repos = new Map<string, Repo>();
+  private background = new Set<Promise<void>>();
+  private cleanupSkipped = new Set<string>();
+  private statusListeners = new Set<(status: EngineStatus) => void>();
+  private lastStatus = "";
+  private started = false;
+  private stopped = false;
+  private poked = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
+
+  constructor(options: EngineOptions) {
+    this.store = options.store;
+    this.runner = options.runner;
+    this.home = options.home;
+    this.fake = options.fake ?? false;
+    this.retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
+    this.graceMs = options.graceMs ?? GRACE_MS;
+    this.silenceMs = options.silenceMs ?? SILENCE_MS;
+  }
+
+  // ---- Starting and stopping
+
+  /** Picks up where the last process stopped. */
+  async start() {
+    const { store } = this;
+    store.tx(() => {
+      for (const turn of store.openTurns()) {
+        store.putTurn({ ...turn, endedAt: Date.now(), outcome: "aborted", error: "The server stopped during this turn." });
+      }
+      for (const job of store.jobs("running")) {
+        // The session may or may not have received its last prompt, so it gets the whole job again.
+        store.updateJob(job.id, { state: "queued", promptedSession: null });
+      }
+      for (const company of store.companies()) for (const agent of store.agents(company.id)) this.rest(agent.id);
+    });
+    for (const company of store.companies()) await this.clearStaleLocks(company);
+    this.started = true;
+    store.onCommit((events) => {
+      if (events.length) this.poke();
+    });
+    this.watchdog = setInterval(() => this.checkSilence(), Math.min(this.silenceMs, MINUTE));
+    this.poke();
+  }
+
+  private async clearStaleLocks(company: Company) {
+    try {
+      const repo = this.repo(company.id);
+      for (const path of this.store.keys("ready:")) {
+        if (path.startsWith(repo.worktreeRoot + sep)) await repo.clearStaleLocks(path);
+      }
+      for (const { branch } of [...this.store.cards(company.id), ...this.store.companyTasks(company.id)]) {
+        if (branch) await repo.clearStaleBranchLock(branch);
+      }
+      this.inBackground(repo.emptyTrash());
+    } catch (error) {
+      console.warn(`Couldn't check ${company.repoPath}:`, messageOf(error));
+    }
+  }
+
+  /** Stops turns without deciding anything about them. The next start carries on. */
+  async stop() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    if (this.watchdog) clearInterval(this.watchdog);
+    const runs = [...this.running.values()];
+    for (const run of runs) run.abort.abort();
+    await Promise.race([
+      Promise.all([...runs.map((run) => run.done), ...this.background]),
+      Bun.sleep(10_000),
+    ]);
+  }
+
+  private inBackground(work: Promise<void>) {
+    const tracked = work.catch((error) => console.warn("Tidying up failed:", messageOf(error)));
+    this.background.add(tracked);
+    void tracked.finally(() => this.background.delete(tracked));
+  }
+
+  get isStopped() {
+    return this.stopped;
+  }
+
+  // ---- Reading
+
+  companies(): CompanySummary[] {
+    return this.store.companies().map((company) => {
+      const cards = this.store.cards(company.id);
+      return {
+        company,
+        agents: this.store.agents(company.id),
+        openCards: cards.filter((card) => card.column !== "done" && card.column !== "cancelled").length,
+        needsYou: cards.filter((card) => card.needsYou).length,
+        todayUsd: this.todayUsd(company.id),
+      };
+    });
+  }
+
+  snapshot(companyId: string): CompanySnapshot {
+    const { store } = this;
+    return {
+      company: this.company(companyId),
+      agents: store.agents(companyId),
+      cards: store.cards(companyId),
+      tasks: store.companyTasks(companyId),
+      messages: store.recentMessages(companyId, 500),
+      turns: store.recentTurns(companyId, 200),
+      todayUsd: this.todayUsd(companyId),
+      lastSeq: store.lastSeq(),
+    };
+  }
+
+  company(id: string): Company {
+    const company = this.store.company(id);
+    if (!company) throw new Refusal("That company doesn't exist.", 404);
+    return company;
+  }
+
+  card(id: string): Card {
+    const card = this.store.card(id);
+    if (!card) throw new Refusal("That card doesn't exist.", 404);
+    return card;
+  }
+
+  async diff(cardId: string): Promise<CardDiff> {
+    const card = this.card(cardId);
+    const repo = this.repo(card.companyId);
+    const merged = this.store.get<{ base: string; head: string }>(`merged:${cardId}`);
+    if (card.column === "done" && merged) return repo.diff(merged.base, merged.head, 1_000_000);
+    if (!card.branch || !(await repo.branchExists(card.branch))) return { patch: "", truncated: false };
+    const head = await repo.tip(card.branch);
+    const base = await repo.mergeBase(await repo.tip(this.company(card.companyId).defaultBranch), head);
+    return repo.diff(base, head, 1_000_000);
+  }
+
+  // ---- What the owner can do
+
+  async createCompany(input: CreateCompanyRequest): Promise<Company> {
+    const { path, defaultBranch } = await openRepo(input.repoPath, input.createRepo ?? false, this.home, input.defaultBranch);
+    return this.store.tx(() => {
+      const other = this.store.companies().find((company) => company.repoPath === path);
+      if (other) throw new Refusal(`${other.name} already works on ${path}.`);
+      const company: Company = {
+        id: crypto.randomUUID(),
+        name: input.name,
+        repoPath: path,
+        defaultBranch,
+        paused: false,
+        settings: DEFAULT_COMPANY_SETTINGS,
+        createdAt: Date.now(),
+      };
+      this.store.putCompany(company);
+      for (const agent of newTeam(company.id)) this.store.putAgent(agent);
+      return company;
+    });
+  }
+
+  async updateCompany(id: string, patch: UpdateCompanyRequest): Promise<Company> {
+    const { repoPath } = this.company(id);
+    if (patch.defaultBranch !== undefined) await checkBaseBranch(repoPath, patch.defaultBranch);
+    const settings = await checkPaths(patch.settings ?? {}, repoPath, this.home);
+    return this.store.tx(() => {
+      const company = this.company(id);
+      if (patch.defaultBranch !== undefined && patch.defaultBranch !== company.defaultBranch) {
+        const busy = this.store.cards(id).filter((card) => !["inbox", "done", "cancelled"].includes(card.column));
+        if (busy.length) {
+          throw new Refusal(
+            `The branch can only be changed while no card is in progress. Finish or cancel ${busy.map((card) => `card ${card.number}`).join(", ")} first.`,
+          );
+        }
+      }
+      const next = { ...company, ...patch, settings: { ...company.settings, ...settings } };
+      this.store.putCompany(next);
+      return next;
+    });
+  }
+
+  updateAgent(id: string, patch: UpdateAgentRequest): Agent {
+    return this.store.tx(() => {
+      const agent = this.store.agent(id);
+      if (!agent) throw new Refusal("That agent doesn't exist.", 404);
+      const next = { ...agent, ...patch };
+      this.store.putAgent(next);
+      return next;
+    });
+  }
+
+  createCard(companyId: string, input: CreateCardRequest): Card {
+    return this.store.tx(() => {
+      this.company(companyId);
+      const now = Date.now();
+      const card: Card = {
+        id: crypto.randomUUID(),
+        companyId,
+        number: Math.max(0, ...this.store.cards(companyId).map((other) => other.number)) + 1,
+        title: input.title,
+        body: input.body,
+        column: "inbox",
+        needsYou: null,
+        requirements: null,
+        design: null,
+        report: null,
+        branch: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.store.putCard(card);
+      return card;
+    });
+  }
+
+  sendMessage(cardId: string, input: SendMessageRequest): Message {
+    return this.store.tx(() => {
+      const card = this.card(cardId);
+      const fields = { companyId: card.companyId, cardId, from: "user", body: input.body };
+
+      // The website may not know who asked, so the question decides who gets the answer.
+      if (input.replyTo) {
+        const question = this.store.message(input.replyTo);
+        if (!question || question.cardId !== cardId || question.kind !== "question" || question.to !== "user") {
+          throw new Refusal("That question doesn't exist on this card.", 404);
+        }
+        if (question.answeredAt) throw new Refusal("That question has already been answered.");
+        if (!this.asker(question)) throw new Refusal("Nobody is waiting for that answer any more.");
+        return this.answer(question, newMessage({ ...fields, to: question.from, taskId: question.taskId, kind: "answer" }));
+      }
+
+      const agent = this.store.agent(input.to);
+      if (!agent || agent.companyId !== card.companyId) throw new Refusal("That agent doesn't work here.", 404);
+
+      if (agent.role !== "pm" && agent.role !== "architect") {
+        throw new Refusal("You can write to the Project Manager or the Architect. They pass things on.", 400);
+      }
+      const message = newMessage({ ...fields, to: agent.id, kind: "chat" });
+      this.store.putMessage(message);
+      this.enqueue({ kind: "answer", agentId: agent.id, cardId, data: { messageId: message.id } });
+      return message;
+    });
+  }
+
+  async approve(cardId: string): Promise<Card> {
+    const { companyId } = this.card(cardId);
+    return this.repo(companyId).lock(async () => {
+      if (this.card(cardId).column !== "approval") throw new Refusal("This card isn't waiting for approval.");
+      await this.mergeCard(cardId);
+      return this.card(cardId);
+    });
+  }
+
+  /**
+   * Merges a finished card into the default branch, inside the repository lock.
+   * If the default branch has moved in a way that conflicts, a developer gets a
+   * task to sort it out. Throws when the owner's checkout is in the way.
+   */
+  async mergeCard(cardId: string, alsoInTx: () => void = () => {}): Promise<void> {
+    const { store } = this;
+    const card = this.card(cardId);
+    const company = this.company(card.companyId);
+    const repo = this.repo(company.id);
+    const head = await repo.tip(card.branch!);
+    const base = await repo.mergeBase(await repo.tip(company.defaultBranch), head);
+    // After a crash between the merge and the update below, base is already head. Keep the first record then.
+    if (base !== head) store.set(`merged:${cardId}`, { base, head });
+    const result = await repo.merge(
+      company.defaultBranch,
+      card.branch!,
+      `${card.title}\n\nCard ${card.number}, built by ${company.name} with compAIny.`,
+    );
+    store.tx(() => {
+      alsoInTx();
+      if (result.status !== "conflict") {
+        store.updateCard(cardId, { column: "done" });
+        store.set(`note:${cardId}`, null);
+        store.set(`cleanup:${cardId}`, true);
+        this.log(card, `Card ${card.number} was merged into ${company.defaultBranch}.`);
+      } else {
+        store.set(`merged:${cardId}`, null);
+        store.set(`conflicts:${cardId}`, (store.get<number>(`conflicts:${cardId}`) ?? 0) + 1);
+        this.createConflictTask(card, company, result.files);
+      }
+      this.refreshNeedsYou(cardId);
+    });
+  }
+
+  private createConflictTask(card: Card, company: Company, files: string[]) {
+    const tasks = this.store.tasks(card.id);
+    const now = Date.now();
+    const task: Task = {
+      id: crypto.randomUUID(),
+      companyId: card.companyId,
+      cardId: card.id,
+      number: Math.max(0, ...tasks.map((other) => other.number)) + 1,
+      title: `Bring in the latest ${company.defaultBranch}`,
+      description: `${company.defaultBranch} has changed since this card started, and the changes conflict in ${files.join(", ")}. Merge them so that both sides keep working.`,
+      acceptance: [
+        "The card's requirements are still met",
+        `What changed on ${company.defaultBranch} still works`,
+        "No conflict markers are left",
+      ],
+      assigneeId: this.byRole(card.companyId, "senior_dev").id,
+      dependsOn: [],
+      status: "todo",
+      branch: null,
+      qaFailures: 0,
+      escalations: 0,
+      summary: null,
+      qaReport: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.store.putTask(task);
+    this.store.updateCard(card.id, { column: "in_progress" });
+    this.store.putMessage(
+      newMessage({
+        companyId: card.companyId,
+        cardId: card.id,
+        taskId: task.id,
+        from: "system",
+        to: task.assigneeId,
+        kind: "handoff",
+        body: task.description,
+      }),
+    );
+    this.enqueue({ kind: "dev.work", agentId: task.assigneeId, cardId: card.id, taskId: task.id, data: { mergeFrom: "default" } });
+  }
+
+  requestChanges(cardId: string, body: string): Card {
+    const { store } = this;
+    return store.tx(() => {
+      const card = this.card(cardId);
+      if (card.column !== "approval") throw new Refusal("You can request changes once the card is waiting for approval.");
+      const architect = this.byRole(card.companyId, "architect");
+      store.putMessage(
+        newMessage({ companyId: card.companyId, cardId, from: "user", to: architect.id, kind: "handoff", body }),
+      );
+      store.set(`note:${cardId}`, null);
+      store.set(`rounds:${cardId}`, null);
+      store.set(`conflicts:${cardId}`, null);
+      store.updateCard(cardId, { column: "design" });
+      this.enqueue({ kind: "architect.design", agentId: architect.id, cardId, data: { changes: body } });
+      return this.refreshNeedsYou(cardId);
+    });
+  }
+
+  retry(cardId: string): Card {
+    return this.store.tx(() => {
+      const card = this.card(cardId);
+      if (this.isBudgetHold(card)) {
+        // Going over the budget is decided in the settings. This only looks again.
+        this.poke();
+        return this.refreshNeedsYou(cardId, this.isOverBudget(this.company(card.companyId)));
+      }
+      const failed = this.store.cardJobs(cardId).filter((job) => job.state === "failed");
+      if (!failed.length) throw new Refusal("Nothing on this card has failed.");
+      for (const job of failed) {
+        this.store.updateJob(job.id, {
+          state: "queued",
+          reminders: 0,
+          continues: 0,
+          errors: 0,
+          notBefore: 0,
+          error: null,
+          // An answer that hasn't been delivered yet is worth more than a note about the failure.
+          nudge: job.nudge?.type === "answer" ? job.nudge : { type: "continue", why: `The owner asked you to try again. What went wrong: ${job.error}` },
+        });
+      }
+      return this.refreshNeedsYou(cardId);
+    });
+  }
+
+  async cancel(cardId: string): Promise<Card> {
+    const { store } = this;
+    const { companyId, column } = this.card(cardId);
+    const stopRuns = () => {
+      for (const run of this.running.values()) if (run.cardId === cardId) run.abort.abort();
+    };
+    // Cloning a large folder is the one slow step that would keep the owner waiting below.
+    if (column !== "done" && column !== "cancelled") stopRuns();
+    // Waits for a git step in progress, so a card is never both merged and cancelled.
+    return this.repo(companyId).lock(async () => {
+      const card = store.tx(() => {
+        const { column } = this.card(cardId);
+        if (column === "done") throw new Refusal("This card is already done.");
+        if (column === "cancelled") throw new Refusal("This card is already cancelled.");
+        for (const job of store.cardJobs(cardId)) {
+          if (job.state !== "done" && job.state !== "cancelled") store.updateJob(job.id, { state: "cancelled" });
+        }
+        for (const task of store.tasks(cardId)) {
+          if (task.status !== "merged") store.updateTask(task.id, { status: "cancelled" });
+        }
+        store.updateCard(cardId, { column: "cancelled" });
+        store.set(`cleanup:${cardId}`, true);
+        for (const agent of store.agents(companyId)) if (!this.isBusy(agent.id)) this.rest(agent.id);
+        return this.refreshNeedsYou(cardId);
+      });
+      stopRuns();
+      return card;
+    });
+  }
+
+  // ---- Settings, usage and status
+
+  settings(): Settings {
+    return { ...DEFAULT_SETTINGS, ...this.store.get<Partial<Settings>>("settings") };
+  }
+
+  updateSettings(patch: Partial<Settings>): EngineStatus {
+    this.store.set("settings", { ...this.settings(), ...patch });
+    this.poke();
+    return this.status();
+  }
+
+  private limits(): Record<string, Limit> {
+    const now = Date.now();
+    const limits = this.store.get<Record<string, Limit>>("limits") ?? {};
+    return Object.fromEntries(Object.entries(limits).filter(([, limit]) => limit.resetsAt === null || limit.resetsAt > now));
+  }
+
+  private noteLimit(limit: UsageLimit) {
+    if (this.stopped) return;
+    this.store.set("limits", { ...this.limits(), [limit.type]: { ...limit, at: Date.now() } });
+    this.poke();
+  }
+
+  private usagePause(): EngineStatus["usagePause"] {
+    const { usagePauseAt } = this.settings();
+    let pause: { reason: string; until: number } | null = null;
+    for (const limit of Object.values(this.limits())) {
+      const until = limit.resetsAt ?? limit.at + UNKNOWN_RESET_MS;
+      if (until <= Date.now() || (pause && pause.until >= until)) continue;
+      const name = limit.type.replaceAll("_", " ");
+      if (limit.rejected) pause = { reason: `The ${name} limit of your plan has been reached.`, until };
+      else if (limit.usingOverage) pause = { reason: `Paid extra usage has started (${name} limit).`, until };
+      else if ((limit.utilization ?? 0) >= usagePauseAt) {
+        pause = { reason: `${Math.round(limit.utilization! * 100)}% of your plan's ${name} limit is used.`, until };
+      }
+    }
+    return pause;
+  }
+
+  status(): EngineStatus {
+    return {
+      fake: this.fake,
+      runningTurns: this.turnsRunning(),
+      queuedJobs: this.store.jobs("queued").length,
+      settings: this.settings(),
+      usagePause: this.usagePause(),
+      planUsage: Object.fromEntries(
+        Object.entries(this.limits()).map(([type, { utilization, resetsAt }]) => [type, { utilization, resetsAt }]),
+      ),
+    };
+  }
+
+  onStatus(listener: (status: EngineStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => this.statusListeners.delete(listener);
+  }
+
+  private isOverBudget(company: Company): boolean {
+    return this.todayUsd(company.id) >= company.settings.dailyBudgetUsd;
+  }
+
+  private todayUsd(companyId: string): number {
+    return this.store.usdSince(companyId, new Date().setHours(0, 0, 0, 0));
+  }
+
+  // ---- Building blocks shared with tools.ts and workflow.ts
+
+  repo(companyId: string): Repo {
+    let repo = this.repos.get(companyId);
+    if (!repo) {
+      repo = new Repo(this.company(companyId).repoPath, join(this.home, "worktrees", companyId));
+      this.repos.set(companyId, repo);
+    }
+    return repo;
+  }
+
+  byRole(companyId: string, role: Agent["role"]): Agent {
+    const agent = this.store.agents(companyId).find((member) => member.role === role);
+    if (!agent) throw new Error(`This company has no ${role}.`);
+    return agent;
+  }
+
+  enqueue(fields: Pick<Job, "kind" | "agentId" | "cardId"> & Partial<Job>): Job {
+    const job: Job = {
+      id: crypto.randomUUID(),
+      companyId: this.card(fields.cardId).companyId,
+      taskId: null,
+      state: "queued",
+      data: {},
+      result: null,
+      waitingOn: null,
+      nudge: null,
+      promptedSession: null,
+      reminders: 0,
+      continues: 0,
+      errors: 0,
+      notBefore: 0,
+      error: null,
+      createdAt: Date.now(),
+      ...fields,
+    };
+    this.store.putJob(job);
+    return job;
+  }
+
+  /** The job waiting for an answer to this question, if it is still wanted. */
+  asker(question: Message): Job | null {
+    if (!question.cardId) return null;
+    const jobs = this.store.cardJobs(question.cardId);
+    return jobs.find((job) => job.waitingOn === question.id && (job.state === "waiting" || job.state === "running" || job.state === "queued")) ?? null;
+  }
+
+  /** Stores an answer and lets whoever asked carry on. Call inside a transaction. */
+  answer(question: Message, answer: Message): Message {
+    const { store } = this;
+    const message = { ...answer, replyTo: question.id };
+    store.putMessage(message);
+    store.putMessage({ ...question, answeredAt: Date.now() });
+    const job = this.asker(question);
+    // If the turn that asked is still ending, it picks the answer up itself.
+    if (job?.state === "waiting") this.resumeWithAnswer(job, message.id);
+    if (question.cardId) this.refreshNeedsYou(question.cardId);
+    return message;
+  }
+
+  resumeWithAnswer(job: Job, messageId: string) {
+    this.store.updateJob(job.id, {
+      state: "queued",
+      result: null,
+      waitingOn: null,
+      nudge: { type: "answer", messageId },
+      reminders: 0,
+      continues: 0,
+      errors: 0,
+    });
+    const answeredByOwner = this.store.message(messageId)?.from === "user";
+    if (job.kind === "architect.sign_off" && answeredByOwner) this.store.set(`rounds:${job.cardId}`, null);
+    if (!this.isBusy(job.agentId)) this.rest(job.agentId);
+  }
+
+  fail(job: Job, error: string) {
+    this.store.updateJob(job.id, { state: "failed", error });
+    const agent = this.store.agent(job.agentId);
+    this.log(job, `${agent?.name ?? "An agent"} couldn't finish: ${error}`, "error");
+    this.refreshNeedsYou(job.cardId);
+  }
+
+  log(about: { companyId: string; id?: string; cardId?: string; taskId?: string | null; agentId?: string }, text: string, level: "info" | "warn" | "error" = "info") {
+    this.store.emit(about.companyId, {
+      type: "log",
+      level,
+      text,
+      agentId: about.agentId ?? null,
+      cardId: about.cardId ?? about.id ?? null,
+      taskId: about.taskId ?? null,
+    });
+  }
+
+  /** Works out from the stored state whether a card needs the owner, so it can't get out of step. */
+  refreshNeedsYou(cardId: string, budgetHold?: boolean): Card {
+    const card = this.card(cardId);
+    const needsYou = this.needsYou(card, budgetHold ?? this.isBudgetHold(card));
+    if (JSON.stringify(needsYou) === JSON.stringify(card.needsYou)) return card;
+    return this.store.updateCard(cardId, { needsYou });
+  }
+
+  private isBudgetHold(card: Card): boolean {
+    return card.needsYou?.reason === "stuck" && card.needsYou.messageId === null;
+  }
+
+  private needsYou(card: Card, budgetHold: boolean): NeedsYou | null {
+    const jobs = this.store.cardJobs(card.id).filter((job) => ["queued", "running", "waiting", "failed"].includes(job.state));
+    for (const job of jobs) {
+      const question = job.waitingOn ? this.store.message(job.waitingOn) : null;
+      if (question?.to === "user" && !question.answeredAt) {
+        return { reason: job.data.stuck ? "stuck" : "question", text: question.body, messageId: question.id };
+      }
+    }
+    const failed = jobs.find((job) => job.state === "failed");
+    if (failed) {
+      const name = this.store.agent(failed.agentId)?.name ?? "An agent";
+      return { reason: "failed", text: `${name} couldn't finish. ${failed.error}`, messageId: null };
+    }
+    if (card.column === "approval") {
+      const note = this.store.get<string>(`note:${card.id}`);
+      return { reason: "approval", text: note ?? "The work is finished. Approve it, or ask for changes.", messageId: null };
+    }
+    if (budgetHold) {
+      const { settings } = this.company(card.companyId);
+      return {
+        reason: "stuck",
+        text: `Today's budget of $${settings.dailyBudgetUsd} is used up. Raise it in the settings, or work carries on tomorrow.`,
+        messageId: null,
+      };
+    }
+    return null;
+  }
+
+  // ---- The scheduler
+
+  /** Looks for work soon. Cheap to call often. */
+  poke() {
+    if (this.poked || this.stopped || !this.started) return;
+    this.poked = true;
+    queueMicrotask(() => {
+      this.poked = false;
+      if (this.stopped) return;
+      try {
+        this.tick();
+      } catch (error) {
+        console.error("Scheduling failed, trying again shortly:", error);
+        this.wakeAt(Date.now() + 5000);
+      }
+    });
+  }
+
+  private wakeAt(time: number) {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.poke(), Math.min(Math.max(time - Date.now(), 0) + 5, 60 * MINUTE));
+  }
+
+  isBusy(agentId: string): boolean {
+    for (const run of this.running.values()) if (run.agentId === agentId) return true;
+    return false;
+  }
+
+  private turnsRunning(): number {
+    return [...this.running.values()].filter((run) => run.turnId).length;
+  }
+
+  private tick() {
+    const { store } = this;
+    const now = Date.now();
+    const pause = this.usagePause();
+    const { maxConcurrentTurns } = this.settings();
+    const wake: number[] = [now + 60 * MINUTE];
+    if (pause?.until) wake.push(pause.until);
+
+    const mayStart = new Set<string>();
+    for (const company of store.companies()) {
+      const overBudget = this.isOverBudget(company);
+      if (overBudget) wake.push(new Date().setHours(24, 0, 0, 0));
+      this.showBudgetHold(company, overBudget);
+      if (company.paused || overBudget || pause) continue;
+      mayStart.add(company.id);
+      this.startNextCard(company);
+    }
+
+    const queued = store.jobs("queued");
+    for (const job of [...queued.filter((job) => job.kind === "answer"), ...queued.filter((job) => job.kind !== "answer")]) {
+      if (this.isBusy(job.agentId)) continue;
+      // The agent's part is done and only the last step was cut short. Nothing holds that back.
+      if (job.result) {
+        this.begin(job);
+        continue;
+      }
+      if (!mayStart.has(job.companyId) || this.turnsRunning() >= maxConcurrentTurns) continue;
+      if (job.notBefore > now) {
+        wake.push(job.notBefore);
+        continue;
+      }
+      if (job.kind === "dev.work" && !this.dependenciesMerged(job.taskId!)) continue;
+      this.begin(job);
+    }
+
+    this.cleanUp();
+    this.wakeAt(Math.min(...wake));
+    this.broadcastStatus();
+  }
+
+  private broadcastStatus() {
+    const status = this.status();
+    const text = JSON.stringify(status);
+    if (text === this.lastStatus) return;
+    this.lastStatus = text;
+    for (const listener of this.statusListeners) listener(status);
+  }
+
+  private dependenciesMerged(taskId: string): boolean {
+    return this.store.task(taskId)!.dependsOn.every((id) => this.store.task(id)?.status === "merged");
+  }
+
+  /** Cards leave the inbox in order, one at a time, when the PM has nothing else to do. */
+  private startNextCard(company: Company) {
+    const { store } = this;
+    const card = store.cards(company.id).find((other) => other.column === "inbox");
+    if (!card) return;
+    const pm = this.byRole(company.id, "pm");
+    if (this.isBusy(pm.id) || store.jobs("queued").some((job) => job.agentId === pm.id)) return;
+    store.tx(() => {
+      store.updateCard(card.id, { column: "pm_review" });
+      this.enqueue({ kind: "pm.review", agentId: pm.id, cardId: card.id });
+      this.refreshNeedsYou(card.id, false);
+    });
+  }
+
+  /** While the budget is used up, the card that would go next says so. */
+  private showBudgetHold(company: Company, overBudget: boolean) {
+    const { store } = this;
+    const cards = store.cards(company.id);
+    const shown = cards.filter((card) => this.isBudgetHold(card));
+    if (!overBudget && !shown.length) return;
+    const next = overBudget
+      ? (store.jobs("queued").find((job) => job.companyId === company.id)?.cardId ??
+        cards.find((card) => card.column === "inbox")?.id)
+      : undefined;
+    for (const card of shown) if (card.id !== next) this.refreshNeedsYou(card.id, false);
+    if (next) this.refreshNeedsYou(next, true);
+  }
+
+  // ---- Running one job
+
+  private begin(job: Job) {
+    const { store } = this;
+    const turnId = job.result ? null : crypto.randomUUID();
+    const run: Run = {
+      jobId: job.id,
+      agentId: job.agentId,
+      cardId: job.cardId,
+      turnId,
+      cwd: null,
+      abort: new AbortController(),
+      lastSign: Date.now(),
+      done: Promise.resolve(),
+    };
+    this.running.set(job.id, run);
+    try {
+      store.tx(() => {
+        store.updateJob(job.id, { state: "running" });
+        if (!turnId) return;
+        store.putTurn({
+          id: turnId,
+          companyId: job.companyId,
+          agentId: job.agentId,
+          cardId: job.cardId,
+          taskId: job.taskId,
+          job: job.kind,
+          startedAt: Date.now(),
+          endedAt: null,
+          outcome: null,
+          error: null,
+          usage: null,
+        });
+        if (job.kind === "dev.work" || job.kind === "dev.fix") {
+          if (store.task(job.taskId!)!.status !== "in_progress") store.updateTask(job.taskId!, { status: "in_progress" });
+        }
+        store.setActivity(job.agentId, { state: "thinking", detail: null, cardId: job.cardId, taskId: job.taskId });
+      });
+    } catch (error) {
+      this.running.delete(job.id);
+      throw error;
+    }
+    run.done = this.execute(run).finally(() => {
+      this.running.delete(job.id);
+      if (this.stopped) return;
+      this.cleanupSkipped.delete(job.cardId);
+      this.rest(job.agentId);
+      this.poke();
+    });
+  }
+
+  private async execute(run: Run): Promise<void> {
+    const { store } = this;
+    try {
+      if (run.turnId) {
+        const result = await this.runTurn(run).catch(
+          (error): RunResult => ({
+            outcome: "error",
+            error: messageOf(error),
+            sessionId: null,
+            finalText: null,
+            usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedUsd: 0 },
+          }),
+        );
+        if (this.stopped) return;
+        this.endTurn(run, result);
+      }
+      const job = store.job(run.jobId);
+      if (job?.state === "running" && job.result) await finishJob(this, job);
+    } catch (error) {
+      if (this.stopped) return;
+      const job = store.job(run.jobId);
+      // The result is kept, so a retry repeats only the step that failed.
+      if (job?.state === "running") store.tx(() => this.fail(job, messageOf(error)));
+    }
+  }
+
+  private async runTurn(run: Run): Promise<RunResult> {
+    const { store } = this;
+    const start = store.job(run.jobId)!;
+    const company = this.company(start.companyId);
+    const limits = JOB_LIMITS[start.kind];
+
+    const { cwd, conflicts } = await this.repo(company.id).lock(() => this.prepare(run, start));
+    if (this.stopped) throw new Error("The server is stopping.");
+    if (run.abort.signal.aborted) throw new Error("The turn was stopped before it began.");
+    const tools = toolsFor(this, run, start);
+    const agent = store.agent(start.agentId)!;
+    const scope = this.sessionScope(start);
+    const session = store.session(agent.id, scope);
+    const context = await this.promptContext(start, agent, cwd, conflicts);
+    const knowsJob = session !== null && session === start.promptedSession;
+    const prompt = knowsJob
+      ? followUpPrompt(context, tools.filter((tool) => !tool.name.startsWith("ask_")).map((tool) => tool.name))
+      : fullPrompt(context) + (start.nudge?.type === "continue" ? `\n\n## Note\n\n${start.nudge.why} Some of this may be done already; check before you start.` : "");
+    if (this.stopped) throw new Error("The server is stopping.");
+
+    const isLive = () => !this.stopped && this.running.get(run.jobId) === run && store.job(run.jobId)?.state === "running";
+    const left = company.settings.dailyBudgetUsd - this.todayUsd(company.id);
+    run.lastSign = Date.now();
+    const turn = this.runner.run({
+      role: agent.role,
+      model: agent.model,
+      effort: agent.effort,
+      systemPrompt: systemPrompt(agent, company, context.team),
+      prompt,
+      cwd,
+      resumeSessionId: session,
+      access: limits.access,
+      tools,
+      allowedDomains: company.settings.allowedDomains,
+      readPaths: company.settings.readPaths,
+      writePaths: company.settings.writePaths,
+      maxTurns: limits.maxTurns,
+      maxBudgetUsd: Math.min(limits.maxUsd, Math.max(left, 0.25)),
+      signal: run.abort.signal,
+      onSession: (sessionId) => {
+        run.lastSign = Date.now();
+        if (!isLive()) return;
+        store.tx(() => {
+          store.setSession(agent.id, scope, sessionId);
+          store.updateJob(run.jobId, { promptedSession: sessionId });
+        });
+      },
+      onActivity: (state, detail) => {
+        run.lastSign = Date.now();
+        if (isLive()) store.setActivity(agent.id, { state, detail: detail && cap(detail, 200), cardId: start.cardId, taskId: start.taskId });
+      },
+      onUsageLimit: (limit) => {
+        run.lastSign = Date.now();
+        this.noteLimit(limit);
+      },
+    });
+    return Promise.race([turn, this.givesUp(run)]);
+  }
+
+  /** The PM and the Architect keep one session per card, developers and QA one per task. */
+  private sessionScope(job: Job): string {
+    const role = this.store.agent(job.agentId)!.role;
+    return job.taskId && role !== "architect" && role !== "pm" ? job.taskId : job.cardId;
+  }
+
+  /** Resolves when a turn was told to stop and still hasn't a while later. */
+  private givesUp(run: Run): Promise<never> {
+    return new Promise((_, reject) => {
+      run.abort.signal.addEventListener("abort", () => {
+        setTimeout(() => reject(new Error("The turn was told to stop and didn't.")), 8000).unref();
+      });
+    });
+  }
+
+  private checkSilence() {
+    for (const run of this.running.values()) {
+      if (run.turnId && Date.now() - run.lastSign > this.silenceMs) run.abort.abort();
+    }
+  }
+
+  /** Records how a turn went, and without a result from the agent, decides whether it gets another go. */
+  private endTurn(run: Run, result: RunResult) {
+    const { store } = this;
+    store.tx(() => {
+      const turn = store.turn(run.turnId!);
+      if (turn) {
+        store.putTurn({ ...turn, endedAt: Date.now(), outcome: result.outcome, error: result.error, usage: result.usage });
+      }
+      const job = store.job(run.jobId);
+      if (job?.state !== "running") return;
+      if (result.outcome === "rate_limited" && !this.usagePause()) {
+        this.noteLimit({ type: "plan", utilization: null, resetsAt: null, rejected: true, usingOverage: false });
+      }
+      if (job.result) return;
+      const again = (patch: Partial<Job>) => store.updateJob(job.id, { state: "queued", ...patch });
+      // A turn cut short may not have taken in what it was told, so that is sent again.
+      const heard = result.usage !== null && result.usage.outputTokens > 0;
+      const resend = (why: string): Partial<Job> => ({
+        nudge: job.nudge?.type === "answer" ? job.nudge : { type: "continue", why },
+        promptedSession: heard ? job.promptedSession : null,
+      });
+      switch (result.outcome) {
+        case "completed":
+          if (job.reminders < 1) again({ reminders: 1, nudge: { type: "reminder" } });
+          else this.fail(job, "The turn ended twice without a result.");
+          return;
+        case "rate_limited":
+          again(resend("You were stopped by a usage limit, which has reset."));
+          return;
+        case "max_turns":
+        case "budget":
+          if (job.continues < 1) {
+            again({ continues: 1, nudge: { type: "continue", why: "You reached the limit for one turn. This is the last extension, so finish the essentials." } });
+          }
+          else this.fail(job, result.outcome === "budget" ? "The job went over its cost limit twice." : "The job needed more steps than allowed, twice.");
+          return;
+        default: {
+          const why = result.error ?? (result.outcome === "aborted" ? "The agent stopped responding." : "Something went wrong.");
+          // The old session may be what's broken, so the retry starts a new one with the whole job.
+          if (!heard) store.setSession(job.agentId, this.sessionScope(job), null);
+          if (job.errors < 1) again({ errors: 1, notBefore: Date.now() + this.retryDelayMs, ...resend("The last turn was cut off by an error.") });
+          else this.fail(job, `It went wrong twice. The last error: ${cap(why, 1000)}`);
+        }
+      }
+    });
+  }
+
+  /** What an agent shows while it isn't working. */
+  private rest(agentId: string) {
+    const { store } = this;
+    const job = store.jobs("waiting").find((waiting) => waiting.agentId === agentId);
+    const question = job?.waitingOn ? store.message(job.waitingOn) : null;
+    if (!job || !question) {
+      store.setActivity(agentId, { state: "idle", detail: null, cardId: null, taskId: null });
+      return;
+    }
+    const who = question.to === "user" ? "you" : (store.agent(question.to)?.name ?? "a colleague");
+    store.setActivity(agentId, { state: "waiting", detail: `Waiting for ${who}`, cardId: job.cardId, taskId: job.taskId });
+  }
+
+  // ---- Working folders
+
+  cardPath(card: Card) {
+    return join(this.repo(card.companyId).worktreeRoot, `card-${card.number}`);
+  }
+  taskPath(card: Card, task: Task) {
+    return join(this.repo(card.companyId).worktreeRoot, `card-${card.number}-task-${task.number}`);
+  }
+
+  /** Gets a job's folder into the state it should start from. Safe to repeat. Runs inside the repository lock. */
+  private async prepare(run: Run, job: Job): Promise<{ cwd: string; conflicts: string[] }> {
+    const { store } = this;
+    const company = this.company(job.companyId);
+    const repo = this.repo(company.id);
+    let card = this.card(job.cardId);
+    const path = this.cardPath(card);
+    const isOver = card.column === "done" || card.column === "cancelled";
+    run.cwd = path;
+
+    if (isOver) {
+      // The branch is gone. A question about the card is answered from the default branch.
+      await this.worktree(run, path, null, company.defaultBranch, null);
+      return { cwd: path, conflicts: [] };
+    }
+    if (!card.branch) {
+      // Recorded before it is made, so a crash in between can't leave a branch nobody knows about.
+      card = store.updateCard(card.id, { branch: await repo.freeBranch(`compainy/card-${card.number}`) });
+    }
+    await this.worktree(run, path, card.branch!, company.defaultBranch, [company.repoPath]);
+    // Nothing has been built yet. A message to the PM may have made the branch long ago, from an older state.
+    if (job.kind === "pm.review") await repo.restart(path, company.defaultBranch);
+    if (!job.taskId || !["dev.work", "dev.fix", "qa.test"].includes(job.kind)) return { cwd: path, conflicts: [] };
+
+    let task = store.task(job.taskId)!;
+    const taskPath = this.taskPath(card, task);
+    run.cwd = taskPath;
+    if (!task.branch) {
+      task = store.updateTask(task.id, { branch: await repo.freeBranch(`compainy/card-${card.number}-task-${task.number}`) });
+    }
+    await this.worktree(run, taskPath, task.branch!, card.branch!, [path, company.repoPath]);
+    if (job.kind === "qa.test") {
+      if (!job.promptedSession) await repo.discardChanges(taskPath);
+    } else if (job.data.mergeFrom) {
+      await repo.startMerge(taskPath, job.data.mergeFrom === "card" ? card.branch! : company.defaultBranch);
+      return { cwd: taskPath, conflicts: await repo.conflictedFiles(taskPath) };
+    }
+    return { cwd: taskPath, conflicts: [] };
+  }
+
+  /** `cloneFrom`: where to look for the company's copyPaths, in order. Null for a folder nobody builds in. */
+  private async worktree(run: Run, path: string, branch: string | null, base: string, cloneFrom: string[] | null) {
+    const { companyId } = this.card(run.cardId);
+    const repo = this.repo(companyId);
+    const ready = this.store.get(`ready:${path}`) !== null;
+    if (ready && existsSync(path)) return;
+    this.store.set(`ready:${path}`, null);
+    await repo.ensureWorktree(path, branch, base, true);
+    if (cloneFrom) {
+      for (const folder of this.company(companyId).settings.copyPaths) {
+        if (this.stopped || run.abort.signal.aborted) throw new Error("The turn was stopped before it began.");
+        const from = cloneFrom.find((place) => existsSync(join(place, folder))) ?? cloneFrom.at(-1)!;
+        const problem = await repo.cloneInto(path, from, folder, run.abort.signal).catch(messageOf);
+        if (this.stopped || run.abort.signal.aborted) throw new Error("The turn was stopped before it began.");
+        if (problem) this.log({ companyId, cardId: run.cardId, agentId: run.agentId }, `The build starts cold, because ${problem}.`, "warn");
+      }
+    }
+    this.store.set(`ready:${path}`, true);
+  }
+
+  /** Removes folders and branches of merged and cancelled work, once nobody is in them. */
+  private cleanUp() {
+    for (const cardId of this.store.keys("cleanup:")) {
+      if (this.cleanupSkipped.has(cardId)) continue;
+      this.cleanupSkipped.add(cardId);
+      const repo = this.repo(this.card(cardId).companyId);
+      const work = repo
+        .lock(() => this.cleanUpCard(cardId))
+        .then(async (done) => {
+          this.inBackground(repo.emptyTrash());
+          if (this.stopped) return;
+          // Otherwise someone is still in there. Their run lifts the skip when it ends.
+          if (!done) return;
+          this.cleanupSkipped.delete(cardId);
+          this.store.set(`cleanup:${cardId}`, null);
+        })
+        .catch((error) => {
+          // Left for the next start.
+          if (!this.stopped) this.log(this.card(cardId), `Couldn't tidy up after card ${this.card(cardId).number}: ${messageOf(error)}`, "warn");
+        });
+      this.inBackground(work);
+    }
+  }
+
+  private async cleanUpCard(cardId: string): Promise<boolean> {
+    if (this.stopped) return false;
+    const { store } = this;
+    const card = this.card(cardId);
+    const repo = this.repo(card.companyId);
+    const isOver = card.column === "done" || card.column === "cancelled";
+    const inUse = (path: string) => [...this.running.values()].some((run) => run.cwd === path || (run.cwd === null && run.cardId === cardId));
+    let complete = true;
+    const remove = async (path: string, branch: string | null) => {
+      if (inUse(path)) {
+        complete = false;
+        return;
+      }
+      store.set(`ready:${path}`, null);
+      await repo.removeWorktree(path);
+      if (branch) await repo.deleteBranch(branch);
+    };
+    for (const task of store.tasks(cardId)) {
+      if (task.status === "merged" || task.status === "cancelled") await remove(this.taskPath(card, task), task.branch);
+      if (this.stopped) return false;
+    }
+    if (isOver) await remove(this.cardPath(card), card.branch);
+    return complete;
+  }
+
+  // ---- Prompt material
+
+  private async promptContext(job: Job, agent: Agent, cwd: string, conflicts: string[]): Promise<PromptContext> {
+    const { store } = this;
+    const card = this.card(job.cardId);
+    const task = job.taskId ? store.task(job.taskId) : null;
+    return {
+      job,
+      agent,
+      team: store.agents(job.companyId),
+      company: this.company(job.companyId),
+      card,
+      task,
+      tasks: store.tasks(card.id),
+      messages: store.cardMessages(card.id),
+      repoInstructions: await this.repoInstructions(cwd),
+      diff: await this.promptDiff(job, card, task),
+      conflicts,
+    };
+  }
+
+  private async promptDiff(job: Job, card: Card, task: Task | null): Promise<string | null> {
+    const repo = this.repo(card.companyId);
+    let from: string, to: string;
+    if (job.kind === "qa.test" || job.kind === "architect.escalation") [from, to] = [card.branch!, task!.branch!];
+    else if (job.kind === "architect.sign_off" || job.kind === "pm.wrap_up") {
+      [from, to] = [this.company(card.companyId).defaultBranch, card.branch!];
+    } else return null;
+    const head = await repo.tip(to);
+    const { patch, truncated } = await repo.diff(await repo.mergeBase(await repo.tip(from), head), head, 60_000);
+    return truncated ? `${patch}\n[Cut here. Look at the files for the rest.]` : patch;
+  }
+
+  /** The repository's CLAUDE.md and AGENTS.md. Often one is a copy of the other, or a link to it. */
+  private async repoInstructions(cwd: string): Promise<PromptContext["repoInstructions"]> {
+    const found: PromptContext["repoInstructions"] = [];
+    for (const name of ["CLAUDE.md", "AGENTS.md"]) {
+      // An agent could have made it a link to something outside the repository.
+      const path = await realpath(join(cwd, name)).catch(() => null);
+      if (!path?.startsWith(cwd + sep) || !(await lstat(path)).isFile()) continue;
+      const text = (await readFile(path, "utf8")).trim();
+      if (text && !found.some((other) => other.text === text)) found.push({ name, text });
+    }
+    return found;
+  }
+}

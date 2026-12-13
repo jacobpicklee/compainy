@@ -1,0 +1,55 @@
+// How far one turn may go, and the defaults for a new company. Generous, so that an
+// agent can read a large codebase and wait for long builds: these only catch turns
+// that have gone wrong. What normally holds work back is the daily budget.
+import type { CompanySettings, Settings } from "../../shared/types.ts";
+import type { Access } from "../runner/types.ts";
+import type { JobKind } from "../store.ts";
+
+const MINUTE = 60_000;
+
+export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; maxUsd: number }> = {
+  "pm.review": { access: "read", maxTurns: 150, maxUsd: 5 },
+  "pm.wrap_up": { access: "docs", maxTurns: 150, maxUsd: 5 },
+  "architect.design": { access: "read", maxTurns: 300, maxUsd: 15 },
+  "architect.sign_off": { access: "read", maxTurns: 200, maxUsd: 10 },
+  "architect.escalation": { access: "read", maxTurns: 200, maxUsd: 10 },
+  "dev.work": { access: "code", maxTurns: 500, maxUsd: 20 },
+  "dev.fix": { access: "code", maxTurns: 500, maxUsd: 20 },
+  "qa.test": { access: "test", maxTurns: 250, maxUsd: 10 },
+  answer: { access: "read", maxTurns: 100, maxUsd: 5 },
+};
+
+/** A turn with no sign of life for this long counts as an error. One command may run for 30 minutes. */
+export const SILENCE_MS = 45 * MINUTE;
+/** How long an agent may go on after calling the tool that ends its job. */
+export const GRACE_MS = 30_000;
+/** Wait before the one retry after an error. */
+export const RETRY_DELAY_MS = 10_000;
+/** How long to hold back when a plan limit doesn't say when it resets. */
+export const UNKNOWN_RESET_MS = 30 * MINUTE;
+
+/** Questions between two colleagues on one task (or card) before they have to settle it. */
+export const MAX_QUESTIONS = 5;
+/** Times the Architect may add tasks at sign-off before the owner is asked. */
+export const MAX_SIGN_OFF_ROUNDS = 2;
+/** Conflicts with the default branch that are sorted out without the owner when autoMerge is on. */
+export const MAX_AUTO_CONFLICTS = 2;
+
+export const DEFAULT_SETTINGS: Settings = { maxConcurrentTurns: 2, usagePauseAt: 0.8 };
+
+export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
+  autoMerge: false,
+  dailyBudgetUsd: 25,
+  maxQaFailures: 3,
+  allowedDomains: [
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "index.crates.io",
+    "static.crates.io",
+    "github.com",
+  ],
+  readPaths: [],
+  writePaths: [],
+  copyPaths: [],
+};
