@@ -35,7 +35,7 @@ export const MAX_SIGN_OFF_ROUNDS = 2;
 /** Conflicts with the default branch that are sorted out without the owner when autoMerge is on. */
 export const MAX_AUTO_CONFLICTS = 2;
 
-export const DEFAULT_SETTINGS: Settings = { maxConcurrentTurns: 2, usagePauseAt: 0.8 };
+export const DEFAULT_SETTINGS: Settings = { maxConcurrentTurns: 2, usagePauseAt: 0.8, turnMemoryGb: null };
 
 export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   autoMerge: false,

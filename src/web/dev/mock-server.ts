@@ -39,7 +39,7 @@ const status: EngineStatus = {
   fake: true,
   runningTurns: 0,
   queuedJobs: 0,
-  settings: { maxConcurrentTurns: 2, usagePauseAt: 0.8 },
+  settings: { maxConcurrentTurns: 2, usagePauseAt: 0.8, turnMemoryGb: null },
   usagePause: process.env.MOCK === "limits" ? { reason: "82% of your 5-hour limit is used", until: Date.now() + 95 * 60_000 } : null,
   planUsage: {
     five_hour: { utilization: process.env.MOCK === "limits" ? 0.82 : 0.31, resetsAt: Date.now() + 95 * 60_000 },

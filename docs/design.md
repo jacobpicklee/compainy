@@ -167,6 +167,14 @@ never through each other's transcripts.
   servers. The engine puts the repo's `CLAUDE.md` and `AGENTS.md` in the prompt (once, if
   one is a copy of or a link to the other). compAIny's own rules win where they differ,
   such as who commits.
+- **Memory, processes and disk.** Each turn has a guardian, a process of its own that keeps
+  working when the server hangs or dies. Several times a second it adds up the memory
+  (physical footprint, so compressed and swapped memory count) of everything the turn's
+  commands started, and stops all of it above a limit: on a 16 GB Mac 6 GB for one turn and
+  10 GB for all, where the biggest turn is stopped. The biggest is also stopped when macOS
+  reports critical memory pressure. The same goes for more than 500 processes, and for
+  filling the disk. The agent is told why and its turn goes on; the third time, the turn ends
+  with an error. The owner can set the limit for one turn (`turnMemoryGb`).
 - **Long builds.** Commands may run for up to 30 minutes, and 10 by default.
 - **The server** listens on 127.0.0.1 and checks the `Host` and `Origin` headers, so
   other websites can't drive it. Pages from other ports of the same computer count as others.

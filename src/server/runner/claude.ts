@@ -5,14 +5,16 @@ import {
   type HookCallback, type Options, type Query, type SDKMessage, type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { spawn, type ChildProcess } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { totalmem } from "node:os";
 import { describeTool } from "./activity.ts";
 import { childEnvironment, claudeConfigDir } from "./environment.ts";
 import { startGuardian, type Guardian } from "./guardian.ts";
 import { BUILT_IN, decide, OFFICE, officeName } from "./guard.ts";
 import { commandCheck, installGuard } from "./localhost.ts";
+import { agentMessage, limitsFor, MAX_STOPS, ownerMessage, stopsFile, type Limits, type Stop } from "./limits.ts";
 import { endingOf, planProblem, planUsage, usageLimit, type Evidence } from "./outcome.ts";
-import { processesOf, stopProcessesOf } from "./processes.ts";
+import { measure, processesOf, stopProcessesOf } from "./processes.ts";
 import { extraPathProblem, sandboxFor, sandboxProblem } from "./sandbox.ts";
 import { createTurnFolder, type TurnFolder } from "./turn-folder.ts";
 import type { AgentRunner, OfficeTool, RunRequest, RunResult } from "./types.ts";
@@ -24,6 +26,8 @@ const EXIT_GRACE_MS = 6_000;
 export interface RunnerHooks {
   /** Only for offline-check.ts, which talks to a fake model instead of the plan. */
   fakeModel?: { env: Record<string, string>; /** Refuse its API key, like a real one. */ checkPlan?: boolean };
+  /** Only for checks, which may not use much memory. */
+  limits?: Partial<Limits>;
 }
 
 export function createClaudeRunner(): AgentRunner {
@@ -70,17 +74,21 @@ async function runTurn(original: RunRequest, hooks: RunnerHooks): Promise<RunRes
     if (problem) return notStarted("error", problem);
   }
 
-  const folder = createTurnFolder();
-  const guardian = startGuardian(folder);
+  const folder = createTurnFolder(hooks.fakeModel ? "cpycheck" : "compainy");
+  const lost = new AbortController();
+  const limits = { ...limitsFor(totalmem(), request.concurrentTurns, request.turnMemoryGb), ...hooks.limits };
+  const guardian = startGuardian(folder, cwd, limits, () => lost.abort());
   try {
-    // Fails here, before the turn, if leftover commands could not be found later.
+    // Fails here, before the turn, if leftover commands could not be found later, or if
+    // something of the owner's would be taken for one and stopped.
     if (runsCommands) {
-      processesOf(folder.cache);
+      const strangers = measure(processesOf(folder.root)).map(({ name }) => name);
+      if (strangers.length > 0) throw new Error(`compAIny can't tell agents' commands apart from ${strangers.join(", ")} on this Mac.`);
       installGuard(folder, request.localPorts);
     }
-    return await converse(request, folder, guardian, hooks);
+    return await converse(request, folder, guardian, lost.signal, hooks);
   } finally {
-    const left = runsCommands ? await stopProcessesOf(folder.cache) : [];
+    const left = runsCommands ? await stopProcessesOf(folder.root) : [];
     if (left.length > 0) console.error(`compAIny: could not stop processes left by an agent: ${left.join(", ")}`);
     folder.remove();
     guardian.dismiss();
@@ -88,7 +96,7 @@ async function runTurn(original: RunRequest, hooks: RunnerHooks): Promise<RunRes
 }
 
 async function converse(
-  request: RunRequest, folder: TurnFolder, guardian: Guardian, hooks: RunnerHooks,
+  request: RunRequest, folder: TurnFolder, guardian: Guardian, guardianLost: AbortSignal, hooks: RunnerHooks,
 ): Promise<RunResult> {
   const env = { ...childEnvironment(process.env, folder, [...request.readPaths, ...request.writePaths]), ...hooks.fakeModel?.env };
   const configDir = claudeConfigDir(env);
@@ -112,8 +120,22 @@ async function converse(
     controller.abort();
   };
 
+  const onLost = () => stop("The process that keeps agents' commands from using up this Mac's memory stopped, so the turn was ended. Retrying usually helps.");
+  guardianLost.addEventListener("abort", onLost, { once: true });
+  if (guardianLost.aborted) onLost();
+  /** News for the agent when its commands were stopped. Too often, and the turn ends. */
+  let told = 0;
+  const stopsNews = (): string | null => {
+    const stops = stopsOf(folder);
+    const news = stops.slice(told);
+    told = stops.length;
+    if (news.length === 0) return null;
+    if (stops.length >= MAX_STOPS) stop(ownerMessage(stops.at(-1)!));
+    return news.map((item) => agentMessage(item, Math.max(1, MAX_STOPS - stops.length))).join("\n\n");
+  };
+
   const options: Options = {
-    ...turnOptions(request, folder, tell),
+    ...turnOptions(request, folder, tell, stopsNews),
     env,
     abortController: controller,
     stderr: (text) => {
@@ -240,7 +262,7 @@ async function reportPlanUsage(conversation: Query, request: RunRequest): Promis
 
 /** Everything about a turn that does not depend on how it is going. */
 function turnOptions(
-  request: RunRequest, folder: TurnFolder, tell: RunRequest["onActivity"],
+  request: RunRequest, folder: TurnFolder, tell: RunRequest["onActivity"], stopsNews: () => string | null,
 ): Options {
   const builtIn = BUILT_IN[request.access];
   const officeTools = request.tools.map((item) => item.name);
@@ -262,6 +284,12 @@ function turnOptions(
         ...(decision.allow ? { updatedInput: decision.input } : { permissionDecisionReason: decision.reason }),
       },
     };
+  };
+
+  const afterTool: HookCallback = async (input) => {
+    const event = input.hook_event_name;
+    const additionalContext = event === "PostToolUse" || event === "PostToolUseFailure" ? stopsNews() : null;
+    return additionalContext ? { hookSpecificOutput: { hookEventName: event as "PostToolUse", additionalContext } } : {};
   };
 
   return {
@@ -293,9 +321,18 @@ function turnOptions(
     mcpServers: officeTools.length > 0 ? { [OFFICE]: officeServer(request.tools) } : {},
     permissionMode: "dontAsk",
     permissionPrompts: "none",
-    hooks: { PreToolUse: [{ hooks: [beforeTool], onFailure: "block" }] },
+    hooks: { PreToolUse: [{ hooks: [beforeTool], onFailure: "block" }], PostToolUse: [{ hooks: [afterTool] }], PostToolUseFailure: [{ hooks: [afterTool] }] },
     ...(builtIn.includes("Bash") ? { sandbox: sandboxFor(request, folder) } : {}),
   };
+}
+
+/** Written by the guardian, where commands can't. */
+function stopsOf(folder: TurnFolder): Stop[] {
+  try {
+    return readFileSync(stopsFile(folder.root), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Stop);
+  } catch {
+    return [];
+  }
 }
 
 function officeServer(tools: OfficeTool[]) {

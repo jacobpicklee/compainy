@@ -1,84 +1,125 @@
-// Finds and stops whatever an agent's commands left running, such as a dev
-// server. A process can leave its parent and its group, but never its sandbox,
-// and each turn's sandbox is the only one that may write to that turn's folder.
-import { dlopen, FFIType, ptr } from "bun:ffi";
-import { lstatSync, mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+// Finds, measures and stops what agents' commands started, such as a dev server. A
+// process can leave its parent and its group, but never its sandbox, and each turn's
+// sandbox is the only one that may read that turn's `guard` folder but not the folder it is in.
+// Asks macOS directly: starting a program like `ps` can fail just when this matters.
+import { dlopen, FFIType as T, ptr } from "bun:ffi";
+import { join } from "node:path";
 
 const FILTER_PATH = 1;
 const NO_REPORT = 0x40000000;
+const PROC_UID_ONLY = 4;
+const RUSAGE_INFO_V4 = 4;
+// Where things are in macOS's rusage_info_v4, in 8-byte steps.
+const FOOTPRINT = 9, LOGICAL_WRITES = 29;
 
-/**
- * True when the process is sandboxed by the turn that owns `cache`: it may write
- * there but not in the folder above. Both must exist for macOS to answer.
- */
-type Owns = (pid: number, cache: string) => boolean;
+export interface Measured {
+  pid: number;
+  name: string;
+  /** Physical footprint: includes what macOS compressed or swapped out, unlike RSS. */
+  bytes: number;
+  /** Written to files since the process started. */
+  written: number;
+}
 
-function loadSandboxCheck(): Owns {
-  const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", {
+function load() {
+  const { symbols: c } = dlopen("/usr/lib/libSystem.B.dylib", {
     sandbox_check: {
       // The path is a variadic argument, which arm64 macOS passes on the stack:
       // the unused ones fill the registers.
-      args: [
-        FFIType.i32, FFIType.ptr, FFIType.i32,
-        FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.ptr,
-      ],
-      returns: FFIType.i32,
+      args: [T.i32, T.ptr, T.i32, T.u64, T.u64, T.u64, T.u64, T.u64, T.ptr],
+      returns: T.i32,
     },
+    proc_listpids: { args: [T.u32, T.u32, T.ptr, T.i32], returns: T.i32 },
+    proc_pid_rusage: { args: [T.i32, T.i32, T.ptr], returns: T.i32 },
+    proc_name: { args: [T.i32, T.ptr, T.u32], returns: T.i32 },
+    sysctlbyname: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.u64], returns: T.i32 },
   });
-  const operation = Buffer.from("file-write-data\0");
-  const allows = (pid: number, path: string) => {
-    const text = Buffer.from(`${path}\0`);
-    // Intel passes variadic arguments like any other, so the path goes in both places.
-    const address = ptr(text);
-    return symbols.sandbox_check(
-      pid, ptr(operation), FILTER_PATH | NO_REPORT, BigInt(address), 0n, 0n, 0n, 0n, address,
-    ) === 0;
+  const text = (value: string) => Buffer.from(`${value}\0`);
+  const operation = text("file-read-data");
+  const usage = new BigUint64Array(64);
+  const name = Buffer.alloc(64);
+  let pids = new Int32Array(4096);
+  return {
+    allows(pid: number, path: Buffer): boolean {
+      // Intel passes variadic arguments like any other, so the path goes in both places.
+      const address = ptr(path);
+      return c.sandbox_check(pid, ptr(operation), FILTER_PATH | NO_REPORT, BigInt(address), 0n, 0n, 0n, 0n, address) === 0;
+    },
+    /** This user's processes. */
+    list(): number[] {
+      for (;;) {
+        const count = c.proc_listpids(PROC_UID_ONLY, process.getuid!(), ptr(pids), pids.byteLength) / 4;
+        if (count <= 0) throw new Error("macOS didn't list the running processes.");
+        if (count < pids.length) return [...pids.subarray(0, count)].filter((pid) => pid > 1 && pid !== process.pid);
+        pids = new Int32Array(pids.length * 2);
+      }
+    },
+    measure(pid: number): Measured | null {
+      if (c.proc_pid_rusage(pid, RUSAGE_INFO_V4, ptr(usage)) !== 0) return null;
+      const length = c.proc_name(pid, ptr(name), name.length);
+      return {
+        pid,
+        name: name.toString("utf8", 0, Math.max(0, length)).replace(/[^\x20-\x7e]/g, "?") || "unknown",
+        bytes: Number(usage[FOOTPRINT]),
+        written: Number(usage[LOGICAL_WRITES]),
+      };
+    },
+    setting(key: string): number {
+      const value = new Int32Array(1);
+      if (c.sysctlbyname(ptr(text(key)), ptr(value), ptr(new BigUint64Array([4n])), null, 0n as never) !== 0) {
+        throw new Error(`macOS doesn't know ${key}.`);
+      }
+      return value[0]!;
+    },
   };
-  return (pid, cache) => allows(pid, cache) && !allows(pid, dirname(cache));
 }
 
-let owns: Owns | null = null;
+let loaded: ReturnType<typeof load> | null = null;
+const system = () => (loaded ??= load());
+const SHARED = Buffer.from("/private/tmp\0");
 
-export function processesOf(cache: string): number[] {
-  owns ??= loadSandboxCheck();
-  ensureFolder(cache);
-  const list = Bun.spawnSync(["/bin/ps", "-axo", "pid=,uid="]).stdout.toString();
-  const me = process.getuid?.();
-  const found: number[] = [];
-  for (const line of list.split("\n")) {
-    const [pid, uid] = line.trim().split(/\s+/).map(Number);
-    if (pid && uid === me && pid !== process.pid && owns(pid, cache)) found.push(pid);
+/** The processes of several turns at once. A turn is named by its folder, which must exist. */
+export function processesByTurn(roots: string[]): Map<string, number[]> {
+  const { allows, list } = system();
+  const turns = roots.map((root) => ({ guard: Buffer.from(`${join(root, "guard")}\0`), above: Buffer.from(`${root}\0`), pids: [] as number[], root }));
+  for (const pid of list()) {
+    // A quick way past most processes: never true for an agent's.
+    if (allows(pid, SHARED)) continue;
+    // Some of macOS's own, such as iCloud's, may read everything in /private/tmp but not
+    // /private/tmp itself, so the second half matters.
+    turns.find(({ guard, above }) => allows(pid, guard) && !allows(pid, above))?.pids.push(pid);
   }
-  return found;
+  return new Map(turns.map(({ root, pids }) => [root, pids]));
 }
+
+export const processesOf = (root: string): number[] => processesByTurn([root]).get(root)!;
+
+export const measure = (pids: number[]): Measured[] => pids.flatMap((pid) => system().measure(pid) ?? []);
+
+/** macOS's own judgement of how short memory is. */
+export const memoryIsCritical = () => system().setting("kern.memorystatus_vm_pressure_level") >= 4;
+/** How many processes one user may have. */
+export const processesPerUser = () => system().setting("kern.maxprocperuid");
 
 /** Kills until nothing is left. Returns the processes that would not go. */
-export async function stopProcessesOf(cache: string): Promise<number[]> {
-  let left: number[] = [];
+export async function stopProcessesOf(root: string): Promise<number[]> {
+  const killed = new Set<number>();
+  const until = Date.now() + 5_000;
   let quiet = 0;
-  for (let round = 0; round < 40 && quiet < 2; round++) {
-    left = processesOf(cache);
+  for (;;) {
+    const left = processesOf(root);
     quiet = left.length === 0 ? quiet + 1 : 0;
+    if (quiet === 2 || Date.now() > until) return left;
+    const fresh = left.some((pid) => !killed.has(pid));
     for (const pid of left) {
+      killed.add(pid);
       try {
         process.kill(pid, "SIGKILL");
       } catch {
         // Already gone.
       }
     }
-    if (quiet < 2) await Bun.sleep(25);
+    // Something that keeps starting processes gets no time to start more.
+    if (!fresh) await Bun.sleep(quiet ? 25 : 10);
   }
-  return left;
-}
-
-/** The agent may delete its cache folder or put a link there. */
-function ensureFolder(path: string): void {
-  try {
-    if (lstatSync(path).isDirectory()) return;
-    rmSync(path, { force: true });
-  } catch {
-    // Not there.
-  }
-  mkdirSync(path, { recursive: true });
 }

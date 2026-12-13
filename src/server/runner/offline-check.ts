@@ -12,10 +12,13 @@ import { createPlace, isRunning, Report, requestFor, SECRET } from "./check-kit.
 import { createRunner } from "./claude.ts";
 import { checkCrash, checkKeyIsSafe } from "./key-check.ts";
 import { checkLocalhost } from "./localhost-check.ts";
+import type { Limits } from "./limits.ts";
+import { checkLimits, stallHalfway } from "./limits-check.ts";
 import { startMockModel, type Step } from "./mock-model.ts";
 import type { RunRequest, UsageLimit } from "./types.ts";
 
 if (process.argv[2] === "--crash") await crashHalfway(process.argv[3]!);
+if (process.argv[2] === "--stall") await stallHalfway(process.argv[3]!);
 
 const place = createPlace();
 const { base, cwd } = place;
@@ -27,11 +30,12 @@ mkdirSync(config);
 const bash = (command: string, timeout?: number): Step => ({ tool: "Bash", input: { command, ...(timeout ? { timeout } : {}) } });
 const use = (tool: string, input: Record<string, unknown>): Step => ({ tool, input });
 
-async function turn(steps: Step[], changes: Partial<RunRequest> = {}, checkPlan = false, env: Record<string, string> = {}) {
+async function turn(steps: Step[], changes: Partial<RunRequest> = {}, checkPlan = false, env: Record<string, string> = {}, runLimits: Partial<Limits> = {}) {
   const model = startMockModel(steps);
   const activity: string[] = [];
   const limits: UsageLimit[] = [];
   const runner = createRunner({
+    limits: runLimits,
     fakeModel: { checkPlan, env: { ANTHROPIC_API_KEY: "fake", ANTHROPIC_BASE_URL: model.url, CLAUDE_CONFIG_DIR: config, ...env } },
   });
   const started = Date.now();
@@ -138,6 +142,9 @@ try {
 
   // ---- Other servers on this Mac
   await checkLocalhost(turn, report, base, cwd);
+
+  // ---- Memory, processes and disk
+  await checkLimits(turn, report, import.meta.path, base, cwd);
 
   // ---- Office tools and roles -----------------------------------------------
   const office = await turn([

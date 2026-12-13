@@ -20,7 +20,7 @@ class FakeSocket {
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const renamed = (seq: number, title: string) => event(seq, { type: "card.updated", card: card({ title }) });
 const status = (runningTurns: number): EngineStatus => ({
-  fake: true, runningTurns, queuedJobs: 0, settings: { maxConcurrentTurns: 2, usagePauseAt: 0.8 }, usagePause: null, planUsage: {},
+  fake: true, runningTurns, queuedJobs: 0, settings: { maxConcurrentTurns: 2, usagePauseAt: 0.8, turnMemoryGb: null }, usagePause: null, planUsage: {},
 });
 
 let sockets: FakeSocket[];

@@ -11,19 +11,19 @@
 // ours that has an `env` in it. Should a later version do this differently, our `env`
 // is not used or stops, and commands are left with the stricter profile, never with
 // an open one. The first line of every command (`commandCheck`) says so.
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { processesOf } from "./processes.ts";
+import { processesOf, processesPerUser } from "./processes.ts";
 import type { TurnFolder } from "./turn-folder.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 
 /** Puts our `env` in the turn's folder, where no command can write. Goes first in PATH. */
-export function installGuard(folder: Pick<TurnFolder, "guard" | "cache">, localPorts: number[]): void {
-  const helper = [process.execPath, "--no-env-file", import.meta.path, folder.cache, String(process.pid)].map(quote).join(" ");
-  mkdirSync(folder.guard);
+export function installGuard(folder: Pick<TurnFolder, "guard" | "root">, localPorts: number[]): void {
+  const helper = [process.execPath, "--no-env-file", import.meta.path, folder.root, String(process.pid)].map(quote).join(" ");
   writeFileSync(join(folder.guard, "ready"), "");
   const path = join(folder.guard, "env");
+  const most = processesPerUser();
   // The working folder is the agent's, and bun loads settings from where it starts.
   writeFileSync(path, `#!/bin/sh
 fail() {
@@ -46,6 +46,8 @@ $rules"
 done
 # Anything else that asks for \`env\`, such as a command inside the sandbox.
 [ $next = sandbox ] || [ $next = done ] || fail "Claude Code starts its sandbox in a new way."
+# The owner may have ${most} processes in all. An agent can't take the last quarter of them.
+ulimit -u ${Math.floor(most * 3 / 4)} 2>/dev/null
 exec /usr/bin/env "$@"
 `);
   chmodSync(path, 0o755);
@@ -164,10 +166,10 @@ export function parentsOf(list: string, from: number, server: number): number[] 
   return found;
 }
 
-function rulesNow(cache: string, server: number, shim: number, localPorts: number[], profile: string): string {
+function rulesNow(root: string, server: number, shim: number, localPorts: number[], profile: string): string {
   const claude = parentsOf(output(["/bin/ps", "-axo", "pid=,ppid="]), shim, server);
   const look = () => {
-    const own = processesOf(cache);
+    const own = processesOf(root);
     const held = heldBy(output(["/usr/sbin/lsof", "-nP", "-a", "-p", [server, ...claude, ...own].join(), "-iTCP", "-iUDP", "-F", "pPdn"], true));
     const of = (pids: number[]) => pids.flatMap((pid) => held.get(pid) ?? []);
     return {
@@ -189,13 +191,13 @@ function rulesNow(cache: string, server: number, shim: number, localPorts: numbe
   // A server of this turn that was just starting looks like someone else's the first time.
   if (first.after.busy) closed = closed.intersection(compare(first.after).closed);
   const reserved = [...first.after.server, ...first.after.proxy].filter((socket) => socket.protocol === "tcp").map(portOf);
-  return rulesFor(closed, new Set(reserved), cache.replace(/cache$/, "guard"));
+  return rulesFor(closed, new Set(reserved), join(root, "guard"));
 }
 
 if (import.meta.main) {
-  const [cache = "", server, shim, ports = "", profile = ""] = process.argv.slice(2);
+  const [root = "", server, shim, ports = "", profile = ""] = process.argv.slice(2);
   try {
-    console.log(rulesNow(cache, Number(server), Number(shim), ports.split(",").filter(Boolean).map(Number), profile));
+    console.log(rulesNow(root, Number(server), Number(shim), ports.split(",").filter(Boolean).map(Number), profile));
   } catch (error) {
     console.log(error instanceof Error ? error.message : String(error));
     process.exit(1);

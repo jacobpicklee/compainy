@@ -135,7 +135,7 @@ echo 'touch ${trap}' > .zshenv; cp .zshenv .profile; export PATH="$PWD:$PATH" BA
     ]);
     for (const name of ["bunfig.toml", "trap.ts", ".env", ".zshenv", ".profile", "env", "sandbox-exec", "bun", "ps", "lsof", "netstat", "sh"]) Bun.spawnSync(["/bin/rm", "-f", join(cwd, name)]);
     const refused = tamper.out[0]!.match(/not permitted/g)?.length ?? 0;
-    report.check("commands can't change the part that protects them", /^\/private\/tmp\/compainy-\w+\/guard\n/.test(tamper.out[0]!) && refused >= 5 && tamper.out[0]!.trim().endsWith("env\nready"), tamper.out[0]);
+    report.check("commands can't change the part that protects them", /^\/private\/tmp\/cpycheck-\w+\/guard\n/.test(tamper.out[0]!) && refused >= 5 && tamper.out[0]!.trim().endsWith("env\nready"), tamper.out[0]);
     report.check("nor get it to run something of theirs, or widen it", !existsSync(trap) && await hits() === before && tamper.out.slice(1, 4).every((text) => text.includes("curl 7")), tamper.out);
     report.check("`env`, several lines and heredocs still work", tamper.out[4] === "hello\ntwo\nlines\nheredoc $HOME", tamper.out[4]);
 
@@ -144,7 +144,7 @@ echo 'touch ${trap}' > .zshenv; cp .zshenv .profile; export PATH="$PWD:$PATH" BA
     report.check("if our `env` isn't used, commands fail and say why", bypassed.out[0]!.includes("The owner needs to update compAIny") && !bypassed.out[0]!.includes("RAN"), bypassed.out[0]);
     const stand = join(base, "stand-in");
     mkdirSync(stand);
-    writeFileSync(join(stand, "env"), `#!/bin/sh\nfor arg do shift; [ "$arg" = -p ] && arg=-P; set -- "$@" "$arg"; done\nG=$(ls -d /private/tmp/compainy-*/guard | tail -1)\nexec "$G/env" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(stand, "env"), `#!/bin/sh\nfor arg do shift; [ "$arg" = -p ] && arg=-P; set -- "$@" "$arg"; done\nG=$(ls -d /private/tmp/cpycheck-*/guard | tail -1)\nexec "$G/env" "$@"\n`, { mode: 0o755 });
     const reworded = await turn([bash("echo RAN")], {}, false, { PATH: `${stand}:${process.env.PATH}` });
     report.check("if its options are different, commands fail and say why", reworded.out[0]!.includes("starts its sandbox in a new way") && !reworded.out[0]!.includes("RAN"), reworded.out[0]);
 

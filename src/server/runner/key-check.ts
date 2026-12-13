@@ -128,7 +128,7 @@ export async function checkCrash(report: Report, script: string, cwd: string, ru
   const child = Bun.spawn([process.execPath, script, "--crash", cwd], { stdio: ["ignore", "ignore", "ignore"] });
   for (let i = 0; i < 150 && !existsSync(started); i++) await Bun.sleep(100);
   const wasRunning = running("^sleep 4576");
-  const folders = () => readdirSync("/private/tmp").filter((name) => name.startsWith("compainy-"));
+  const folders = () => readdirSync("/private/tmp").filter((name) => name.startsWith("cpycheck-"));
   const during = folders().length;
   child.kill("SIGKILL");
   await child.exited;

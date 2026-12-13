@@ -10,20 +10,25 @@ export interface TurnFolder {
   temp: string;
   /** Package manager caches. */
   cache: string;
-  /** Made by localhost.ts. Commands can read it, not change it. */
+  /** Filled by localhost.ts. Only this turn's commands can read it; none can change it. */
   guard: string;
   remove(): void;
 }
 
-export function createTurnFolder(): TurnFolder {
-  const root = realpathSync(mkdtempSync("/tmp/compainy-"));
+/** Checks have their own kind of folder: guardians only deal with turns of the same kind. */
+export type Kind = "compainy" | "cpycheck";
+
+export function createTurnFolder(kind: Kind = "compainy"): TurnFolder {
+  const root = realpathSync(mkdtempSync(`/tmp/${kind}-`));
   const cache = join(root, "cache");
+  const guard = join(root, "guard");
   mkdirSync(cache);
+  mkdirSync(guard);
   return {
     root,
     temp: join(root, `claude-${process.getuid?.() ?? 0}`),
     cache,
-    guard: join(root, "guard"),
+    guard,
     remove() {
       try {
         rmSync(root, { recursive: true, force: true });

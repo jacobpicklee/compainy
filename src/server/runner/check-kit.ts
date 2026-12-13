@@ -52,6 +52,8 @@ export function requestFor(cwd: string, changes: Partial<RunRequest>): RunReques
     readPaths: [],
     writePaths: [],
     localPorts: [],
+    concurrentTurns: 2,
+    turnMemoryGb: null,
     maxTurns: 12,
     maxBudgetUsd: 0.5,
     signal: new AbortController().signal,
