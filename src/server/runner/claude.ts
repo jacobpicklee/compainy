@@ -8,6 +8,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { describeTool } from "./activity.ts";
 import { childEnvironment, claudeConfigDir } from "./environment.ts";
+import { startGuardian, type Guardian } from "./guardian.ts";
 import { BUILT_IN, decide, OFFICE, officeName } from "./guard.ts";
 import { endingOf, planProblem, planUsage, usageLimit, type Evidence } from "./outcome.ts";
 import { processesOf, stopProcessesOf } from "./processes.ts";
@@ -69,18 +70,22 @@ async function runTurn(original: RunRequest, hooks: RunnerHooks): Promise<RunRes
   }
 
   const folder = createTurnFolder();
+  const guardian = startGuardian(folder);
   try {
     // Fails here, before the turn, if leftover commands could not be found later.
     if (runsCommands) processesOf(folder.cache);
-    return await converse(request, folder, hooks);
+    return await converse(request, folder, guardian, hooks);
   } finally {
     const left = runsCommands ? await stopProcessesOf(folder.cache) : [];
     if (left.length > 0) console.error(`compAIny: could not stop processes left by an agent: ${left.join(", ")}`);
     folder.remove();
+    guardian.dismiss();
   }
 }
 
-async function converse(request: RunRequest, folder: TurnFolder, hooks: RunnerHooks): Promise<RunResult> {
+async function converse(
+  request: RunRequest, folder: TurnFolder, guardian: Guardian, hooks: RunnerHooks,
+): Promise<RunResult> {
   const env = { ...childEnvironment(process.env, folder, [...request.readPaths, ...request.writePaths]), ...hooks.fakeModel?.env };
   const configDir = claudeConfigDir(env);
   const before = savedTotals(configDir, request.resumeSessionId);
@@ -116,6 +121,7 @@ async function converse(request: RunRequest, folder: TurnFolder, hooks: RunnerHo
       });
       started.stderr.on("data", (data: Buffer) => options.stderr?.(data.toString()));
       child = started;
+      if (started.pid) guardian.watch(started.pid);
       return started;
     },
   };

@@ -10,8 +10,11 @@ import { join } from "node:path";
 import { z } from "zod";
 import { createPlace, isRunning, Report, requestFor, SECRET } from "./check-kit.ts";
 import { createRunner } from "./claude.ts";
+import { checkCrash, checkKeyIsSafe } from "./key-check.ts";
 import { startMockModel, type Step } from "./mock-model.ts";
 import type { RunRequest, UsageLimit } from "./types.ts";
+
+if (process.argv[2] === "--crash") await crashHalfway(process.argv[3]!);
 
 const place = createPlace();
 const { base, cwd } = place;
@@ -129,6 +132,10 @@ try {
   const written = await turn([bash(`echo x > ${writable}/c.txt`), use("Write", { file_path: join(writable, "t.txt"), content: "x" })], { writePaths: [writable] });
   report.check("writePaths are open to commands but not to file tools", existsSync(join(writable, "c.txt")) && !existsSync(join(writable, "t.txt")), written.out);
 
+  // ---- The access key -------------------------------------------------------
+  await checkKeyIsSafe(turn, report, base);
+  await checkCrash(report, import.meta.path, cwd, isRunning);
+
   // ---- Office tools and roles -----------------------------------------------
   const office = await turn([
     use("mcp__office__submit_work", { n: 1 }), use("mcp__office__submit_work", { n: 2 }),
@@ -197,3 +204,16 @@ try {
   place.remove();
 }
 report.finish();
+
+/** A turn with detached processes that never ends, for checkCrash to kill. */
+async function crashHalfway(cwd: string): Promise<never> {
+  const detach = "perl -e 'use POSIX; fork and exit; POSIX::setsid(); fork and exit; exec \"sleep\", \"4576\"' </dev/null >/dev/null 2>&1";
+  const model = startMockModel([
+    { tool: "Bash", input: { command: `${detach}; sleep 0.5; touch crash-started; perl -e 'sleep 4577'` } },
+  ]);
+  const runner = createRunner({
+    fakeModel: { env: { ANTHROPIC_API_KEY: "fake", ANTHROPIC_BASE_URL: model.url, CLAUDE_CONFIG_DIR: join(cwd, "../claude-config") } },
+  });
+  await runner.run(requestFor(cwd, {}));
+  process.exit(1);
+}

@@ -8,6 +8,7 @@ import { messageOf } from "./errors.ts";
 import { checkGitVersion } from "./git.ts";
 import { startServer } from "./http.ts";
 import { ensureKey, noteRunning, noteStopped } from "./key.ts";
+import { createClaudeRunner } from "./runner/claude.ts";
 import type { AgentRunner } from "./runner/types.ts";
 import { Store } from "./store.ts";
 
@@ -17,8 +18,6 @@ async function loadRunner(): Promise<AgentRunner> {
     const delay = process.env.COMPAINY_FAKE_DELAY;
     return createFakeRunner(delay ? { delayMs: Number(delay) } : {});
   }
-  const path = "./runner/claude.ts"; // not written inline, so this compiles without it
-  const { createClaudeRunner } = (await import(path)) as { createClaudeRunner(): AgentRunner };
   return createClaudeRunner();
 }
 
@@ -55,8 +54,9 @@ async function main(): Promise<() => Promise<void>> {
 
   return async () => {
     noteStopped(home);
-    await server.stop(true);
+    // The agents first: one that was still running could take the port and be handed the key.
     await engine.stop();
+    await server.stop(true);
     store.close();
   };
 }

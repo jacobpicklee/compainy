@@ -50,6 +50,26 @@ test("extra paths keep their credentials closed", () => {
   expect(filesystem?.denyRead).toContain(join(registry, "**/.npmrc"));
 });
 
+test("the data folder is closed wherever COMPAINY_HOME puts it", () => {
+  const before = process.env.COMPAINY_HOME;
+  const data = join(base, "data");
+  const own = join(data, "worktrees/a/task");
+  mkdirSync(own, { recursive: true });
+  process.env.COMPAINY_HOME = data;
+  try {
+    const request = { cwd: own, allowedDomains: [], readPaths: [], writePaths: [] };
+    const { filesystem } = sandboxFor(request, { cache: "/c", temp: "/t" }, home);
+    expect(filesystem?.denyRead).toContain(data);
+    expect(filesystem?.allowRead).toContain(own);
+    for (const path of [data, join(data, "worktrees"), join(data, "worktrees/b")]) {
+      expect(extraPathProblem({ cwd: own, readPaths: [path], writePaths: [] }, "", home)).toBeString();
+    }
+  } finally {
+    if (before === undefined) delete process.env.COMPAINY_HOME;
+    else process.env.COMPAINY_HOME = before;
+  }
+});
+
 test("refuses extra paths that would open too much", () => {
   const problem = (readPaths: string[], writePaths: string[] = []) =>
     extraPathProblem({ cwd, readPaths, writePaths }, join(home, ".cargo/bin"), home);

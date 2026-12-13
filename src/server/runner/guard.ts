@@ -13,7 +13,9 @@ export const BUILT_IN: Record<Access, string[]> = {
   test: [...READ, "Bash"],
 };
 
-const NOT_SEARCHED = [".git", "**/.git/**", ...CREDENTIAL_FILES].map((pattern) => `!${pattern}`);
+const NOT_SEARCHED = [".git", "**/.git/**", ...CREDENTIAL_FILES]
+  // Grep splits its filters at spaces.
+  .map((pattern) => `!${pattern.replaceAll(" ", "?")}`);
 
 export const OFFICE = "office";
 export const officeName = (tool: string) => `mcp__${OFFICE}__${tool}`;

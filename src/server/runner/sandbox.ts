@@ -4,7 +4,7 @@ import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { contains, credentialFolders, credentialPatterns } from "./credentials.ts";
+import { contains, credentialFolders, credentialPatterns, dataFolder } from "./credentials.ts";
 import { claudeConfigDir } from "./environment.ts";
 import type { TurnFolder } from "./turn-folder.ts";
 
@@ -38,7 +38,8 @@ export function sandboxFor(
       strictAllowlist: true,
       // Needed to run and test a dev server. It also lets commands reach every other
       // server on this Mac's localhost, compAIny's own included, and the SDK has no way
-      // to leave one out. So compAIny's API must not trust a request for being local.
+      // to leave one out. That is why compAIny's API wants a key, and why its data folder
+      // and the owner's browser profiles must stay closed.
       allowLocalBinding: true,
       allowAllUnixSockets: false,
     },
@@ -46,7 +47,7 @@ export function sandboxFor(
       // Close all of the owner's files and open only what is needed. A list of
       // credential files to close would always miss one.
       denyRead: [
-        home, "/Users", "/Volumes", "/private/tmp", "/private/var/folders",
+        home, dataFolder(), claude, "/Users", "/Volumes", "/private/tmp", "/private/var/folders",
         // Claude Code opens these again unless they are named.
         ...["shell-snapshots", "session-env", "skills", "plugins", "rules", "agents", "commands", "CLAUDE.md"]
           .map((name) => join(claude, name)),
