@@ -1,10 +1,11 @@
 // A pretend server for working on the website: `bun run dev:web`. Everything is
-// in memory and a script plays one company at work. It is not the real engine.
+// in memory, it wants no key, and a script plays one company at work. It is not the real engine.
 //   PORT=4601         where to listen
 //   MOCK_SPEED=1      how fast the script runs
 //   MOCK=empty        start with no companies
 //   MOCK=limits       start while work is held back by plan limits
 import type { ServerWebSocket } from "bun";
+import { SOCKET_PROTOCOL } from "../../shared/auth.ts";
 import page from "../index.html";
 import { BIG_ACCEPTANCE, BIG_DESIGN, BIG_NAME, BIG_PATCH, BIG_PATH, BIG_REPORT, BIG_REQUIREMENTS, BIG_TASKS, BIG_TITLE } from "./big-project.ts";
 import type {
@@ -533,7 +534,7 @@ const server = Bun.serve<{ companyId: string | null }>({
         return Response.json({ error: "The mock server broke. See its log." }, { status: 500 });
       }
     },
-    "/ws": (request: Request, server: Bun.Server<{ companyId: string | null }>) => (server.upgrade(request, { data: { companyId: null } }) ? undefined : new Response("Expected a WebSocket", { status: 400 })),
+    "/ws": (request: Request, server: Bun.Server<{ companyId: string | null }>) => (server.upgrade(request, { data: { companyId: null }, headers: { "sec-websocket-protocol": SOCKET_PROTOCOL } }) ? undefined : new Response("Expected a WebSocket", { status: 400 })),
     "/*": page,
   },
   websocket: {

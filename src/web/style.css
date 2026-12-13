@@ -111,7 +111,7 @@ time { white-space: nowrap; }
 .back { margin-bottom: 8px; font-size: 14px; }
 
 /* A box with notched corners, like an old game's menu. */
-.box, .act, dialog {
+.box, .act {
   --edge: var(--line);
   position: relative;
   margin: 3px;
@@ -167,6 +167,11 @@ form > .help { margin-top: -8px; }
 dialog.box { position: fixed; max-width: min(440px, calc(100vw - 32px)); margin: auto; color: inherit; }
 dialog[open] { display: grid; gap: 12px; }
 dialog::backdrop { background: #0a121199; }
+
+.locked { align-content: start; width: 100%; max-width: none; height: 100%; max-height: none; padding: 24px 16px; border: 0; background: var(--ground); color: inherit; box-shadow: none; }
+.locked .box { display: grid; align-content: start; gap: 14px; max-width: 520px; margin: 10vh auto 0; }
+.locked h2 { outline: none; }
+.locked pre { padding: 10px 14px; background: var(--sunk); user-select: all; }
 
 /* Top of every screen ------------------------------------------------------ */
 

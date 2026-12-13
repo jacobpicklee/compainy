@@ -64,6 +64,15 @@ test("autoMerge finishes without the owner, but a dirty checkout still brings it
   expect(await readFile(join(world.repo, "README.md"), "utf8")).toBe("# Half an idea\n");
 });
 
+test("what QA leaves behind after a failure isn't handed in by the developer", async () => {
+  await create();
+  const { id } = world.add("Add a thing [fail-qa]");
+  await world.needs(id, "approval");
+  const { patch } = await world.engine.diff(id);
+  expect(patch).toContain("fake-work/");
+  expect(patch).not.toContain("qa-scratch.txt");
+});
+
 test("changes the owner asks for add tasks and keep the merged ones", async () => {
   await create();
   const { id } = world.add("Add a thing");

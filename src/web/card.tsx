@@ -71,7 +71,8 @@ function CardView({ card, state }: { card: Card; state: CompanyState }) {
               <p className="help">The Architect splits the work into tasks when the design is ready.</p>
             )}
           </Doc>
-          <CodeChanges card={card} version={tasks.filter((task) => task.status === "merged").length} />
+          {/* A new one when the owner's turn comes, so that it opens by itself. */}
+          <CodeChanges key={String(reviewing)} card={card} version={tasks.filter((task) => task.status === "merged").length} />
           <WorkLog card={card} turns={turns} tasks={tasks} state={state} />
         </div>
         <Conversation card={card} messages={messages} state={state} />
@@ -96,10 +97,12 @@ function Doc({ title, note, closed = false, children, onOpen }: { title: string;
 function ActionPanel({ card, state }: { card: Card; state: CompanyState }) {
   const needs = card.needsYou!;
   const question = needs.messageId ? state.messages[needs.messageId] : undefined;
+  // Nothing to answer and nothing to retry: the daily limit holds the work back.
+  const onHold = needs.reason === "stuck" && !needs.messageId;
   const headings = { question: "Answer a question", approval: "Ready for your approval", failed: "Something went wrong", stuck: "The team is stuck" };
   return (
     <section className="act" aria-labelledby="act">
-      <h2 id="act"><Flag /> {headings[needs.reason]}</h2>
+      <h2 id="act"><Flag /> {onHold ? "Work is on hold" : headings[needs.reason]}</h2>
       {question ? (
         <>
           <p><Who id={question.from} agents={state.agents} /> asked <Ago at={question.createdAt} /></p>
@@ -112,6 +115,8 @@ function ActionPanel({ card, state }: { card: Card; state: CompanyState }) {
         <Answer key={needs.messageId} card={card} messageId={needs.messageId} to={question?.from ?? null} state={state} />
       ) : needs.reason === "approval" ? (
         <Approval card={card} />
+      ) : onHold ? (
+        <div className="buttons"><Link to={urls.companySettings(card.companyId)} className="button">Open company settings</Link></div>
       ) : (
         <Retry card={card} />
       )}
@@ -386,9 +391,14 @@ function Conversation({ card, messages, state }: { card: Card; messages: Message
   const list = useRef<HTMLOListElement>(null);
   const atEnd = useRef(true);
   // Follow new messages, unless the owner scrolled up to read.
-  useLayoutEffect(() => {
+  const follow = () => {
     if (list.current && atEnd.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [messages.length]);
+  };
+  useLayoutEffect(follow, [messages.length]);
+  useEffect(() => {
+    window.addEventListener("resize", follow);
+    return () => window.removeEventListener("resize", follow);
+  }, []);
   return (
     <section className="box conversation" aria-labelledby="conversation">
       <h2 id="conversation">Conversation</h2>

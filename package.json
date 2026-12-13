@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "bun src/server/main.ts",
+    "open": "bun src/server/open.ts",
     "dev": "bun --hot src/server/main.ts",
     "dev:fake": "COMPAINY_FAKE=1 bun --hot src/server/main.ts",
     "dev:web": "bun --hot src/web/dev/mock-server.ts",
