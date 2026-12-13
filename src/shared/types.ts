@@ -13,6 +13,15 @@ export interface CompanySettings {
   maxQaFailures: number;
   /** Hosts that commands run by developers and QA may reach. */
   allowedDomains: string[];
+  /** Absolute paths outside the worktree that agents may also read, e.g. shared assets. */
+  readPaths: string[];
+  /** Absolute paths outside the worktree that commands may also write, e.g. a package cache. */
+  writePaths: string[];
+  /**
+   * Git-ignored folders, relative to the repo, cloned from the owner's checkout into each new
+   * worktree so builds start warm, e.g. "target" or "node_modules".
+   */
+  copyPaths: string[];
 }
 
 export interface Company {
@@ -20,6 +29,7 @@ export interface Company {
   name: string;
   /** Absolute path of the one git repository this company works on. */
   repoPath: string;
+  /** Cards branch from here and merge back here. */
   defaultBranch: string;
   /** A paused company starts no new turns. Running turns finish. */
   paused: boolean;
@@ -273,11 +283,15 @@ export interface CreateCompanyRequest {
   repoPath: string;
   /** Create the folder and a git repository if there isn't one. */
   createRepo?: boolean;
+  /** Default: the branch checked out in the repo now. */
+  defaultBranch?: string;
 }
 
 /** PATCH /api/companies/:id -> Company */
 export interface UpdateCompanyRequest {
   name?: string;
+  /** Affects new cards only; refused while cards are in progress. */
+  defaultBranch?: string;
   paused?: boolean;
   settings?: Partial<CompanySettings>;
 }
