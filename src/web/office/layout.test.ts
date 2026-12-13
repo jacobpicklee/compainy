@@ -5,7 +5,7 @@ import { decorations } from "./art/christmas.ts";
 import { arrange, type Box, type Layout } from "./layout.ts";
 import { Floor } from "./path.ts";
 import { footprint, overlap, type Placed } from "./place.ts";
-import { cut, propsOf } from "./props.ts";
+import { cut, propsOf, steady } from "./props.ts";
 
 /** The room at its smallest, on phones, laptops and screens that are wider than anyone needs. */
 const SIZES: [number, number][] = [[100, 100], [470, 290], [480, 300], [514, 301], [640, 360], [634, 334], [853, 386], [1100, 300], [700, 434], [250, 470], [293, 585], [290, 480], [320, 700], [374, 560], [260, 800]];
@@ -131,4 +131,11 @@ describe("a theme's drawings", () => {
     const { things } = arrange(480, 300, true, THEMES.guild);
     for (const { art, w, h } of things) if (art in decorations) expect([art, w, h]).toEqual([art, cut(decorations[art as "tree"]).w, cut(decorations[art as "tree"]).h]);
   });
+});
+
+test("a theme that comes in again is the same theme", () => {
+  const theme = { idea: "A room" } as OfficeTheme;
+  expect(steady(structuredClone(theme))).toBe(steady(structuredClone(theme))!);
+  expect(steady({ ...theme, idea: "Another room" })).not.toBe(steady(theme)!);
+  expect(steady(undefined)).toBeNull();
 });

@@ -20,7 +20,10 @@ test("every address leads back to its screen", () => {
   expect(parsePath(urls.company("a/b"))).toEqual({ page: "company", companyId: "a/b" });
   expect(parsePath(urls.companySettings("co"))).toEqual({ page: "company-settings", companyId: "co" });
   expect(parsePath(urls.card("co", 12))).toEqual({ page: "card", companyId: "co", number: 12 });
-  for (const path of ["/nope", "/companies", "/companies/co/cards/x", "/companies/co/cards/1/2", "/companies/%zz"])
+  expect(parsePath("/new")).toEqual({ page: "new-company" });
+  expect(parsePath(urls.thing("co", "tray"))).toEqual({ page: "thing", companyId: "co", thing: "tray" });
+  expect(parsePath(urls.person("co", "a/1"))).toEqual({ page: "person", companyId: "co", agentId: "a/1" });
+  for (const path of ["/nope", "/new/one", "/companies/co/people", "/companies/co/cellar", "/companies", "/companies/co/cards/x", "/companies/co/cards/1/2", "/companies/%zz"])
     expect(parsePath(path)).toEqual({ page: "missing" });
 });
 

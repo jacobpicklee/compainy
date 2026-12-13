@@ -26,9 +26,7 @@ export function watchKeyboard() {
     const box = field.getBoundingClientRect();
     // Only a button that belongs to this field, not the one at the end of a long form.
     const near = buttons && field.closest("form")!.querySelectorAll("textarea, input:not([type=radio])").length === 1;
-    const header = document.querySelector("dialog[open]") ? 0 : document.querySelector(".top")?.getBoundingClientRect().bottom ?? 0;
-    const top = Math.max(view.offsetTop, header);
-    const by = scrollFor(box, near ? buttons.getBoundingClientRect().bottom : box.bottom, { top, bottom: view.offsetTop + view.height });
+    const by = scrollFor(box, near ? buttons.getBoundingClientRect().bottom : box.bottom, { top: view.offsetTop, bottom: view.offsetTop + view.height });
     if (Math.abs(by) > 1) (field.closest("dialog") ?? window).scrollBy({ top: by });
   };
   view.addEventListener("resize", reveal);

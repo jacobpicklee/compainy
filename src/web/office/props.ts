@@ -82,3 +82,17 @@ export function propsOf(theme: OfficeTheme | null, christmas: boolean): OfficePr
   });
   return [...everyday.slice(0, 2), ...extra, ...everyday.slice(2)];
 }
+
+const texts = new WeakMap<OfficeTheme, string>();
+const themes = new Map<string, OfficeTheme>();
+/**
+ * The same object for the same theme. Every update from the server brings a new copy, and
+ * a room with a new theme is arranged again, with everybody put in their place.
+ */
+export function steady(theme: OfficeTheme | null | undefined): OfficeTheme | null {
+  if (!theme) return null;
+  let text = texts.get(theme);
+  if (!text) texts.set(theme, (text = JSON.stringify(theme)));
+  if (!themes.has(text)) themes.set(text, theme);
+  return themes.get(text)!;
+}

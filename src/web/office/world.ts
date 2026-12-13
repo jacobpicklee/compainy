@@ -38,7 +38,7 @@ export interface Person {
   line: Line | null;
   /** When they look for something else to do on their break. */
   restless: number;
-  errands: { to: string; text: string }[];
+  errands: { to: string; text: string; said?: boolean }[];
 }
 
 export interface Pet {
@@ -148,6 +148,8 @@ export class World {
     if (person.restless > this.now && person.spot.id !== seat.id) return person.spot;
     if (person.restless > this.now) return seat;
     person.restless = this.now + 18_000 + this.random() * 40_000;
+    // After a long time without work, some go and have a nap at their desk.
+    if (this.now - person.since > NAP_AFTER_MS && this.random() < 0.4) return seat;
     const free = breaks.filter((spot) => !this.taken(spot, person) && spot.id !== person.spot.id);
     return free[Math.floor(this.random() * free.length)] ?? seat;
   }
@@ -172,11 +174,11 @@ export class World {
     if (person.line && person.line.until < this.now) person.line = null;
     const errand = person.errands[0];
     if (errand && person.settled && person.spot === this.layout.desks[this.find(errand.to)!.role].visit) {
-      if (!person.line && !person.carrying) person.errands.shift();
-      else if (person.carrying) {
+      if (!errand.said) {
+        errand.said = true;
         person.carrying = false;
         person.line = { text: errand.text, until: this.now + TALK_MS };
-      }
+      } else if (!person.line) person.errands.shift();
     }
     const spot = this.wanted(person);
     if (spot.id !== person.spot.id) {

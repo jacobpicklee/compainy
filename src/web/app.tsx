@@ -1,47 +1,46 @@
+// The building. The address says where the owner is: on the street, or in a company's
+// office, with or without something held close. The lift's doors shut on the way.
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { Card, CompanySummary, EngineStatus, NeedsYou } from "../shared/types.ts";
+import type { Card, CompanySummary, EngineStatus } from "../shared/types.ts";
+import { Confetti } from "./confetti.tsx";
+import { Front } from "./front.tsx";
 import { access } from "./lib/access.ts";
 import { api, ApiError } from "./lib/api.ts";
 import { Live, type LiveDeps, type LiveView } from "./lib/live.ts";
-import { Link, parsePath, urls, usePath, type Route } from "./lib/router.tsx";
-import { needsOwner, type CompanyState } from "./lib/state.ts";
-import { CardPage } from "./card.tsx";
-import { CompaniesPage } from "./companies.tsx";
-import { CompanyPage } from "./company.tsx";
+import { navigate, parsePath, usePath, type Route } from "./lib/router.tsx";
+import { isWaiting, noticesFor, visitorFor, type Notice } from "./lib/room.ts";
+import { fromSnapshot, type CompanyState } from "./lib/state.ts";
+import { count } from "./lib/text.ts";
 import { Locked, useLocked } from "./locked.tsx";
-import { CompanySettingsPage, SettingsPage } from "./settings.tsx";
-import ICON from "./icon.svg";
-import { count, formatWhen, Notice } from "./ui.tsx";
+import { useStill } from "./office/stage.ts";
+import { Office } from "./office.tsx";
+import { formatWhen } from "./ui.tsx";
 
-// ---- What every screen can use ---------------------------------------------
-
-/** A card that waits for the owner, in any company. */
-export interface Waiting {
-  companyId: string;
-  companyName: string;
-  number: number;
-  title: string;
-  needsYou: NeedsYou;
-}
+// ---- What everything can use -----------------------------------------------
 
 interface AppData {
   status: EngineStatus | null;
   companies: CompanySummary[] | null;
-  companiesError: string | null;
   reloadCompanies: () => void;
-  waiting: Waiting[];
+  /** Who waits for the owner in each company, by company id. */
+  waiting: Record<string, Waiting>;
   live: Live;
-  view: LiveView;
+  /** Signs that hang everywhere. */
+  notices: Notice[];
+  celebrate: () => void;
+}
+interface Waiting {
+  cards: number;
+  agentIds: string[];
 }
 
 const AppContext = createContext<AppData | null>(null);
 export const useApp = () => useContext(AppContext)!;
 
-const waitingIn = (company: { id: string; name: string }, cards: Card[]): Waiting[] =>
-  cards
-    .filter(needsOwner)
-    .sort((a, b) => a.number - b.number)
-    .map((card) => ({ companyId: company.id, companyName: company.name, number: card.number, title: card.title, needsYou: card.needsYou! }));
+function waitingIn(state: Pick<CompanyState, "cards" | "agents" | "messages" | "turns">): Waiting {
+  const cards = Object.values(state.cards).filter(isWaiting);
+  return { cards: cards.length, agentIds: cards.flatMap((card: Card) => visitorFor(card, state)?.id ?? []) };
+}
 
 const POLL = 5_000;
 const DETAILS_MAX_AGE = 30_000;
@@ -50,13 +49,13 @@ const ASLEEP = 5_000;
 
 /**
  * The company list has no events of its own, so ask for it every few seconds.
- * It only counts the cards that need the owner. To link straight to them, also
+ * It only counts the cards that need the owner. To know who waits with them, also
  * load the companies that have some, when something about them changed.
  */
 function useCompanies(currentId: string | null) {
   const [companies, setCompanies] = useState<CompanySummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [details, setDetails] = useState<Record<string, { key: string; at: number; items: Waiting[] }>>({});
+  const [details, setDetails] = useState<Record<string, Waiting & { key: string; at: number }>>({});
   const known = useRef(details);
   known.current = details;
   const current = useRef(currentId);
@@ -72,8 +71,8 @@ function useCompanies(currentId: string | null) {
         const key = `${needsYou} ${openCards} ${todayUsd}`;
         const old = known.current[company.id];
         if (old?.key === key && Date.now() - old.at < DETAILS_MAX_AGE) continue;
-        const { cards } = await api.company(company.id);
-        setDetails((all) => ({ ...all, [company.id]: { key, at: Date.now(), items: waitingIn(company, cards) } }));
+        const state = fromSnapshot(await api.company(company.id));
+        setDetails((all) => ({ ...all, [company.id]: { key, at: Date.now(), ...waitingIn(state) } }));
       }
     } catch (problem) {
       setError((problem as Error).message);
@@ -95,6 +94,7 @@ export function App() {
   const companyId = "companyId" in route ? route.companyId : null;
   const [status, setStatus] = useState<EngineStatus | null>(null);
   const { companies, error, details, reload } = useCompanies(companyId);
+  const [party, setParty] = useState(0);
 
   const live = useMemo(() => {
     const deps: LiveDeps = {
@@ -142,161 +142,127 @@ export function App() {
   }, [locked, live, reload]);
 
   const waiting = useMemo(() => {
-    const here = view.state?.company ? waitingIn(view.state.company, Object.values(view.state.cards)) : [];
-    const elsewhere = (companies ?? [])
-      .filter(({ company, needsYou }) => needsYou > 0 && !(company.id === companyId && view.state))
-      .flatMap(({ company }) => details[company.id]?.items ?? []);
-    return [...here, ...elsewhere];
+    const all: Record<string, Waiting> = {};
+    for (const { company, needsYou } of companies ?? []) if (needsYou > 0 && details[company.id]) all[company.id] = details[company.id]!;
+    if (companyId && view.state) all[companyId] = waitingIn(view.state);
+    return all;
   }, [view.state, companies, details, companyId]);
 
-  const data: AppData = { status, companies, companiesError: error, reloadCompanies: reload, waiting, live, view };
+  const lost = useLasting(view.link === "lost");
+  const notices = useMemo(() => noticesFor({ lost, pause: status?.usagePause ?? null, when: formatWhen }), [lost, status?.usagePause]);
+  const reloadCompanies = () => void reload();
+  const data: AppData = { status, companies, reloadCompanies, waiting, live, notices, celebrate: () => setParty((n) => n + 1) };
+
+  const people = Object.values(waiting).reduce((sum, { cards }) => sum + cards, 0);
+  const title = titleOf(route, view);
+  useEffect(() => {
+    document.title = `${people ? `(${people}) Needs you · ` : ""}${title ? `${title} · ` : ""}compAIny`;
+  }, [title, people]);
+
+  const trouble =
+    route.page === "missing" ? { title: "There's nothing at this address", body: "It may have moved, or the link may be wrong." }
+    : companyId && view.error?.missing ? { title: "This floor is empty", body: "The company you're looking for isn't here." }
+    : companyId && !view.state && view.error ? { title: "The door is stuck", body: view.error.text, retry: live.retryNow }
+    : !companyId && !companies && error ? { title: "The building is closed", body: error, retry: reloadCompanies }
+    : null;
   return (
     <AppContext value={data}>
-      <a className="skip" href="#main">Skip to the page</a>
-      <Header route={route} />
-      <main id="main" tabIndex={-1}>
-        <Screen key={path} route={route} />
-      </main>
+      <Journey
+        to={route.page === "missing" ? "nowhere" : (companyId ?? "street")}
+        ready={companyId ? view.state !== null : companies !== null}
+        trouble={trouble}
+        route={route} state={view.state}
+      />
+      {party > 0 && <Confetti key={party} />}
+      <div className="sr-only" role="status">
+        {notices.map(({ kind, long }) => <p key={kind}>{long}</p>)}
+        {people > 0 && <p>{count(people, "card needs", "cards need")} you</p>}
+      </div>
       <Locked />
     </AppContext>
   );
 }
 
-function Screen({ route }: { route: Route }) {
-  switch (route.page) {
-    case "companies": return <CompaniesPage />;
-    case "settings": return <SettingsPage />;
-    case "company": return <WithCompany>{(state) => <CompanyPage state={state} />}</WithCompany>;
-    case "company-settings": return <WithCompany>{(state) => <CompanySettingsPage state={state} />}</WithCompany>;
-    case "card": return <WithCompany>{(state) => <CardPage state={state} number={route.number} />}</WithCompany>;
-    case "missing": return <Missing title="There's nothing at this address" />;
-  }
+function titleOf(route: Route, { state }: LiveView): string {
+  if (route.page === "settings") return "Front desk";
+  if (route.page === "new-company") return "New company";
+  if (route.page === "missing") return "Not found";
+  const card = route.page === "card" && Object.values(state?.cards ?? {}).find(({ number }) => number === route.number);
+  return [card && card.title, state?.company?.name].filter(Boolean).join(" · ");
 }
 
-export const Missing = ({ title }: { title: string }) => (
-  <>
-    <PageTitle title="Not found" hidden />
-    <Notice title={title}>
-      <p>It may have been removed, or the link may be wrong.</p>
-      <p><Link to="/">Go to your companies</Link></p>
-    </Notice>
-  </>
-);
+// ---- Going from one place to another ---------------------------------------
 
-function WithCompany({ children }: { children: (state: CompanyState) => ReactNode }) {
-  const { view, live } = useApp();
-  if (view.state) return children(view.state);
-  if (view.error?.missing) return <Missing title="That company isn't here" />;
+/** "street", "nowhere" or a company's id. */
+type Place = string;
+interface Trouble {
+  title: string;
+  body: string;
+  retry?: () => void;
+}
+
+/** Shows the place you were in until the doors have shut, and the new one once there's something to see. */
+function Journey({ to, ready, trouble, route, state }: { to: Place; ready: boolean; trouble: Trouble | null; route: Route; state: CompanyState | null }) {
+  const still = useStill();
+  const [shown, setShown] = useState(to);
+  const [shut, setShut] = useState(to !== "street");
+  const there = shown === to;
+  // The office that's being left keeps what it had.
+  const last = useRef(state);
+  if (there) last.current = state;
+
+  useEffect(() => {
+    if (shown === to) return;
+    if (still) return setShown(to);
+    const onStreet = shown === "street";
+    const timers = [setTimeout(() => setShut(true), onStreet ? 260 : 0), setTimeout(() => setShown(to), onStreet ? 900 : 640)];
+    return () => timers.forEach(clearTimeout);
+  }, [shown, to, still]);
+  useEffect(() => {
+    if (!shut || !there || !ready) return;
+    const timer = setTimeout(() => setShut(false), still ? 0 : 350);
+    return () => clearTimeout(timer);
+  }, [shut, there, ready, still]);
+
+  // A heading for screen readers takes the focus in a new place, but not on the first page.
+  const first = useRef(to);
+  useEffect(() => {
+    if (shut || !there || first.current === to) return;
+    first.current = "";
+    const heading = document.querySelector<HTMLElement>("h1");
+    if (!document.querySelector("dialog[open]")) heading?.focus({ preventScroll: true });
+  }, [shut, there, to]);
+
+  const here = there ? route : null;
   return (
     <>
-      <PageTitle title="Company" hidden />
-      {view.error ? (
-        <Notice title="Couldn't open this company">
-          <p role="alert">{view.error.text}</p>
-          <p><button type="button" onClick={live.retryNow}>Try again</button></p>
-        </Notice>
-      ) : (
-        <p className="loading" role="status">Opening the company…</p>
-      )}
+      {shown === "street" ? <Front route={here} entering={there ? null : to} /> : last.current?.company && <Office key={shown} route={here} state={last.current} />}
+      <Doors shut={shut || (there && (trouble !== null || (!ready && to !== "street")))} trouble={there ? trouble : null} waiting={there && !ready} onStreet={to === "street"} />
     </>
   );
 }
 
-const firstPath = location.pathname;
-let moved = false;
-
-/** The heading of a screen. Sets the tab's title and takes focus after following a link. */
-export function PageTitle({ title, children, hidden }: { title: string; children?: ReactNode; hidden?: boolean }) {
-  const { waiting } = useApp();
-  const ref = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    moved ||= location.pathname !== firstPath;
-    if (moved) ref.current?.focus({ preventScroll: true });
-  }, []);
-  useEffect(() => {
-    document.title = `${waiting.length ? `(${waiting.length}) Needs you · ` : ""}${title} · compAIny`;
-  }, [title, waiting.length]);
-  return <h1 ref={ref} tabIndex={-1} className={hidden ? "sr-only" : undefined}>{children ?? title}</h1>;
-}
-
-// ---- Top of every screen ---------------------------------------------------
-
-const WHAT_TO_DO: Record<NeedsYou["reason"], string> = {
-  question: "Answer",
-  approval: "Review",
-  failed: "Retry",
-  stuck: "Help",
-};
-
-function Header({ route }: { route: Route }) {
-  const { status, waiting, view, live } = useApp();
-  const [all, setAll] = useState(false);
-  const onThisCard = (item: Waiting) => route.page === "card" && route.companyId === item.companyId && route.number === item.number;
-  const others = waiting.filter((item) => !onThisCard(item));
-  const shown = all ? others : others.slice(0, 2);
-  const first = others[0] ?? waiting[0];
-  const pause = status?.usagePause;
-  const lost = useLasting(view.link === "lost");
-
+function Doors({ shut, trouble, waiting, onStreet }: { shut: boolean; trouble: Trouble | null; waiting: boolean; onStreet: boolean }) {
+  const slow = useLasting(waiting && !trouble);
   return (
-    <>
-      <header className="top">
-        <Link to="/" className="wordmark" aria-label="compAIny, your companies">
-          <img src={ICON} alt="" width="30" height="30" />
-          <span aria-hidden="true">comp<b>AI</b>ny</span>
-        </Link>
-        <p className="engine">
-          {status?.fake && <span>Practice mode</span>}
-          {status && <span>{status.runningTurns ? `${status.runningTurns} working` : "Nobody working"}{status.queuedJobs > 0 && `, ${status.queuedJobs} waiting`}</span>}
-        </p>
-        {first && (
-          <Link to={urls.card(first.companyId, first.number)} className="needs-count">
-            <Flag /> {count(waiting.length, "needs", "need")} you
-          </Link>
-        )}
-        <Link to="/settings" aria-current={route.page === "settings" ? "page" : undefined}>Settings</Link>
-      </header>
-
-      <p className="sr-only" role="status">{waiting.length > 0 && `${count(waiting.length, "card needs", "cards need")} you`}</p>
-
-      {lost && (
-        <div className="strip lost" role="status">
-          <p><strong>Connection lost.</strong> What you see may be out of date. Trying to reconnect…</p>
-          <button type="button" onClick={live.retryNow}>Try now</button>
+    <div className="doors" data-shut={shut || undefined}>
+      <i /><i />
+      {trouble && (
+        <div className="taped" role="alert">
+          <h1 tabIndex={-1}>{trouble.title}</h1>
+          <p>{trouble.body}</p>
+          <div className="buttons">
+            {trouble.retry && <button type="button" className="ink" onClick={trouble.retry}>Try again</button>}
+            {!onStreet && <button type="button" className={trouble.retry ? "plain" : "ink"} onClick={() => navigate("/")}>To the street</button>}
+          </div>
         </div>
       )}
-      {pause && (
-        <div className="strip held" role="status">
-          <p>
-            <strong>New work is on hold{pause.until ? ` until ${formatWhen(pause.until)}` : ""}.</strong> {pause.reason.replace(/\.$/, "")}. Work starts again by itself when the limit resets.{" "}
-            <Link to="/settings">See plan limits</Link>
-          </p>
-        </div>
-      )}
-      {others.length > 0 && (
-        <nav className="needs" aria-label="Cards that need you">
-          {shown.map((item) => (
-            <Link key={`${item.companyId}/${item.number}`} to={urls.card(item.companyId, item.number)}>
-              <Flag />
-              <span className="needs-text">
-                <strong>{item.title}</strong>
-                <span>{item.needsYou.text} · {item.companyName}</span>
-              </span>
-              <span className="needs-do">{item.needsYou.reason === "stuck" && !item.needsYou.messageId ? "See why" : WHAT_TO_DO[item.needsYou.reason]}</span>
-            </Link>
-          ))}
-          {others.length > 2 && (
-            <button type="button" aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? "Show fewer" : `${count(others.length - 2, "more needs", "more need")} you`}
-            </button>
-          )}
-        </nav>
-      )}
-    </>
+      {slow && <p className="between-floors" role="status">One moment…</p>}
+    </div>
   );
 }
 
-/** True once something has been true for a moment, so that coming back to the page doesn't make it jump. */
+/** True once something has been true for a moment, so that coming back to the page doesn't make things jump. */
 function useLasting(now: boolean) {
   const [lasting, setLasting] = useState(false);
   useEffect(() => {
@@ -307,8 +273,5 @@ function useLasting(now: boolean) {
   return now && lasting;
 }
 
-export const Flag = () => (
-  <svg className="flag" viewBox="0 0 8 10" width="16" height="20" shapeRendering="crispEdges" fill="currentColor" aria-hidden="true">
-    <path d="M0 0h1v10H0zM2 0h4v1h2v4H6v-1H2z" />
-  </svg>
-);
+/** Says where you are to whoever can't see it. */
+export const Place = ({ children }: { children: ReactNode }) => <h1 className="sr-only" tabIndex={-1}>{children}</h1>;

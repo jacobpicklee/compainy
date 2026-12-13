@@ -32,7 +32,6 @@ export function blank(w: number, h: number): [Picture, CanvasRenderingContext2D]
   return [canvas, canvas.getContext("2d")!];
 }
 
-export const sizeOf = (name: SpriteName) => sprites[name];
 export const framesOf = (name: SpriteName) => sprites[name].frames.length;
 
 const pictures = new Map<string, Picture>();

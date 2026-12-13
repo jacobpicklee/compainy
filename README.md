@@ -6,6 +6,11 @@ Run small companies of Claude agents from a local website. You put cards on a
 board; a Project Manager, an Architect, two developers and a QA tester turn them
 into code for you to approve.
 
+The website is an office building. Every floor is a company, and you watch its people
+at work. Click on things to use them: the board has the cards, your computer the
+settings, and the light switch pauses work. When somebody needs you, they come and stand
+at your desk. The elevator goes to the other companies and the street.
+
 ## Run it
 
 Needs [Bun](https://bun.sh) 1.4 or newer and a Claude Code login (`claude`, then `/login`).
@@ -34,10 +39,16 @@ bun run share
 ```
 
 It gives compAIny an https address on your private Tailscale network. Nothing becomes
-public, and whatever else you share with Tailscale stays as it is. Then, on this Mac, open
-Settings, choose "Open on another device", and scan the code or copy the link.
+public, and whatever else you share with Tailscale stays as it is. Then, on this Mac, click
+the entrance of the building, choose "Open on another device", and scan the code or copy the link.
 
 The address stays until you run `bun run share --off`. If a phone asks you to sign in
 again, scan a new code: Safari forgets the key of a site you haven't used for a week.
 
 How it works: [docs/design.md](docs/design.md).
+
+## Credits
+
+Most of the office's pixel art comes from [pixtuoid](https://github.com/pixtuoid/pixtuoid)
+by its contributors, under the MIT license in
+[src/web/office/art/LICENSE](src/web/office/art/LICENSE).

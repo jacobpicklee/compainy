@@ -1,18 +1,10 @@
-// Small pieces shared by every screen.
+// Small pieces shared by everything you can look at closely.
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { Actor, Agent, Role, TaskStatus } from "../shared/types.ts";
-
-export const ROLE_NAMES: Record<Role, string> = {
-  pm: "Project Manager",
-  architect: "Architect",
-  senior_dev: "Senior Developer",
-  junior_dev: "Junior Developer",
-  qa: "QA",
-};
-const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
-export const byRole = (a: Agent, b: Agent) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role);
+import type { Actor, Agent, TaskStatus } from "../shared/types.ts";
+import { isChristmas, type ChristmasSetting } from "../shared/theme.ts";
+import { ROLE_NAMES } from "./lib/text.ts";
 
 export const TASK_STATUS: Record<TaskStatus, string> = {
   todo: "To do",
@@ -23,48 +15,10 @@ export const TASK_STATUS: Record<TaskStatus, string> = {
   cancelled: "Cancelled",
 };
 
-// ---- People ----------------------------------------------------------------
-
-const FACE = ["..HHHHHH..", ".HHHHHHHH.", ".HHSSSSHH.", ".HSSSSSSH.", ".HSESSESH.", "..SSSSSS..", "..SSMMSS..", "...SSSS...", ".CCCCCCCC.", "CCCCCCCCCC"];
-const HAIR_STYLES = [
-  FACE.slice(0, 5),
-  ["...HHHHHH.", "..HHHHHHH.", "..HHHSSSS.", "..SSSSSSS.", "..SESSES.."],
-  [".HH....HH.", ".HHHHHHHH.", "..HSSSSH..", "..SSSSSS..", "..SESSES.."],
-  ["..HHHHHH..", ".HHHHHHHH.", "HHHSSSSHHH", "HHSSSSSSHH", "HHSESSESHH"],
-];
-const HAIR = ["#5b3a29", "#2b2730", "#c98a3c", "#a8452c", "#8d8a86"];
-const SKIN = ["#f1c7a3", "#c98d62", "#8a5a3c", "#e3ad84"];
-
-/** A tiny pixel portrait. Free agents have their eyes closed. */
-export function Portrait({ agent, size = 40 }: { agent: Agent; size?: number }) {
-  const seed = Math.abs(Math.trunc(agent.spriteSeed));
-  const colour: Record<string, string> = {
-    H: HAIR[seed % HAIR.length]!,
-    S: SKIN[(seed * 3 + (seed >> 2)) % SKIN.length]!,
-    E: agent.activity.state === "idle" ? "#00000040" : "#231c1a",
-    M: "#00000038",
-    C: "var(--role)",
-  };
-  const rows = [...HAIR_STYLES[(seed + (seed >> 3)) % HAIR_STYLES.length]!, ...FACE.slice(5)];
-  return (
-    <svg className={`portrait role-${agent.role}`} viewBox="0 0 10 10" width={size} height={size} shapeRendering="crispEdges" aria-hidden="true">
-      {rows.flatMap((row, y) =>
-        [...row].flatMap((pixel, x) => {
-          if (pixel === ".") return [];
-          const dot = <rect key={`${x},${y}`} x={x} y={y} width="1" height="1" fill={colour[pixel]} />;
-          // Eyes and mouth are see-through, so put skin behind them.
-          return pixel === "E" || pixel === "M" ? [<rect key={`s${x},${y}`} x={x} y={y} width="1" height="1" fill={colour.S} />, dot] : [dot];
-        }),
-      )}
-    </svg>
-  );
-}
-
-/** A name in its role's colour. */
 export function Who({ id, agents, start }: { id: Actor; agents: Record<string, Agent>; start?: boolean }) {
   const agent = agents[id];
-  if (agent) return <span className={`who role-${agent.role}`} title={ROLE_NAMES[agent.role]}>{agent.name}</span>;
-  return <span className="who other">{id === "user" ? (start ? "You" : "you") : id === "system" ? "compAIny" : "A former colleague"}</span>;
+  if (agent) return <span className="who" title={ROLE_NAMES[agent.role]}>{agent.name}</span>;
+  return <span className="who">{id === "user" ? (start ? "You" : "you") : id === "system" ? "compAIny" : "A former colleague"}</span>;
 }
 
 // ---- Text ------------------------------------------------------------------
@@ -91,6 +45,7 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
 
 let now = Date.now();
 const onTick = (listener: () => void) => {
+  now = Date.now();
   const timer = setInterval(() => {
     now = Date.now();
     listener();
@@ -108,6 +63,12 @@ export const formatWhen = (at: number) =>
 /** The time, updated every 20 seconds. */
 export const useNow = () => useSyncExternalStore(onTick, () => now);
 
+/** From 0 to 24, and whether it's Christmas in the building. */
+export function useHour(christmas: ChristmasSetting | undefined) {
+  const at = new Date(useNow());
+  return { hour: at.getHours() + at.getMinutes() / 60, christmas: isChristmas(christmas ?? "auto", at) };
+}
+
 export function Ago({ at }: { at: number }) {
   const current = useNow();
   const minutes = Math.floor((Math.max(current, at) - at) / 60_000);
@@ -116,7 +77,6 @@ export function Ago({ at }: { at: number }) {
 }
 
 export const money = (usd: number) => `$${usd.toFixed(usd > 0 && usd < 100 ? 2 : 0)}`;
-export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // ---- Doing things ----------------------------------------------------------
 
@@ -173,22 +133,14 @@ export function Confirm({ open, title, children, yes, no, busy, error, onYes, on
     else ref.current?.close();
   }, [open]);
   return (
-    <dialog ref={ref} className="box" aria-labelledby="confirm-title" onClose={onClose}>
+    <dialog ref={ref} className="confirm" aria-labelledby="confirm-title" onClose={onClose}>
       <h2 id="confirm-title">{title}</h2>
       {children}
       <Problem text={error} />
       <div className="buttons">
-        <button type="button" autoFocus onClick={onClose}>{no}</button>
-        <button type="button" className="danger" disabled={busy} onClick={onYes}>{yes}</button>
+        <button type="button" className="plain" autoFocus onClick={onClose}>{no}</button>
+        <button type="button" className="ink danger" disabled={busy} onClick={onYes}>{yes}</button>
       </div>
     </dialog>
   );
 }
-
-/** A whole screen that has nothing to show but a message. */
-export const Notice = ({ title, children }: { title: string; children?: ReactNode }) => (
-  <div className="box notice">
-    <h2>{title}</h2>
-    {children}
-  </div>
-);

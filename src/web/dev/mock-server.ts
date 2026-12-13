@@ -6,8 +6,8 @@
 //   MOCK=limits       start while work is held back by plan limits
 import type { ServerWebSocket } from "bun";
 import { SOCKET_PROTOCOL } from "../../shared/auth.ts";
-import { EXAMPLE_THEME } from "../../server/example-theme.ts";
 import page from "../index.html";
+import { greenhouse, guild, market } from "./themes.ts";
 import { BIG_ACCEPTANCE, BIG_DESIGN, BIG_NAME, BIG_PATCH, BIG_PATH, BIG_REPORT, BIG_REQUIREMENTS, BIG_TASKS, BIG_TITLE } from "./big-project.ts";
 import type { OfficeTheme } from "../../shared/theme.ts";
 import type {
@@ -96,17 +96,8 @@ async function playDesigner(company: Company, wish = "") {
   decorate(company, { decorating: { state: "working", error: null } });
   await Bun.sleep(6000 / speed);
   if (/fail/i.test(wish)) return decorate(company, { decorating: { state: "failed", error: "The designer tried twice and didn't hand in a theme." } });
-  decorate(company, { decorating: null, theme: company.theme ? BAKERY : EXAMPLE_THEME });
+  decorate(company, { decorating: null, theme: company.theme === market ? guild : market });
 }
-
-/** Another look, so that decorating again shows. */
-const BAKERY: OfficeTheme = {
-  ...EXAMPLE_THEME,
-  idea: "A bakery before opening time",
-  colours: { wall: "#5a4152", floor: "#c09a6b", rug: "#7a3b46", rugEdge: "#f0cf8e", wood: "#8c5a3a", cloth: "#5f8a8b", sign: "#ffd08a" },
-  wall: "tiles", floor: "planks", outside: "city",
-  pets: [{ kind: "dog", name: "Crumb", coat: "#e0b070" }],
-};
 
 const team = (companyId: string, role: Role) => [...agents.values()].find((a) => a.companyId === companyId && a.role === role)!;
 
@@ -380,7 +371,7 @@ new file mode 100644
 
 if (process.env.MOCK !== "empty") {
   const garden = addCompany("Pocket Garden", "~/code/pocket-garden");
-  decorate(garden, { decorating: null, theme: EXAMPLE_THEME });
+  decorate(garden, { decorating: null, theme: guild });
   spent.set(garden.id, 3.18);
   addCard(garden.id, "Show when a plant was last watered", "Under the plant's name, small.", { column: "done", report: REPORT, requirements: REQUIREMENTS, design: DESIGN, createdAt: minutesAgo(1500), updatedAt: minutesAgo(1300) });
   const failed = addCard(garden.id, "Import plants from a spreadsheet", "People keep lists in spreadsheets. Let them drop one in.", {
@@ -398,7 +389,7 @@ if (process.env.MOCK !== "empty") {
 /** A finished card in a large workspace, and somebody busy enough to send an event every second. */
 function addBigCompany() {
   const company = addCompany(BIG_NAME, BIG_PATH, "develop");
-  decorate(company, { decorating: null, theme: BAKERY });
+  decorate(company, { decorating: null, theme: greenhouse });
   company.settings.copyPaths = ["target"];
   const [pm, architect, senior, junior, qa] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent];
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {

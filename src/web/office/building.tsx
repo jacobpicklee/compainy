@@ -1,17 +1,23 @@
 // The front of the building. Every floor is a company, and a button to go there.
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { crisp } from "./layout.ts";
+import { Notice, type Sign } from "./sign.tsx";
 import { useFrames, useLetters, useSize, useStill } from "./stage.ts";
 import { planStreet, streetHeight, StreetPainter, type Storey } from "./street.ts";
 
 const NARROWEST = 226;
 
-export function Building({ storeys, hour, christmas, entering, labelOf, onFloor }: {
+export function Building({ storeys, hour, christmas, entering, labelOf, onFloor, entrance, sign, floorSigns = {} }: {
   storeys: Storey[]; hour: number; christmas: boolean;
   /** The floor that's being entered. */
   entering: string | null;
   labelOf(id: string): string;
   onFloor(id: string): void;
+  entrance?: { label: string; onClick(): void };
+  /** Hangs over the entrance. */
+  sign?: Sign | null;
+  /** A few words under the name of a company, by its id. Its label has to say them too. */
+  floorSigns?: Record<string, string>;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -53,8 +59,17 @@ export function Building({ storeys, hour, christmas, entering, labelOf, onFloor 
               style={{ left: x * scale, top: y * scale, width: w * scale, height: h * scale }}
               onPointerEnter={() => setHover(id)} onPointerLeave={() => setHover(null)} onBlur={() => setHover(null)}
               onFocus={(event) => event.target.matches(":focus-visible") && setHover(id)}
-            />
+            >
+              {floorSigns[id] && <span className="sign" style={{ top: 14 * scale }}>{floorSigns[id]}</span>}
+            </button>
           ))}
+          {entrance && (
+            <button
+              type="button" className="hotspot entrance" aria-label={entrance.label} onClick={entrance.onClick}
+              style={{ left: street.entrance.x * scale, top: street.entrance.y * scale, width: street.entrance.w * scale, height: street.entrance.h * scale, "--line": `${scale}px` } as CSSProperties}
+            />
+          )}
+          {sign && <Notice sign={sign} className="over-door" style={{ left: (street.entrance.x + street.entrance.w / 2) * scale, top: (street.entrance.y + 16) * scale }} />}
         </div>
       )}
     </div>

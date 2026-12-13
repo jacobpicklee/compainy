@@ -41,5 +41,5 @@ if (off) {
   if (addresses.length) console.log(`It can still be reached at ${addresses.join(" and ")}, which bun run share didn't set up.`);
 } else {
   if (!addresses.length) stop("Tailscale took the change, but compAIny isn't shared yet. Check: tailscale serve status");
-  console.log(`Your devices on Tailscale can reach compAIny at:\n\n  ${addresses.join("\n  ")}\n\nTo sign one in, open Settings in compAIny on this Mac and choose "Open on another device".`);
+  console.log(`Your devices on Tailscale can reach compAIny at:\n\n  ${addresses.join("\n  ")}\n\nTo sign one in, open compAIny on this Mac, click the door of the building and choose "Open on another device".`);
 }

@@ -1,7 +1,7 @@
 import { access } from "./access.ts";
 import type {
   Addresses, Agent, Card, CardDiff, Company, CompanyEvent, CompanySnapshot, CompanySummary, CreateCardRequest,
-  CreateCompanyRequest, EngineStatus, Message, RequestChangesRequest, SendMessageRequest, Settings,
+  CreateCompanyRequest, DecorateRequest, EngineStatus, Message, RequestChangesRequest, SendMessageRequest, Settings,
   UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
 
@@ -60,6 +60,7 @@ export const api = {
 
   createCompany: (body: CreateCompanyRequest) => call<Company>("POST", "/companies", body),
   updateCompany: (companyId: string, body: UpdateCompanyRequest) => call<Company>("PATCH", `/companies/${id(companyId)}`, body),
+  decorate: (companyId: string, body: DecorateRequest) => call<Company>("POST", `/companies/${id(companyId)}/decorate`, body),
   updateAgent: (agentId: string, body: UpdateAgentRequest) => call<Agent>("PATCH", `/agents/${id(agentId)}`, body),
   updateSettings: (body: Partial<Settings>) => call<EngineStatus>("PATCH", "/settings", body),
   createCard: (companyId: string, body: CreateCardRequest) => call<Card>("POST", `/companies/${id(companyId)}/cards`, body),
