@@ -44,6 +44,10 @@ export interface RunRequest {
   access: Access;
   tools: OfficeTool[];
   allowedDomains: string[];
+  /** Absolute paths outside cwd that file tools and commands may also read. */
+  readPaths: string[];
+  /** Absolute paths outside cwd that commands may also write. File tools may not. */
+  writePaths: string[];
   maxTurns: number;
   maxBudgetUsd: number;
   signal: AbortSignal;

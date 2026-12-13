@@ -94,7 +94,8 @@ that job.
 A `jobs` table holds queued, running, waiting (for an answer), done, failed and
 cancelled jobs. A job starts when:
 
-- the company isn't paused and is under its daily budget,
+- the company isn't paused and is under its daily budget (25 by default, estimated at API
+  prices),
 - its agent isn't busy; an agent does one thing at a time,
 - fewer than `maxConcurrentTurns` (2) turns are running,
 - no usage pause is active,
@@ -138,6 +139,13 @@ never through each other's transcripts.
 - Approval merges the card branch into the default branch. If the owner has that
   branch checked out with uncommitted changes, the merge is refused and nothing is
   touched. If another branch is checked out, the owner's checkout isn't touched.
+- `defaultBranch` is the branch checked out when the company was created, unless the
+  owner picks another. Uncommitted work in the owner's checkout is never part of a card.
+- `copyPaths` (say `target`) are cloned from the owner's checkout into each new worktree
+  with APFS copy-on-write (`cp -c -R`), so a large build cache costs little disk and a
+  build starts warm. A task's worktree clones them from the card's worktree if it has
+  them. Failing to copy is a warning, not a failure. Worktrees are removed as soon as
+  they aren't needed, because these folders grow.
 - Nothing is ever pushed, force-updated or rewritten. Worktrees and branches that
   compAIny made are removed only once merged or cancelled.
 
@@ -147,13 +155,17 @@ never through each other's transcripts.
   agent's environment, and stops if the SDK reports an API key in use.
 - **Usage.** At `usagePauseAt` (80%) of any plan limit, or when paid extra usage
   starts, nothing new starts until the limit resets.
-- **Sandbox.** Commands run in the SDK's sandbox: writes only inside the worktree
-  and temp folders, network only to allowed hosts, no reading of credentials. If the
+- **Sandbox.** Commands run in the SDK's sandbox: writes only inside the worktree,
+  temp folders and the company's `writePaths`, network only to allowed hosts, no reading
+  of credentials. If the
   sandbox can't start, the turn fails; it never runs without one.
-- **File tools** are confined to the worktree by a check on every call, including
+- **File tools** are confined to the worktree, plus reading `readPaths`, by a check on every call, including
   through symlinks.
 - **No user settings.** Agents don't load the owner's Claude settings, hooks or MCP
-  servers. The engine puts the repo's `CLAUDE.md` in the prompt.
+  servers. The engine puts the repo's `CLAUDE.md` and `AGENTS.md` in the prompt (once, if
+  one is a copy of or a link to the other). compAIny's own rules win where they differ,
+  such as who commits.
+- **Long builds.** Commands may run for up to 30 minutes, and 10 by default.
 - **The server** listens on 127.0.0.1 and checks the `Host` and `Origin` headers, so
   other websites can't drive it.
 - Text from cards, code and messages is shown as Markdown without raw HTML.
