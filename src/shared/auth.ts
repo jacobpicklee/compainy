@@ -14,4 +14,5 @@ export const KEY_PATTERN = /^[\w-]{43}$/;
 
 // 127.0.0.1 and not localhost: localhost can also mean ::1, where an agent could
 // serve a page of its own on the same port and be handed the key.
-export const keyLink = (port: number, key: string) => `http://127.0.0.1:${port}/#key=${key}`;
+export const localAddress = (port: number) => `http://127.0.0.1:${port}`;
+export const keyLink = (address: string, key: string) => `${address}/#key=${key}`;

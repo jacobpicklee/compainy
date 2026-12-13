@@ -110,6 +110,7 @@ test("retryNow skips the wait, and does nothing while connected", async () => {
   live.retryNow();
   await settle();
   expect(sockets).toHaveLength(2);
+  sockets[1]!.open();
   jest.advanceTimersByTime(60_000);
   await settle();
   expect(sockets).toHaveLength(2);
@@ -185,4 +186,34 @@ test("stop closes the socket and ignores anything that comes after", async () =>
   await settle();
   expect(sockets).toHaveLength(1);
   expect(live.getView().state?.lastSeq).toBe(10);
+});
+
+test("after sleeping it drops a connection that only looks alive, and catches up", async () => {
+  const live = make();
+  live.start();
+  await settle();
+  sockets[0]!.open();
+  sockets[0]!.event(renamed(11, "New"));
+  live.wake();
+  await settle();
+  expect(sockets[0]!.closed).toBe(true);
+  sockets[1]!.open();
+  expect(sockets[1]!.sent).toEqual([{ type: "subscribe", companyId: "co", after: 11 }]);
+  expect(live.getView().link).toBe("live");
+  expect(snapshots).toBe(1);
+});
+
+test("a connection that never opens is tried again", async () => {
+  const live = make();
+  live.start();
+  await settle();
+  jest.advanceTimersByTime(10_000);
+  expect(sockets[0]!.closed).toBe(true);
+  expect(live.getView().link).toBe("lost");
+  jest.advanceTimersByTime(backoff(0));
+  await settle();
+  sockets[1]!.open();
+  jest.advanceTimersByTime(20_000);
+  expect(live.getView().link).toBe("live");
+  expect(sockets).toHaveLength(2);
 });

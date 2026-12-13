@@ -1,12 +1,14 @@
-// The API, the WebSocket and the website. Only this computer can reach it, only
-// pages it served itself may use it, and only with the owner's key.
+// The API, the WebSocket and the website. Only this computer can reach it, and
+// what Tailscale Serve passes on from the owner's other devices. Only pages it
+// served itself may use it, and only with the owner's key.
 import type { HTMLBundle, Server, ServerWebSocket } from "bun";
 import { z } from "zod";
 import { SOCKET_PROTOCOL } from "../shared/auth.ts";
-import type { ClientMessage, CompanyEvent, EngineStatus, ServerMessage } from "../shared/types.ts";
+import type { Addresses, ClientMessage, CompanyEvent, EngineStatus, ServerMessage } from "../shared/types.ts";
 import type { Engine } from "./engine/index.ts";
 import { messageOf, Refusal } from "./errors.ts";
 import { hasKey } from "./key.ts";
+import type { ServeAddresses } from "./tailscale.ts";
 
 const name = z.string().trim().min(1).max(100);
 const body = z.string().trim().min(1).max(100_000);
@@ -68,26 +70,29 @@ export interface ServerOptions {
   key: string;
   /** The website. Without it, only the API is served. */
   website?: HTMLBundle;
+  /** Where Tailscale Serve passes traffic to this server. Without it, only this computer is let in. */
+  addresses?: ServeAddresses;
   development?: boolean;
 }
 
-export function startServer({ engine, port, key, website, development = false }: ServerOptions): Server<SocketData> {
+export function startServer({ engine, port, key, website, addresses, development = false }: ServerOptions): Server<SocketData> {
   const { store } = engine;
   const sockets = new Set<Socket>();
   const send = (socket: Socket, message: ServerMessage) => socket.send(JSON.stringify(message));
 
   // ---- Who may ask
 
-  const refusal = (request: Request, server: Server<SocketData>): Response | null => {
-    const hosts = [`127.0.0.1:${server.port}`, `localhost:${server.port}`];
+  const refusal = async (request: Request, server: Server<SocketData>): Promise<Response | null> => {
+    const host = request.headers.get("host") ?? "";
+    const local = host === `127.0.0.1:${server.port}` || host === `localhost:${server.port}`;
     // Another site can point its own name at 127.0.0.1, but the browser then sends that name.
-    if (!hosts.includes(request.headers.get("host") ?? "")) return fail("This address isn't allowed.", 403);
+    if (!local && !(await addresses?.has(host))) return fail("compAIny doesn't answer at this address.", 403);
     const origin = request.headers.get("origin");
-    if (origin !== null && !hosts.some((host) => origin === `http://${host}`)) {
+    if (origin !== null && origin !== `${local ? "http" : "https"}://${host}`) {
       return fail("Other websites can't use compAIny.", 403);
     }
-    // Catches reads by other sites, which browsers send without an Origin.
-    if (request.headers.get("sec-fetch-site") === "cross-site") return fail("Other websites can't use compAIny.", 403);
+    // Catches reads by other sites, which browsers send without an Origin. Apps at other ports count as "same-site".
+    if (/^(cross|same)-site$/.test(request.headers.get("sec-fetch-site") ?? "")) return fail("Other websites can't use compAIny.", 403);
     if (!hasKey(request, key)) return fail("This needs the access key. Run `bun run open`, or use the link the server printed when it started.", 401);
     return null;
   };
@@ -95,7 +100,7 @@ export function startServer({ engine, port, key, website, development = false }:
   const route =
     <P extends string>(handler: (request: Bun.BunRequest<P>) => unknown) =>
     async (request: Bun.BunRequest<P>, server: Server<SocketData>): Promise<Response> => {
-      const refused = refusal(request, server);
+      const refused = await refusal(request, server);
       if (refused) return refused;
       server.timeout(request, 0); // Approving or cancelling may wait for git on a large repository.
       try {
@@ -111,6 +116,7 @@ export function startServer({ engine, port, key, website, development = false }:
 
   const api = {
     "/api/status": { GET: route(() => engine.status()) },
+    "/api/addresses": { GET: route(async (): Promise<Addresses> => ({ addresses: (await addresses?.list()) ?? [] })) },
     "/api/settings": { PATCH: route(async (request) => engine.updateSettings(await read(request, schemas.settings))) },
     "/api/companies": {
       GET: route(() => engine.companies()),
@@ -201,8 +207,8 @@ export function startServer({ engine, port, key, website, development = false }:
     idleTimeout: 120,
     routes: {
       ...api,
-      "/ws": (request: Request, server: Server<SocketData>) =>
-        refusal(request, server) ??
+      "/ws": async (request: Request, server: Server<SocketData>) =>
+        (await refusal(request, server)) ??
         (server.upgrade(request, { data: { companyId: null }, headers: { "sec-websocket-protocol": SOCKET_PROTOCOL } }) ? undefined : fail("This address is for WebSockets.", 426)),
       "/*": website ?? new Response("The website isn't part of this build. The API is at /api.\n", { status: 404 }),
     } as Bun.Serve.Routes<SocketData, string>,

@@ -334,6 +334,12 @@ export interface CardDiff {
   truncated: boolean;
 }
 
+/** GET /api/addresses */
+export interface Addresses {
+  /** Where the owner's other devices can open the website, over Tailscale. Often none. */
+  addresses: string[];
+}
+
 // Also, with no request body:
 //   GET  /api/status                      -> EngineStatus
 //   PATCH /api/settings (Partial<Settings>) -> EngineStatus

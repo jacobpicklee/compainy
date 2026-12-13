@@ -210,6 +210,19 @@ test("errors are retried once, and a lost session gets the whole job again", asy
   expect(second!.prompt).toContain("## Requirements");
 });
 
+test("a session the runner gives up on isn't used again", async () => {
+  await create();
+  let declined = false;
+  world.script = (request) => {
+    if (!isTurn(request, "sign_off") || declined) return;
+    declined = true;
+    request.onSession(request.resumeSessionId!);
+    return Promise.resolve(ok("error")); // with a null session id, though the agent said something
+  };
+  await world.needs(world.add("Add a thing").id, "approval");
+  expect(world.requests.filter((request) => isTurn(request, "sign_off"))[1]!.resumeSessionId).toBeNull();
+});
+
 test("the Architect can't keep adding tasks at sign-off without asking the owner", async () => {
   await create();
   let refusal = "";
@@ -336,6 +349,31 @@ test("nothing new starts above the usage share the owner set", async () => {
   world.script = () => undefined;
   world.engine.updateSettings({ usagePauseAt: 0.9 });
   await world.needs(id, "approval");
+});
+
+test("a report without a percentage doesn't hide the one known for the same limit", async () => {
+  await create();
+  const resetsAt = Date.now() + 60_000;
+  world.script = (request) => {
+    const limit = { type: "five_hour", resetsAt, rejected: false, usingOverage: false };
+    request.onUsageLimit({ ...limit, utilization: 0.85 });
+    request.onUsageLimit({ ...limit, resetsAt: null, utilization: null });
+    return undefined;
+  };
+  const { id } = world.add("Add a thing");
+  await world.inColumn(id, "design");
+  expect(world.engine.status().planUsage.five_hour).toEqual({ utilization: 0.85, resetsAt });
+  expect(world.engine.status().usagePause?.reason).toContain("85%");
+});
+
+test("only agents that run commands hear about the sandbox", async () => {
+  await create();
+  await world.needs(world.add("Add a thing").id, "approval");
+  for (const request of world.requests) {
+    const runs = request.access === "code" || request.access === "test";
+    expect(request.systemPrompt.includes("registry.npmjs.org")).toBe(runs);
+    expect(request.systemPrompt.includes("git history")).toBe(runs);
+  }
 });
 
 // ---- Crashes, cancelling and stray calls -----------------------------------

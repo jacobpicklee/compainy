@@ -1,7 +1,7 @@
 // `bun run open`: opens the website, signed in, for a server that's already running.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { keyLink } from "../shared/auth.ts";
+import { keyLink, localAddress } from "../shared/auth.ts";
 import { findRunning, loadKey } from "./key.ts";
 
 const home = process.env.COMPAINY_HOME || join(homedir(), ".compainy");
@@ -15,7 +15,7 @@ if (!running || !key) {
 
 // Through stdin, because other programs can see a command's arguments.
 const child = Bun.spawn(["osascript", "-"], {
-  stdin: new TextEncoder().encode(`open location "${keyLink(running.port, key)}"\n`),
+  stdin: new TextEncoder().encode(`open location "${keyLink(localAddress(running.port), key)}"\n`),
   stdout: "ignore",
   stderr: "inherit",
 });

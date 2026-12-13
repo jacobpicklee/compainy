@@ -362,6 +362,9 @@ export class Repo {
 
   /** Throws away uncommitted changes in one of our worktrees. Ignored files, like installed packages, stay. */
   async discardChanges(path: string): Promise<void> {
+    for (const folder of await this.nestedRepos(path)) {
+      if (await isPlainPath(path, folder)) await rm(join(path, folder, ".git"), { recursive: true, force: true });
+    }
     await this.inWorktree(path, ["reset", "--quiet", "--hard"]);
     await this.inWorktree(path, ["clean", "--quiet", "-ffd"]);
   }
@@ -377,6 +380,25 @@ export class Repo {
     if (branch.startsWith(BRANCH_PREFIX)) await rm(join(await this.common(), `${ref(branch)}.lock`), { force: true });
   }
 
+  /**
+   * Folders with a `.git` of their own, other than in ignored ones. Git itself
+   * doesn't mention one that appears in a folder with tracked files.
+   */
+  private async nestedRepos(path: string): Promise<string[]> {
+    const { out } = await this.inWorktree(path, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+    const folders = new Set<string>();
+    for (const file of splitZ(out)) {
+      for (let at = file.lastIndexOf("/"); at > 0; at = file.lastIndexOf("/", at - 1)) {
+        const folder = file.slice(0, at);
+        if (folders.has(folder)) break;
+        folders.add(folder);
+      }
+    }
+    const found: string[] = [];
+    for (const folder of folders) if (await lstat(join(path, folder, ".git")).catch(() => null)) found.push(folder);
+    return found;
+  }
+
   // ---- Committing
 
   /**
@@ -390,12 +412,12 @@ export class Repo {
     who: string,
     options: { since: string; allowEmpty?: boolean },
   ): Promise<string> {
-    const status = splitZ(
-      (await this.inWorktree(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])).out,
-    );
-    const nested = status.filter((entry) => entry.startsWith("??") && entry.endsWith("/")).map((entry) => entry.slice(3));
+    const nested = await this.nestedRepos(path);
     if (nested.length) {
-      throw new Refusal(`${list(nested)} is a git repository of its own. Delete its .git folder, or the whole folder, and try again.`);
+      // The sandbox lets an agent move such a folder, but not change the .git in it.
+      throw new Refusal(
+        `There is a .git inside ${list(nested)}, and a repository inside the repository can't be committed. You can't delete that .git where it is, so move the folder that holds it to $TMPDIR. If you need its files, delete the .git there and move the folder back. Then submit again.`,
+      );
     }
     const merging = await this.isMerging(path);
     if (merging) await this.refuseConflictMarkers(path);

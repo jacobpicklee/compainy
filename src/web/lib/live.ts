@@ -24,6 +24,8 @@ export interface LiveDeps {
 
 const HISTORY = 300;
 const MAX_WAIT = 15_000;
+/** A connection that takes longer than this to open won't. Phones that just woke up do that. */
+const OPEN_TIMEOUT = 10_000;
 /** A connection that lasted this long was a good one, so start the waits over. */
 const STEADY = 5_000;
 
@@ -66,6 +68,12 @@ export class Live {
     if (this.timer) this.start();
   };
 
+  /** Connect anew even if the connection looks fine: after sleeping, a phone can hold a dead one for minutes. */
+  wake = () => {
+    this.attempt = 0;
+    this.start();
+  };
+
   /** Show what the server sent back without waiting for its event. */
   put = (body: EventBody) => {
     if (body.type === "engine.status") this.deps.onStatus(body.status);
@@ -97,6 +105,12 @@ export class Live {
 
     const socket = (this.socket = this.deps.openSocket());
     let openedAt: number | null = null;
+    setTimeout(() => {
+      if (socket !== this.socket || openedAt !== null) return;
+      this.socket = null;
+      socket.close();
+      this.waitAndRetry();
+    }, OPEN_TIMEOUT);
     socket.onopen = () => {
       if (socket !== this.socket) return;
       openedAt = Date.now();
