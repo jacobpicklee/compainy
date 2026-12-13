@@ -1,0 +1,294 @@
+// Everything agents read. A full prompt gives an agent the material for one job;
+// a follow-up continues a session that has already seen it.
+import type { Agent, Card, Company, Message, Role, Task } from "../../shared/types.ts";
+import type { Job } from "../store.ts";
+
+export const ROLE_NAMES: Record<Role, string> = {
+  pm: "Project Manager",
+  architect: "Architect",
+  senior_dev: "Senior Developer",
+  junior_dev: "Junior Developer",
+  qa: "QA Tester",
+};
+
+/** Cuts long material and says so, so an agent knows to look for the rest. */
+export const cap = (text: string, max: number): string =>
+  text.length <= max ? text : `${text.slice(0, max)}\n[Cut here: ${text.length - max} more characters.]`;
+
+const ROLE_WORK: Record<Role, string> = {
+  pm: `You turn what the owner asks for into clear requirements, answer the Architect's questions about them, and report on finished work. You decide what is wanted and why; how it is built is the Architect's call. You can read the code and edit Markdown files.`,
+  architect: `You design the work, split it into tasks for the two developers, answer their questions, and check the combined result. You can read the code but not change it.`,
+  senior_dev: `You build the harder tasks. You work in your own copy of the repository and can read, edit and run things there.`,
+  junior_dev: `You build small, well-specified tasks. You work in your own copy of the repository and can read, edit and run things there.`,
+  qa: `You check each finished task by using it and running its tests. You can read and run things, but you don't fix what you find. The server discards any files you change.`,
+};
+
+export function systemPrompt(agent: Agent, company: Company, team: Agent[]): string {
+  const others = team.filter((other) => other.id !== agent.id).map((other) => `${other.name} (${ROLE_NAMES[other.role]})`);
+  return `You are ${agent.name}, the ${ROLE_NAMES[agent.role]} at ${company.name}, a small software company. Your colleagues are ${others.join(", ")}. The person who owns the company is "the owner".
+
+${ROLE_WORK[agent.role]}
+
+You work on one job at a time. Each job says which tool ends it: call that tool when the job is done, then stop. Asking someone a question also ends your turn; you get the answer when it arrives. Text you write outside these tools is not read by anyone.
+
+The server does all git writes: branches, commits and merges. You can look at git history but don't commit, switch branches or push.
+
+Most tools take a \`bubble\`: one short line, up to 100 characters, that you say out loud in the office. Your personality (${agent.personality}) belongs there. It never changes how carefully or how fully you do the work.`;
+}
+
+export interface PromptContext {
+  job: Job;
+  agent: Agent;
+  team: Agent[];
+  company: Company;
+  card: Card;
+  task: Task | null;
+  /** All tasks on the card. */
+  tasks: Task[];
+  /** All messages on the card. */
+  messages: Message[];
+  claudeMd: string | null;
+  /** Changes to look at, when the job needs them. */
+  diff: string | null;
+  /** Files the developer has to resolve after the server started a merge. */
+  conflicts: string[];
+}
+
+const section = (title: string, body: string | null | undefined) => (body?.trim() ? `## ${title}\n\n${body.trim()}` : null);
+const bullets = (items: string[]) => items.map((item) => `- ${item}`).join("\n");
+
+function nameOf(ctx: PromptContext, actor: string): string {
+  if (actor === "user") return "The owner";
+  const agent = ctx.team.find((member) => member.id === actor);
+  return agent ? `${agent.name} (${ROLE_NAMES[agent.role]})` : "The server";
+}
+
+function cardSection(ctx: PromptContext) {
+  return section(`Card ${ctx.card.number}: ${ctx.card.title}`, cap(ctx.card.body || "(No more detail was given.)", 20_000));
+}
+
+function taskSection(ctx: PromptContext) {
+  const { task } = ctx;
+  if (!task) return null;
+  return section(
+    `Task ${task.number}: ${task.title}`,
+    `${task.description}\n\nAcceptance criteria:\n${bullets(task.acceptance)}`,
+  );
+}
+
+function taskList(ctx: PromptContext) {
+  const lines = ctx.tasks
+    .filter((task) => task.status !== "cancelled")
+    .map((task) => {
+      const result = task.status === "merged" ? `merged. ${task.summary ?? ""}` : task.status.replace("_", " ");
+      return `${task.number}. ${task.title} (${nameOf(ctx, task.assigneeId)}): ${cap(result, 1500)}`;
+    });
+  return section("Tasks on this card", lines.join("\n"));
+}
+
+/** Questions this agent asked earlier in the same job's card or task, with their answers. */
+function answersSection(ctx: PromptContext) {
+  const answered = ctx.messages.filter(
+    (message) =>
+      message.kind === "question" &&
+      message.from === ctx.agent.id &&
+      message.answeredAt !== null &&
+      (ctx.job.taskId === null || message.taskId === ctx.job.taskId),
+  );
+  const lines = answered.slice(-10).map((question) => {
+    const answer = ctx.messages.find((message) => message.replyTo === question.id);
+    return `You asked: ${cap(question.body, 4000)}\n\n${nameOf(ctx, question.to)} answered: ${cap(answer?.body ?? "", 8000)}`;
+  });
+  return section("Questions you asked, and the answers", lines.join("\n\n---\n\n"));
+}
+
+const requirements = (ctx: PromptContext) => section("Requirements", cap(ctx.card.requirements ?? "", 30_000));
+const design = (ctx: PromptContext) => section("Design", cap(ctx.card.design ?? "", 40_000));
+const changes = (ctx: PromptContext, title: string) =>
+  ctx.diff ? section(title, `\`\`\`\`diff\n${ctx.diff}\n\`\`\`\``) : null;
+
+const TASK_ADVICE = `For each task give a title, a description, acceptance criteria that can be checked by running something, who it is for, and which tasks it depends on.
+
+- Give "junior" small tasks that are fully specified: the files to change, names and signatures, expected behaviour, edge cases, and a similar place in the code to copy from. The Junior Developer should not have to make a design decision. Everything harder goes to "senior".
+- The developers work at the same time, each in a separate copy. Tasks that touch the same files should depend on one another. A task starts from everything its dependencies merged.
+- Use as few tasks as the work needs. One is fine. The limit is 8.`;
+
+function instructions(ctx: PromptContext): string {
+  const { job, card, task, tasks } = ctx;
+  switch (job.kind) {
+    case "pm.review":
+      return `Turn this card into requirements. Look at the repository first, so they fit what is already there.
+
+Write down what should be true when it's finished, how someone could check it, and what is out of scope. Leave out how to build it. Make ordinary decisions yourself and list them as assumptions. Use ask_owner only when the answer would really change what gets built and you can't find it out; put everything you need into one message.
+
+Finish by calling submit_requirements. They go to the Architect.`;
+
+    case "architect.design": {
+      const next = Math.max(0, ...tasks.map((other) => other.number)) + 1;
+      const intro = job.data.changes
+        ? `The work on this card was finished, and the owner asked for changes (below). Design those changes. Merged tasks stay merged; add new tasks for what has to change. Submit the whole design again, updated.`
+        : `Design this card. Read the relevant code first. Describe the approach, the files and interfaces involved, and anything a developer could get wrong. Keep it as short as the work allows.`;
+      return `${intro}
+
+Then split the work into 1 to 8 tasks. They are numbered from ${next} in the order you list them; \`dependsOn\` takes those numbers${next > 1 ? " or the number of an existing task" : ""}, and a task can only depend on earlier ones.
+
+${TASK_ADVICE}
+
+If the requirements are unclear, use ask_pm. Finish by calling submit_design.`;
+    }
+
+    case "architect.sign_off":
+      return `Every task on this card has passed QA and is merged into the card's branch, which is your working folder. Check the combined result: does it meet the requirements, do the parts fit together, is anything missing or left over?
+
+Finish by calling sign_off. Set approved to true if it's good. If something has to change, set approved to false and add tasks for it. They are numbered from ${Math.max(0, ...tasks.map((other) => other.number)) + 1}. Don't add tasks for matters of taste.
+
+${TASK_ADVICE}`;
+
+    case "architect.escalation":
+      return `This task has failed QA ${task?.qaFailures} times, so more of the same won't help. Read the code in the card's branch (your working folder), the developer's changes and QA's report, and work out why it keeps failing. The task may be unclear, wrong, too big, or with the wrong developer.
+
+Finish by calling revise_task with a rewritten task that gets it done: say what is wrong now and what exactly to do. The developer continues from the current code. You can give it to the other developer. If only the owner can settle it, use ask_owner.`;
+
+    case "dev.work":
+    case "dev.fix": {
+      const intro = ctx.conflicts.length
+        ? `This work conflicts with other work that has been merged meanwhile. The server has started the merge in your working folder. Resolve these files so both sides' intentions survive, remove every conflict marker, and check that everything still works:\n\n${bullets(ctx.conflicts.map((file) => `\`${file}\``))}`
+        : job.data.mergeFrom
+          ? `The server has merged newer work into your working folder. Check that everything still works together, and fix what doesn't.`
+          : job.data.revised
+            ? `The Architect has rewritten this task after it kept failing QA. Your working folder has the current state. Make it match the task as it is written now.`
+            : job.kind === "dev.fix"
+              ? `QA found problems with this task. Reproduce them, fix the cause, and check the acceptance criteria again.`
+              : `Build this task in your working folder. Read the code around it first and follow its conventions. Stay within the task.`;
+      return `${intro}
+
+Write or update tests where the repository has them, and run them. Meet every acceptance criterion.
+
+Finish by calling submit_work with a short summary: what you changed, how you checked it, and anything QA should know. The server commits your folder and sends it to QA. It refuses installed packages, secrets and files over 5 MB, so keep those in .gitignore.
+
+If the task is unclear or wrong, use ask_architect. The Architect can't see your uncommitted files, so quote the code that matters.`;
+    }
+
+    case "qa.test":
+      return `Test this task. Your working folder has the developer's committed work. Check every acceptance criterion by actually running it, run the repository's tests, and try the inputs and edge cases most likely to break.
+
+Finish by calling submit_qa. Pass it when the criteria are met and nothing that worked before is broken. Fail it for real problems, not for style. In the report, say what you checked; for each problem give the steps, what you expected and what happened, so the developer can reproduce it.`;
+
+    case "pm.wrap_up":
+      return `The work on this card is finished and the Architect has signed it off. Your working folder has the combined result.
+
+First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, decisions worth knowing about, and anything left open. Keep it to what they need to decide whether to approve. The server commits your docs.`;
+
+    case "answer":
+      return "";
+  }
+  throw new Error(`No prompt for ${card.id}`);
+}
+
+function answerPrompt(ctx: PromptContext): string {
+  const message = ctx.messages.find((other) => other.id === ctx.job.data.messageId);
+  if (!message) throw new Error("The message to answer is gone.");
+  const askedTask = ctx.task;
+  const thread = ctx.messages
+    .filter(
+      (other) =>
+        other.id !== message.id &&
+        other.createdAt <= message.createdAt &&
+        [other.from, other.to].includes(ctx.agent.id) &&
+        [other.from, other.to].includes(message.from),
+    )
+    .slice(-8)
+    .map((other) => `${nameOf(ctx, other.from)}: ${cap(other.body, 3000)}`);
+  const finish =
+    message.from === "user"
+      ? `Answer the owner by calling reply. Look at the repository if you need to. Replying doesn't change the work that is under way. If the message asks for a change, say plainly how to get it: "Request changes" when the card is waiting for approval, or a new card.`
+      : `Answer by calling reply. Look at the repository if you need to, and decide: your colleague is waiting and will act on what you say. Use ask_owner only if the owner really has to settle it.`;
+  return [
+    `# ${nameOf(ctx, message.from)} wrote to you`,
+    cap(message.body, 20_000),
+    cardSection(ctx),
+    requirements(ctx),
+    ctx.agent.role === "architect" ? design(ctx) : null,
+    askedTask ? taskSection(ctx) : taskList(ctx),
+    section("Earlier messages", thread.join("\n\n")),
+    ctx.card.report ? section("Report", cap(ctx.card.report, 10_000)) : null,
+    answersSection(ctx),
+    section("What to do", finish),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Everything the agent needs to do this job from the start. */
+export function fullPrompt(ctx: PromptContext): string {
+  const { job, task } = ctx;
+  const claudeMd = section("The repository's CLAUDE.md", ctx.claudeMd);
+  if (job.kind === "answer") return [answerPrompt(ctx), claudeMd].filter(Boolean).join("\n\n");
+
+  const owner = section("What the owner wants changed", job.data.changes);
+  const qaReport = (title: string) => section(title, task?.qaReport ? cap(task.qaReport, 20_000) : null);
+  const summary = section("The developer's summary", task?.summary ? cap(task.summary, 8000) : null);
+  const material: Record<Exclude<Job["kind"], "answer">, (string | null)[]> = {
+    "pm.review": [cardSection(ctx)],
+    "architect.design": [
+      owner,
+      cardSection(ctx),
+      requirements(ctx),
+      job.data.changes ? design(ctx) : null,
+      taskList(ctx),
+    ],
+    "architect.sign_off": [cardSection(ctx), requirements(ctx), design(ctx), taskList(ctx), changes(ctx, "All changes on this card")],
+    "architect.escalation": [
+      cardSection(ctx),
+      requirements(ctx),
+      design(ctx),
+      taskSection(ctx),
+      summary,
+      qaReport("QA's latest report"),
+      changes(ctx, "The developer's changes"),
+    ],
+    "dev.work": [taskSection(ctx), cardSection(ctx), requirements(ctx), design(ctx)],
+    "dev.fix": [
+      taskSection(ctx),
+      job.data.mergeFrom ? null : qaReport("QA's report"),
+      cardSection(ctx),
+      requirements(ctx),
+      design(ctx),
+    ],
+    "qa.test": [
+      taskSection(ctx),
+      summary,
+      qaReport("Your report on the previous version"),
+      cardSection(ctx),
+      requirements(ctx),
+      changes(ctx, "The developer's changes"),
+    ],
+    "pm.wrap_up": [cardSection(ctx), requirements(ctx), design(ctx), taskList(ctx), changes(ctx, "All changes on this card")],
+  };
+  return [
+    `# Your job\n\n${instructions(ctx)}`,
+    ...material[job.kind],
+    answersSection(ctx),
+    claudeMd,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Continues a session that already has the full prompt. */
+export function followUpPrompt(ctx: PromptContext, finishTools: string[]): string {
+  const { nudge } = ctx.job;
+  const finish = `End the job by calling ${finishTools.join(" or ")}.`;
+  switch (nudge?.type) {
+    case "answer": {
+      const answer = ctx.messages.find((message) => message.id === nudge.messageId);
+      return `${nameOf(ctx, answer?.from ?? "")} answered your question:\n\n${answer?.body ?? ""}\n\nCarry on with the job. ${finish}`;
+    }
+    case "reminder":
+      return `Your turn ended without a result, so nobody can carry on. Finish what is left. ${finish}`;
+    case "continue":
+      return `${nudge.why} Carry on from where you were. ${finish}`;
+    default:
+      return `Carry on from where you were. ${finish}`;
+  }
+}
