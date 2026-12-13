@@ -53,6 +53,8 @@ export function sandboxFor(
           .map((name) => join(claude, name)),
         join(home, ".gitconfig"), join(home, ".config/git"),
         "/Library/Keychains",
+        // Holds the token of Tailscale's local API, which could put a port on the network.
+        "/Library/Tailscale",
         // These win over the paths opened below, because they are more exact.
         ...credentialFolders(home), ...read.flatMap(credentialPatterns),
       ],
