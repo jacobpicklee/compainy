@@ -1,10 +1,12 @@
-// The API, the WebSocket and the website. Only this computer can reach it, and
-// only pages it served itself may use it.
+// The API, the WebSocket and the website. Only this computer can reach it, only
+// pages it served itself may use it, and only with the owner's key.
 import type { HTMLBundle, Server, ServerWebSocket } from "bun";
 import { z } from "zod";
+import { SOCKET_PROTOCOL } from "../shared/auth.ts";
 import type { ClientMessage, CompanyEvent, EngineStatus, ServerMessage } from "../shared/types.ts";
 import type { Engine } from "./engine/index.ts";
 import { messageOf, Refusal } from "./errors.ts";
+import { hasKey } from "./key.ts";
 
 const name = z.string().trim().min(1).max(100);
 const body = z.string().trim().min(1).max(100_000);
@@ -18,7 +20,7 @@ const companySettings = z
     dailyBudgetUsd: z.number().min(0).max(100_000),
     maxQaFailures: z.number().int().min(1).max(20),
     allowedDomains: z
-      .array(z.string().trim().toLowerCase().regex(/^(\*\.)?([a-z0-9-]+\.)*[a-z0-9-]+$/, 'must look like "example.com" or "*.example.com"'))
+      .array(z.string().trim().toLowerCase().regex(/^(\*\.)?([a-z0-9-]+\.)*[a-z0-9-]+$/, { error: ({ input }) => `"${input}" isn't a host. Write it like example.com or *.example.com, without https:// or a path.` }))
       .max(200),
     readPaths: paths,
     writePaths: paths,
@@ -31,7 +33,7 @@ const schemas = {
   updateCompany: z.object({ name: name.optional(), defaultBranch: branch.optional(), paused: z.boolean().optional(), settings: companySettings.optional() }),
   updateAgent: z.object({
     name: name.optional(),
-    model: z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "isn't a model name").optional(),
+    model: z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "That isn't a model name.").optional(),
     effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
   }),
   createCard: z.object({ title: z.string().trim().min(1).max(300), body: z.string().max(100_000) }),
@@ -61,12 +63,14 @@ type Socket = ServerWebSocket<SocketData>;
 export interface ServerOptions {
   engine: Engine;
   port: number;
+  /** Wanted for everything but the website's own files. See shared/auth.ts. */
+  key: string;
   /** The website. Without it, only the API is served. */
   website?: HTMLBundle;
   development?: boolean;
 }
 
-export function startServer({ engine, port, website, development = false }: ServerOptions): Server<SocketData> {
+export function startServer({ engine, port, key, website, development = false }: ServerOptions): Server<SocketData> {
   const { store } = engine;
   const sockets = new Set<Socket>();
   const send = (socket: Socket, message: ServerMessage) => socket.send(JSON.stringify(message));
@@ -83,6 +87,7 @@ export function startServer({ engine, port, website, development = false }: Serv
     }
     // Catches reads by other sites, which browsers send without an Origin.
     if (request.headers.get("sec-fetch-site") === "cross-site") return fail("Other websites can't use compAIny.", 403);
+    if (!hasKey(request, key)) return fail("This needs the access key. Run `bun run open`, or use the link the server printed when it started.", 401);
     return null;
   };
 
@@ -197,7 +202,7 @@ export function startServer({ engine, port, website, development = false }: Serv
       ...api,
       "/ws": (request: Request, server: Server<SocketData>) =>
         refusal(request, server) ??
-        (server.upgrade(request, { data: { companyId: null } }) ? undefined : fail("This address is for WebSockets.", 426)),
+        (server.upgrade(request, { data: { companyId: null }, headers: { "sec-websocket-protocol": SOCKET_PROTOCOL } }) ? undefined : fail("This address is for WebSockets.", 426)),
       "/*": website ?? new Response("The website isn't part of this build. The API is at /api.\n", { status: 404 }),
     } as Bun.Serve.Routes<SocketData, string>,
     error(error) {
@@ -230,7 +235,10 @@ const fail = (error: string, status: number) => Response.json({ error }, { statu
 function check<T>(value: unknown, schema: z.ZodType<T>): T {
   const parsed = schema.safeParse(value);
   if (parsed.success) return parsed.data;
-  const problems = parsed.error.issues.map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message));
+  // Messages of our own stand by themselves. Zod's need the name of the field.
+  const problems = parsed.error.issues.map((issue) =>
+    issue.path.length && issue.code !== "invalid_format" ? `${issue.path.join(".")}: ${issue.message}` : issue.message,
+  );
   throw new Refusal(problems.join("; "), 400);
 }
 

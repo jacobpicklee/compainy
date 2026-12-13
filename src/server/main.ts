@@ -2,10 +2,12 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { HTMLBundle } from "bun";
+import { keyLink } from "../shared/auth.ts";
 import { Engine } from "./engine/index.ts";
 import { messageOf } from "./errors.ts";
 import { checkGitVersion } from "./git.ts";
 import { startServer } from "./http.ts";
+import { ensureKey, noteRunning, noteStopped } from "./key.ts";
 import type { AgentRunner } from "./runner/types.ts";
 import { Store } from "./store.ts";
 
@@ -38,17 +40,21 @@ async function main(): Promise<() => Promise<void>> {
   const store = new Store(home);
   const engine = new Engine({ store, runner, home, fake: Boolean(process.env.COMPAINY_FAKE) });
   let server: ReturnType<typeof startServer>;
+  let key: string;
   try {
+    key = ensureKey(home);
     // First the port, so a server that can't be reached starts no work.
-    server = startServer({ engine, port, website, development: process.execArgv.includes("--hot") });
+    server = startServer({ engine, port, key, website, development: process.execArgv.includes("--hot") });
   } catch (error) {
     store.close();
     throw error;
   }
   await engine.start();
-  console.log(`compAIny is running at http://localhost:${server.port}${process.env.COMPAINY_FAKE ? " with pretend agents" : ""}`);
+  noteRunning(home, server.port!);
+  console.log(`compAIny is running${process.env.COMPAINY_FAKE ? " with pretend agents" : ""}. Open it with this link, which signs you in:\n\n  ${keyLink(server.port!, key)}\n`);
 
   return async () => {
+    noteStopped(home);
     await server.stop(true);
     await engine.stop();
     store.close();

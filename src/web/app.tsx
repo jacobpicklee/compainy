@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Card, CompanySummary, EngineStatus, NeedsYou } from "../shared/types.ts";
+import { access } from "./lib/access.ts";
 import { api, ApiError } from "./lib/api.ts";
 import { Live, type LiveDeps, type LiveView } from "./lib/live.ts";
 import { Link, parsePath, urls, usePath, type Route } from "./lib/router.tsx";
@@ -7,6 +8,7 @@ import { needsOwner, type CompanyState } from "./lib/state.ts";
 import { CardPage } from "./card.tsx";
 import { CompaniesPage } from "./companies.tsx";
 import { CompanyPage } from "./company.tsx";
+import { Locked, useLocked } from "./locked.tsx";
 import { CompanySettingsPage, SettingsPage } from "./settings.tsx";
 import ICON from "./icon.svg";
 import { count, formatWhen, Notice } from "./ui.tsx";
@@ -97,7 +99,7 @@ export function App() {
       fetchSnapshot: api.company,
       fetchHistory: api.history,
       fetchStatus: api.status,
-      openSocket: () => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`),
+      openSocket: () => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`, access.socketProtocols()),
       onStatus: setStatus,
       isMissing: (problem) => problem instanceof ApiError && problem.status === 404,
     };
@@ -115,6 +117,13 @@ export function App() {
     };
   }, [live]);
 
+  const locked = useLocked();
+  useEffect(() => {
+    if (locked) return;
+    live.retryNow();
+    void reload();
+  }, [locked, live, reload]);
+
   const waiting = useMemo(() => {
     const here = view.state?.company ? waitingIn(view.state.company, Object.values(view.state.cards)) : [];
     const elsewhere = (companies ?? [])
@@ -131,6 +140,7 @@ export function App() {
       <main id="main" tabIndex={-1}>
         <Screen key={path} route={route} />
       </main>
+      <Locked />
     </AppContext>
   );
 }
@@ -254,7 +264,7 @@ function Header({ route }: { route: Route }) {
                 <strong>{item.title}</strong>
                 <span>{item.needsYou.text} · {item.companyName}</span>
               </span>
-              <span className="needs-do">{WHAT_TO_DO[item.needsYou.reason]}</span>
+              <span className="needs-do">{item.needsYou.reason === "stuck" && !item.needsYou.messageId ? "See why" : WHAT_TO_DO[item.needsYou.reason]}</span>
             </Link>
           ))}
           {others.length > 2 && (

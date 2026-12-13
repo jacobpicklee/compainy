@@ -1,8 +1,10 @@
+import { access } from "./access.ts";
 import type {
   Agent, Card, CardDiff, Company, CompanyEvent, CompanySnapshot, CompanySummary, CreateCardRequest,
   CreateCompanyRequest, EngineStatus, Message, RequestChangesRequest, SendMessageRequest, Settings,
   UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
+
 
 /** Its message is written for the owner to read. */
 export class ApiError extends Error {
@@ -11,17 +13,18 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, key = access.key()): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      headers: { ...(key !== null && { authorization: `Bearer ${key}` }), ...(body !== undefined && { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     throw new ApiError("Can't reach compAIny. Check that it's still running on this Mac, then try again.", 0);
   }
+  access.answered(key, response.status !== 401);
   const data: unknown = await response.json().catch(() => null);
   if (response.ok && data !== null) return data as T;
   const error = (data as { error?: unknown } | null)?.error;
@@ -36,6 +39,12 @@ export const api = {
   history: (companyId: string, after: number, limit: number) =>
     call<CompanyEvent[]>("GET", `/companies/${id(companyId)}/events?after=${after}&limit=${limit}`),
   status: () => call<EngineStatus>("GET", "/status"),
+  /** Throws when the server doesn't take this key. */
+  tryKey: async (key: string) => {
+    await call<EngineStatus>("GET", "/status", undefined, key).catch((error: ApiError) => {
+      throw error.status === 401 ? new ApiError("That key doesn't work here. Run bun run open for the right one.", 401) : error;
+    });
+  },
   diff: (cardId: string) => call<CardDiff>("GET", `/cards/${id(cardId)}/diff`),
 
   createCompany: (body: CreateCompanyRequest) => call<Company>("POST", "/companies", body),

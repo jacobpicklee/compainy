@@ -1,6 +1,7 @@
 // What happens after an agent finished a job. Git steps come first and can be
 // repeated; then one transaction closes the job and moves the work on. If the
 // process dies in between, the whole step runs again after the restart.
+import { existsSync } from "node:fs";
 import type { Job } from "../store.ts";
 import type { Task } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
@@ -70,7 +71,12 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
 
       case "qa.test":
         if (job.result.type === "qa" && job.result.passed) await passTask(engine, job, done);
-        else store.tx(() => failTask(engine, job, done));
+        else {
+          // The developer goes on in the same folder, and would hand in whatever QA left there.
+          const path = engine.taskPath(engine.card(cardId), store.task(job.taskId!)!);
+          if (existsSync(path)) await engine.repo(companyId).discardChanges(path);
+          store.tx(() => failTask(engine, job, done));
+        }
         return;
 
       case "pm.wrap_up":

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { KEY_PROTOCOL, SOCKET_PROTOCOL } from "../../shared/auth.ts";
+import { access, keyFrom } from "./access.ts";
 import { parseDiff } from "./diff.ts";
 import { parsePath, urls } from "./router.tsx";
 import { duration, jobName, toLines } from "./text.ts";
@@ -20,6 +22,24 @@ test("every address leads back to its screen", () => {
   expect(parsePath(urls.card("co", 12))).toEqual({ page: "card", companyId: "co", number: 12 });
   for (const path of ["/nope", "/companies", "/companies/co/cards/x", "/companies/co/cards/1/2", "/companies/%zz"])
     expect(parsePath(path)).toEqual({ page: "missing" });
+});
+
+test("finds the key in a link or on its own", () => {
+  const key = "aB3-_".repeat(9).slice(0, 43);
+  for (const text of [key, ` ${key}\n`, `#key=${key}`, `http://127.0.0.1:4600/#key=${key}`]) expect(keyFrom(text)).toBe(key);
+  for (const text of ["", "hello", "http://127.0.0.1:4600/", `#key=${key}x`, "#other=1"]) expect(keyFrom(text)).toBeNull();
+});
+
+test("locks when the key stops working, but not over an answer about an older key", () => {
+  const [old, next] = ["o".repeat(43), "n".repeat(43)];
+  access.useKey(old);
+  access.answered(old, false);
+  expect(access.isLocked()).toBe(true);
+  access.useKey(next);
+  expect(access.isLocked()).toBe(false);
+  access.answered(old, false);
+  expect(access.isLocked()).toBe(false);
+  expect(access.socketProtocols()).toEqual([SOCKET_PROTOCOL, KEY_PROTOCOL + next]);
 });
 
 test("splits a diff into files and counts only real changes", () => {
