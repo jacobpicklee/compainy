@@ -1,6 +1,8 @@
 // The contract between the server and the website. See docs/design.md.
 // Timestamps are epoch milliseconds. Ids are opaque strings.
 
+import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
+
 export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -39,6 +41,10 @@ export interface Company {
   /** A paused company starts no new turns. Running turns finish. */
   paused: boolean;
   settings: CompanySettings;
+  /** How the office looks. Null or missing: nobody has decorated it yet. */
+  theme?: OfficeTheme | null;
+  /** Set while a designer works on the theme, or couldn't finish it. */
+  decorating?: { state: "queued" | "working" | "failed"; error: string | null } | null;
   createdAt: number;
 }
 
@@ -212,6 +218,8 @@ export interface Settings {
   usagePauseAt: number;
   /** Memory the commands of one turn may use together, in GB. Null, the default: worked out from this Mac's. */
   turnMemoryGb: number | null;
+  /** Christmas decorations in the whole building. Default "auto": in December and until January 6. */
+  christmas?: ChristmasSetting;
 }
 
 export interface EngineStatus {
@@ -301,6 +309,14 @@ export interface UpdateCompanyRequest {
   defaultBranch?: string;
   paused?: boolean;
   settings?: Partial<CompanySettings>;
+  /** Null takes the decorations down. */
+  theme?: OfficeTheme | null;
+}
+
+/** POST /api/companies/:id/decorate -> Company. Has a designer look at the project and make a theme for it. */
+export interface DecorateRequest {
+  /** What the owner would like, in their own words. */
+  wish?: string;
 }
 
 /** PATCH /api/agents/:id -> Agent */

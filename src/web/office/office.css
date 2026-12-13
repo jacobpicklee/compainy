@@ -1,0 +1,24 @@
+/* The building and its offices. What you look at closely is in props.css. */
+
+.room, .street { position: fixed; inset: 0; overflow: hidden; background: #12131e; }
+.street { overflow: hidden auto; overscroll-behavior: none; scrollbar-width: none; }
+.street.entering { overflow: hidden; }
+.room-camera, .street-camera { position: absolute; inset: 0; transition: transform .55s cubic-bezier(.3, 0, .2, 1); }
+.street-camera { position: relative; overflow: hidden; }
+.room canvas, .street canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
+
+.hotspot, .hotspot:hover, .hotspot:active { position: absolute; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; filter: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.hotspot:not([style*="left"]) { left: 0; top: 0; }
+.hotspot:focus-visible { outline: 2px dashed #fff6c9; outline-offset: 2px; }
+.name {
+  position: absolute; left: 50%; top: -12px; translate: -50% 0; padding: 2px 8px;
+  background: #16121a; color: #fff6c9; font: 20px/1.1 "Nook", sans-serif; -webkit-font-smoothing: none; white-space: nowrap; pointer-events: none;
+}
+.says {
+  position: absolute; left: 0; top: 0; width: max-content; max-width: min(230px, 70vw); padding: 6px 10px;
+  background: #fffdf3; color: #1d1a22; font: 600 14px/1.3 system-ui, sans-serif; pointer-events: none;
+  box-shadow: 0 -3px #16121a, 0 3px #16121a, -3px 0 #16121a, 3px 0 #16121a;
+}
+.says::after { content: ""; position: absolute; left: clamp(8px, calc(var(--tail, 50%) - 4px), calc(100% - 16px)); bottom: -9px; width: 8px; height: 9px; background: #fffdf3; box-shadow: -3px 0 #16121a, 3px 0 #16121a, 0 3px #16121a; }
+.near-by .says, .near-by .name, .says[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .room-camera, .street-camera { transition: none; } }
