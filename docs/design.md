@@ -1,0 +1,164 @@
+# compAIny design
+
+A local website for running small companies of Claude agents. The owner puts
+cards on a company's board; a Project Manager, an Architect, two developers and
+a QA tester turn them into merged code. Later, a pixel-art office shows the
+agents at work. This document covers step 1: the whole workflow, with a plain
+board and activity feed.
+
+It runs only on the owner's Mac, for one person, on their Claude plan.
+
+## Principles
+
+1. **Our code runs the process; agents do the thinking.** The engine decides
+   whose turn it is. An agent changes the company only through the tools the
+   engine gives it for that job.
+2. **Everything is an event.** Every change is stored and sent to the browser in
+   the same step. The board and the future office both draw from the event log,
+   so they can't show something that didn't happen.
+3. **Idle agents cost nothing.** An agent runs only when there is a job for it.
+4. **State survives a restart.** Nothing important lives only in memory.
+5. **Nobody loops forever.** Every back-and-forth has a limit that ends with the
+   owner being asked.
+
+## Parts
+
+| Part | Where | Job |
+|---|---|---|
+| Contracts | `src/shared/types.ts`, `src/server/runner/types.ts` | Shared types. Change them only when the design changes. |
+| Store | `src/server/store.ts` | SQLite tables and the event log |
+| Git | `src/server/git.ts` | Branches, worktrees, commits, merges |
+| Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
+| Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
+| HTTP | `src/server/http.ts`, `main.ts` | API, WebSocket, serves the website |
+| Website | `src/web/` | React |
+
+Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
+`worktrees/<company id>/…`.
+
+## The team
+
+| Role | Model, effort | Access | Tools for changing the company |
+|---|---|---|---|
+| Project Manager | Sonnet 5.5, medium | docs | `submit_requirements`, `submit_report`, `ask_owner`, `reply` |
+| Architect | Opus 5.5, high | read | `submit_design`, `revise_task`, `sign_off`, `ask_pm`, `ask_owner`, `reply` |
+| Senior Developer | Opus 5.5, high | code | `submit_work`, `ask_architect` |
+| Junior Developer | Sonnet 5.5, low | code | `submit_work`, `ask_architect` |
+| QA | Sonnet 5.5, medium | test | `submit_qa` |
+
+New companies get one of each, with a name and a small personality. Model and
+effort can be changed per agent. A job gets only the tools that make sense for
+that job.
+
+## How a card moves
+
+| Column | Job | Ends when |
+|---|---|---|
+| Inbox | none | The PM is free; cards start in order |
+| PM Review | `pm.review` | PM calls `submit_requirements`, or asks the owner |
+| Design | `architect.design` | Architect calls `submit_design` with a design and 1 to 8 tasks |
+| In Progress | `dev.work`, `dev.fix` | Every task is in QA or merged |
+| QA | `qa.test` | Every task is merged into the card's branch |
+| (QA) | `architect.sign_off` | Architect checks the combined result: signs off, or adds tasks |
+| (QA) | `pm.wrap_up` | PM updates the docs on the card's branch and calls `submit_report` |
+| Approval | none | Owner approves (skipped when `autoMerge` is on), or asks for changes |
+| Done | none | The card's branch is merged into the default branch |
+
+- **Requests for changes** by the owner start a new `architect.design` job with
+  the owner's words. Existing merged tasks stay; new tasks are added.
+- **A finished task** also sends the Architect a `report` message. This is only a
+  record and starts no turn.
+- **QA failure** starts `dev.fix` with QA's report. When a task has failed
+  `maxQaFailures` times, the next job is `architect.escalation`: the Architect
+  rewrites the task with `revise_task` (optionally for the other developer),
+  which resets the count, or asks the owner. A second escalation of the same task
+  goes straight to the owner.
+
+## Talking
+
+- **Asking ends the turn.** `ask_owner`, `ask_pm` and `ask_architect` store a
+  question and tell the agent to stop. When the answer arrives, the engine resumes
+  the same session with it. Nothing waits in memory, so a question can stay open
+  for days and through restarts.
+- **Being asked is a job.** The colleague gets an `answer` job, and calls `reply`.
+  The Architect may ask the owner first.
+- **The owner can write to the PM or the Architect** on any card at any time.
+  That is also an `answer` job.
+- A question to the owner sets the card's `needsYou`. It clears when answered.
+- At most 5 questions per task between a developer and the Architect. After that
+  the tool tells the developer to decide, or the Architect to ask the owner.
+- Every message takes a `bubble`: one short in-character line for the office.
+
+## Jobs
+
+A `jobs` table holds queued, running, waiting (for an answer), done, failed and
+cancelled jobs. A job starts when:
+
+- the company isn't paused and is under its daily budget,
+- its agent isn't busy; an agent does one thing at a time,
+- fewer than `maxConcurrentTurns` (2) turns are running,
+- no usage pause is active,
+- for `dev.work`, every task it depends on is merged.
+
+Answers go first, then the oldest job.
+
+**When a turn ends:**
+
+| What happened | What the engine does |
+|---|---|
+| A tool that finishes the job was called | Next step in the workflow |
+| A question was asked | Job waits |
+| Neither | Resume once with a reminder, then fail the job |
+| `rate_limited` | Back in the queue, and a usage pause |
+| `max_turns`, `budget` | Resume once, then fail the job |
+| `error` | Retry once after a short delay, then fail the job |
+
+A failed job sets `needsYou` (`failed`) with a plain explanation, and the owner
+can retry. **After a restart**, running jobs go back in the queue and resume their
+session if they have one.
+
+**Sessions.** The PM and the Architect keep one session per card. A developer and
+QA keep one per task. Agents share knowledge through stored documents and the repo,
+never through each other's transcripts.
+
+## Git
+
+- The company owns one repo. The server does every git write; agents do none.
+- Card branch: `compainy/card-<n>`, from the default branch. Task branch:
+  `compainy/card-<n>-task-<m>`, from the card branch when the task starts. Each has
+  its own worktree outside the repo.
+- `submit_work` makes the server commit the worktree. It refuses, with a reason the
+  agent can act on, if nothing changed or if the change includes dependency folders,
+  likely secrets, or files over 5 MB.
+- QA tests in the task's worktree. Anything QA changed in tracked or new files is
+  thrown away afterwards.
+- On a pass, the server merges the task branch into the card branch. A conflict goes
+  back to the developer as a fix: the server merges the card branch into the task
+  branch, leaves the conflict markers, and the developer resolves them.
+- Approval merges the card branch into the default branch. If the owner has that
+  branch checked out with uncommitted changes, the merge is refused and nothing is
+  touched. If another branch is checked out, the owner's checkout isn't touched.
+- Nothing is ever pushed, force-updated or rewritten. Worktrees and branches that
+  compAIny made are removed only once merged or cancelled.
+
+## Safety
+
+- **Plan only.** The runner removes API keys and other provider settings from the
+  agent's environment, and stops if the SDK reports an API key in use.
+- **Usage.** At `usagePauseAt` (80%) of any plan limit, or when paid extra usage
+  starts, nothing new starts until the limit resets.
+- **Sandbox.** Commands run in the SDK's sandbox: writes only inside the worktree
+  and temp folders, network only to allowed hosts, no reading of credentials. If the
+  sandbox can't start, the turn fails; it never runs without one.
+- **File tools** are confined to the worktree by a check on every call, including
+  through symlinks.
+- **No user settings.** Agents don't load the owner's Claude settings, hooks or MCP
+  servers. The engine puts the repo's `CLAUDE.md` in the prompt.
+- **The server** listens on 127.0.0.1 and checks the `Host` and `Origin` headers, so
+  other websites can't drive it.
+- Text from cards, code and messages is shown as Markdown without raw HTML.
+
+## Later
+
+Step 2: the office. Step 3: company directory, hiring, reports and budgets. Step 4:
+personality and polish.

@@ -1,0 +1,67 @@
+// The contract between the engine (which decides who works on what) and the
+// thing that runs one agent turn. Two implementations: Claude and a fake.
+import type { z } from "zod";
+import type { ActivityState, Effort, Role, TurnOutcome, TurnUsage } from "../../shared/types.ts";
+
+/**
+ * What an agent may do in its working folder.
+ * - read: read files only (Architect)
+ * - docs: read, and edit Markdown files (PM)
+ * - code: read, edit, and run sandboxed commands (developers)
+ * - test: read and run sandboxed commands, no edit tools (QA)
+ */
+export type Access = "read" | "docs" | "code" | "test";
+
+/** A tool the engine gives an agent to act on the company, e.g. submit_work. */
+export interface OfficeTool<S extends z.ZodRawShape = z.ZodRawShape> {
+  name: string;
+  description: string;
+  input: S;
+  /** Returns the text the agent sees. Throw an Error to show the agent a problem it can fix. */
+  handler(input: z.infer<z.ZodObject<S>>): Promise<string>;
+}
+
+export interface UsageLimit {
+  /** e.g. "five_hour" or "seven_day". */
+  type: string;
+  /** 0 to 1, when known. */
+  utilization: number | null;
+  resetsAt: number | null;
+  rejected: boolean;
+  /** Paid extra usage has started. */
+  usingOverage: boolean;
+}
+
+export interface RunRequest {
+  role: Role;
+  model: string;
+  effort: Effort;
+  systemPrompt: string;
+  prompt: string;
+  /** Absolute path of the worktree the agent works in. */
+  cwd: string;
+  resumeSessionId: string | null;
+  access: Access;
+  tools: OfficeTool[];
+  allowedDomains: string[];
+  maxTurns: number;
+  maxBudgetUsd: number;
+  signal: AbortSignal;
+  /** Called as soon as the session id is known, so an interrupted turn can be resumed. */
+  onSession(sessionId: string): void;
+  onActivity(state: ActivityState, detail: string | null): void;
+  onUsageLimit(limit: UsageLimit): void;
+}
+
+export interface RunResult {
+  outcome: TurnOutcome;
+  error: string | null;
+  sessionId: string | null;
+  finalText: string | null;
+  usage: TurnUsage;
+}
+
+export interface AgentRunner {
+  /** Never rejects. Problems come back as an outcome. */
+  run(request: RunRequest): Promise<RunResult>;
+}

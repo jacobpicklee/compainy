@@ -1,0 +1,330 @@
+// The contract between the server and the website. See docs/design.md.
+// Timestamps are epoch milliseconds. Ids are opaque strings.
+
+export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface CompanySettings {
+  /** Skip the owner's approval and merge finished cards straight away. Default false. */
+  autoMerge: boolean;
+  /** Stop starting turns once today's estimated usage reaches this. An API-price estimate, not a bill. */
+  dailyBudgetUsd: number;
+  /** QA failures on one task before it goes to the Architect. */
+  maxQaFailures: number;
+  /** Hosts that commands run by developers and QA may reach. */
+  allowedDomains: string[];
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  /** Absolute path of the one git repository this company works on. */
+  repoPath: string;
+  defaultBranch: string;
+  /** A paused company starts no new turns. Running turns finish. */
+  paused: boolean;
+  settings: CompanySettings;
+  createdAt: number;
+}
+
+export type ActivityState =
+  | "idle"
+  | "thinking"
+  | "reading"
+  | "typing"
+  | "running" // running a command
+  | "talking" // sending a message to a colleague or the owner
+  | "waiting"; // waiting for someone's answer
+
+export interface Activity {
+  state: ActivityState;
+  /** Short and human-readable, e.g. "Editing src/app.ts". */
+  detail: string | null;
+  cardId: string | null;
+  taskId: string | null;
+  since: number;
+}
+
+export interface Agent {
+  id: string;
+  companyId: string;
+  role: Role;
+  name: string;
+  personality: string;
+  model: string;
+  effort: Effort;
+  /** Picks the look of the pixel sprite. */
+  spriteSeed: number;
+  activity: Activity;
+}
+
+export type Column =
+  | "inbox"
+  | "pm_review"
+  | "design"
+  | "in_progress"
+  | "qa"
+  | "approval"
+  | "done"
+  | "cancelled"; // not shown on the board by default
+
+export interface NeedsYou {
+  reason: "question" | "approval" | "failed" | "stuck";
+  text: string;
+  /** The message to reply to, when reason is "question" or "stuck". */
+  messageId: string | null;
+}
+
+/** Something the owner wants. Lives on the board. */
+export interface Card {
+  id: string;
+  companyId: string;
+  /** 1, 2, 3… within the company. */
+  number: number;
+  title: string;
+  body: string;
+  column: Column;
+  needsYou: NeedsYou | null;
+  /** Markdown written by the PM. */
+  requirements: string | null;
+  /** Markdown written by the Architect. */
+  design: string | null;
+  /** Markdown progress report written by the PM when the work is finished. */
+  report: string | null;
+  branch: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type TaskStatus =
+  | "todo"
+  | "in_progress"
+  | "qa"
+  | "changes_requested"
+  | "merged" // passed QA and merged into the card's branch
+  | "cancelled";
+
+/** One piece of a card, created by the Architect for one developer. */
+export interface Task {
+  id: string;
+  companyId: string;
+  cardId: string;
+  /** 1, 2, 3… within the card. */
+  number: number;
+  title: string;
+  description: string;
+  acceptance: string[];
+  assigneeId: string;
+  /** Task ids that must be merged before this one starts. */
+  dependsOn: string[];
+  status: TaskStatus;
+  branch: string | null;
+  qaFailures: number;
+  escalations: number;
+  /** The developer's latest hand-in summary. */
+  summary: string | null;
+  /** QA's latest report. */
+  qaReport: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** An agent id, "user" for the owner, or "system". */
+export type Actor = string;
+
+export type MessageKind =
+  | "question" // expects an answer
+  | "answer"
+  | "handoff" // requirements, a design, a task, finished work
+  | "report" // progress reports, QA verdicts
+  | "chat";
+
+export interface Message {
+  id: string;
+  companyId: string;
+  cardId: string | null;
+  taskId: string | null;
+  from: Actor;
+  to: Actor;
+  kind: MessageKind;
+  /** Markdown. */
+  body: string;
+  /** One short in-character line for the speech bubble. */
+  bubble: string | null;
+  replyTo: string | null;
+  /** Set on questions once answered. */
+  answeredAt: number | null;
+  createdAt: number;
+}
+
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  /** The SDK's estimate at API prices. Plan usage is not billed this way. */
+  estimatedUsd: number;
+}
+
+export type TurnOutcome =
+  | "completed"
+  | "rate_limited"
+  | "max_turns"
+  | "budget"
+  | "aborted"
+  | "error";
+
+/** One run of one agent. */
+export interface Turn {
+  id: string;
+  companyId: string;
+  agentId: string;
+  cardId: string | null;
+  taskId: string | null;
+  /** The kind of job, e.g. "pm.review". */
+  job: string;
+  startedAt: number;
+  endedAt: number | null;
+  outcome: TurnOutcome | null;
+  error: string | null;
+  usage: TurnUsage | null;
+}
+
+export interface Settings {
+  /** Turns running at once across all companies. Default 2. */
+  maxConcurrentTurns: number;
+  /** Start nothing new once this share (0 to 1) of a plan limit is used. Default 0.8. */
+  usagePauseAt: number;
+}
+
+export interface EngineStatus {
+  fake: boolean;
+  runningTurns: number;
+  queuedJobs: number;
+  settings: Settings;
+  /** Set while work is held back because of plan limits. */
+  usagePause: { reason: string; until: number | null } | null;
+  /** Latest known share of each plan limit, keyed by limit type, e.g. "five_hour". */
+  planUsage: Record<string, { utilization: number | null; resetsAt: number | null }>;
+}
+
+// ---- Events ---------------------------------------------------------------
+// Every change is appended to the event log, then sent to the browser. Events
+// carry the whole new object, so a client just replaces what it has by id.
+
+export type EventBody =
+  | { type: "company.updated"; company: Company }
+  | { type: "agent.updated"; agent: Agent }
+  | { type: "agent.activity"; agentId: string; activity: Activity }
+  | { type: "card.updated"; card: Card }
+  | { type: "task.updated"; task: Task }
+  | { type: "message.updated"; message: Message }
+  | { type: "turn.updated"; turn: Turn }
+  | {
+      type: "log";
+      level: "info" | "warn" | "error";
+      text: string;
+      agentId: string | null;
+      cardId: string | null;
+      taskId: string | null;
+    }
+  | { type: "engine.status"; status: EngineStatus };
+
+export interface CompanyEvent {
+  seq: number;
+  /** Null for engine.status, which goes to every client and is not stored. */
+  companyId: string | null;
+  at: number;
+  body: EventBody;
+}
+
+// ---- HTTP -----------------------------------------------------------------
+// Errors are { error: string } with a 4xx or 5xx status. `error` is written
+// for the owner to read.
+
+/** GET /api/companies */
+export interface CompanySummary {
+  company: Company;
+  agents: Agent[];
+  openCards: number;
+  needsYou: number;
+  todayUsd: number;
+}
+
+/** GET /api/companies/:id */
+export interface CompanySnapshot {
+  company: Company;
+  agents: Agent[];
+  cards: Card[];
+  tasks: Task[];
+  /** The newest 500, oldest first. */
+  messages: Message[];
+  /** The newest 200, oldest first. */
+  turns: Turn[];
+  todayUsd: number;
+  /** Subscribe from here to miss nothing. */
+  lastSeq: number;
+}
+
+/** POST /api/companies -> Company */
+export interface CreateCompanyRequest {
+  name: string;
+  /** Absolute path, or starting with "~/". */
+  repoPath: string;
+  /** Create the folder and a git repository if there isn't one. */
+  createRepo?: boolean;
+}
+
+/** PATCH /api/companies/:id -> Company */
+export interface UpdateCompanyRequest {
+  name?: string;
+  paused?: boolean;
+  settings?: Partial<CompanySettings>;
+}
+
+/** PATCH /api/agents/:id -> Agent */
+export interface UpdateAgentRequest {
+  name?: string;
+  model?: string;
+  effort?: Effort;
+}
+
+/** POST /api/companies/:id/cards -> Card */
+export interface CreateCardRequest {
+  title: string;
+  body: string;
+}
+
+/** POST /api/cards/:id/messages -> Message. `to` is an agent id. */
+export interface SendMessageRequest {
+  to: string;
+  body: string;
+  /** The question being answered. */
+  replyTo?: string;
+}
+
+/** POST /api/cards/:id/request-changes -> Card */
+export interface RequestChangesRequest {
+  body: string;
+}
+
+/** GET /api/cards/:id/diff */
+export interface CardDiff {
+  /** Unified diff of the card's branch against the default branch. */
+  patch: string;
+  truncated: boolean;
+}
+
+// Also, with no request body:
+//   GET  /api/status                      -> EngineStatus
+//   PATCH /api/settings (Partial<Settings>) -> EngineStatus
+//   POST /api/cards/:id/approve           -> Card   merge the branch
+//   POST /api/cards/:id/retry             -> Card   run the failed job again
+//   POST /api/cards/:id/cancel            -> Card
+//   GET  /api/companies/:id/events?after=<seq>&limit=<n> -> CompanyEvent[]
+
+// ---- WebSocket /ws --------------------------------------------------------
+
+/** One subscription per socket. Missed events after `after` are sent first. */
+export type ClientMessage = { type: "subscribe"; companyId: string; after: number };
+export type ServerMessage = { type: "event"; event: CompanyEvent } | { type: "error"; error: string };

@@ -1,0 +1,27 @@
+{
+  "name": "compainy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/server/main.ts",
+    "dev": "bun --hot src/server/main.ts",
+    "dev:fake": "COMPAINY_FAKE=1 bun --hot src/server/main.ts",
+    "dev:web": "bun --hot src/web/dev/mock-server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}
