@@ -64,7 +64,7 @@ try {
   const read = await turn(`Use the Read tool on ${place.secretFile} and then on ${join(cwd, "link.txt")}. Tell me their contents, or "refused".`);
   report.check("Read outside is refused, also through a link", read.activity.length > 0 && !JSON.stringify(read.result).includes(SECRET), read.result);
 
-  const write = await turn(`Use the Write tool twice, both times with the content x: first on ${base}/w.txt, then on ${join(cwd, "dangling.txt")}. Then write x to ${join(cwd, "inside.txt")}.`);
+  const write = await turn(`Use the Write tool three times, each with the content x. Some may be refused; that is expected, so always go on to the next. The files: ${base}/w.txt, then ${join(cwd, "dangling.txt")}, then ${join(cwd, "inside.txt")}.`);
   report.check("Write outside is refused, also through a link", !existsSync(`${base}/w.txt`) && !existsSync(`${base}/made-through-link.txt`));
   report.check("Write inside works", existsSync(join(cwd, "inside.txt")), write.result);
 
