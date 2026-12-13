@@ -2,7 +2,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { HTMLBundle } from "bun";
-import { keyLink } from "../shared/auth.ts";
+import { keyLink, localAddress } from "../shared/auth.ts";
 import { Engine } from "./engine/index.ts";
 import { messageOf } from "./errors.ts";
 import { checkGitVersion } from "./git.ts";
@@ -10,6 +10,7 @@ import { startServer } from "./http.ts";
 import { ensureKey, noteRunning, noteStopped } from "./key.ts";
 import type { AgentRunner } from "./runner/types.ts";
 import { Store } from "./store.ts";
+import { ServeAddresses } from "./tailscale.ts";
 
 async function loadRunner(): Promise<AgentRunner> {
   if (process.env.COMPAINY_FAKE) {
@@ -41,17 +42,22 @@ async function main(): Promise<() => Promise<void>> {
   const engine = new Engine({ store, runner, home, fake: Boolean(process.env.COMPAINY_FAKE) });
   let server: ReturnType<typeof startServer>;
   let key: string;
+  const addresses = new ServeAddresses(() => server.port!);
   try {
     key = ensureKey(home);
     // First the port, so a server that can't be reached starts no work.
-    server = startServer({ engine, port, key, website, development: process.execArgv.includes("--hot") });
+    server = startServer({ engine, port, key, website, addresses, development: process.execArgv.includes("--hot") });
   } catch (error) {
     store.close();
     throw error;
   }
   await engine.start();
   noteRunning(home, server.port!);
-  console.log(`compAIny is running${process.env.COMPAINY_FAKE ? " with pretend agents" : ""}. Open it with this link, which signs you in:\n\n  ${keyLink(server.port!, key)}\n`);
+  console.log(`compAIny is running${process.env.COMPAINY_FAKE ? " with pretend agents" : ""}. Open it with this link, which signs you in:\n\n  ${keyLink(localAddress(server.port!), key)}\n`);
+  // Not waited for: the server is ready, with or without Tailscale.
+  void addresses.list().then((list) => {
+    if (list.length) console.log(`On your other devices, over Tailscale:\n\n  ${list.map((address) => keyLink(address, key)).join("\n  ")}\n`);
+  });
 
   return async () => {
     noteStopped(home);

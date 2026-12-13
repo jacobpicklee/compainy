@@ -168,13 +168,26 @@ never through each other's transcripts.
   such as who commits.
 - **Long builds.** Commands may run for up to 30 minutes, and 10 by default.
 - **The server** listens on 127.0.0.1 and checks the `Host` and `Origin` headers, so
-  other websites can't drive it.
+  other websites can't drive it. Pages from other ports of the same computer count as others.
+- **Other devices** come in through Tailscale Serve, which passes https traffic from the
+  owner's private network to 127.0.0.1. Serve keeps `Host`, `Origin` and the WebSocket
+  subprotocols as the browser sent them, and passes on any `Host` a client makes up. So the
+  server reads `tailscale serve status --json` and accepts only names whose traffic Serve
+  sends to exactly `http://127.0.0.1:<its port>`, with the matching https origin. It reads
+  that again when it's more than 5 seconds old, so changes count without a restart. It refuses,
+  and logs why: addresses that Funnel makes public, addresses without https, addresses shared with other
+  apps by path (they could read the key from the page's storage), and `localhost` as a target
+  (it can also mean `::1`). Without Tailscale, only this computer is let in.
+- **`bun run share`** adds the Serve entry for the running server's port, and `--off`
+  removes it. It refuses when that port is used for anything else, and never touches other
+  entries or turns on Funnel.
 - **The access key.** Agents' commands may reach local ports, so the server also wants
   the owner's key: a random one in `key` in the data folder (mode 0600), as a bearer token
   on every API request and as a WebSocket subprotocol. The website's own files need no key
   and don't contain it. The owner gets it in a link's fragment, from the server's output or
-  `bun run open`. The page keeps it in localStorage, not in a cookie, because cookies are
-  shared between ports. The site always uses `127.0.0.1`: `localhost` can also mean `::1`,
+  `bun run open`. For other devices, Settings shows the link and a QR code, drawn in the
+  page, once the owner asks for them. The page keeps it in localStorage, not in a cookie, because cookies are
+  shared between ports. On the Mac the site always uses `127.0.0.1`: `localhost` can also mean `::1`,
   where another program could serve a page on the same port. This only holds while agents
   can't read the data folder or the owner's browser profile, so the sandbox has to deny both.
 - Text from cards, code and messages is shown as Markdown without raw HTML.

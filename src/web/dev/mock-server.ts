@@ -2,7 +2,7 @@
 // in memory, it wants no key, and a script plays one company at work. It is not the real engine.
 //   PORT=4601         where to listen
 //   MOCK_SPEED=1      how fast the script runs
-//   MOCK=empty        start with no companies
+//   MOCK=empty        start with no companies and no Tailscale
 //   MOCK=limits       start while work is held back by plan limits
 import type { ServerWebSocket } from "bun";
 import { SOCKET_PROTOCOL } from "../../shared/auth.ts";
@@ -469,6 +469,8 @@ async function api(request: Request, url: URL): Promise<unknown> {
     }
     case "GET status":
       return status;
+    case "GET addresses":
+      return { addresses: process.env.MOCK === "empty" ? [] : ["https://mac.example.ts.net:4600"] };
     case "PATCH settings":
       Object.assign(status.settings, await body<Partial<Settings>>());
       sendStatus();

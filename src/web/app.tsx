@@ -45,6 +45,8 @@ const waitingIn = (company: { id: string; name: string }, cards: Card[]): Waitin
 
 const POLL = 5_000;
 const DETAILS_MAX_AGE = 30_000;
+/** A page that was hidden for longer than this may have lost its connection without noticing. */
+const ASLEEP = 5_000;
 
 /**
  * The company list has no events of its own, so ask for it every few seconds.
@@ -109,13 +111,28 @@ export function App() {
 
   useEffect(() => {
     live.start();
-    const wake = () => document.visibilityState === "visible" && live.retryNow();
-    document.addEventListener("visibilitychange", wake);
+    const wake = () => {
+      live.wake();
+      void reload();
+    };
+    let hiddenAt = Date.now();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (Date.now() - hiddenAt > ASLEEP) wake();
+      else live.retryNow();
+    };
+    // Safari can also bring back a whole page as it was left.
+    const onShow = (event: PageTransitionEvent) => event.persisted && wake();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onShow);
+    window.addEventListener("online", wake);
     return () => {
-      document.removeEventListener("visibilitychange", wake);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onShow);
+      window.removeEventListener("online", wake);
       live.stop();
     };
-  }, [live]);
+  }, [live, reload]);
 
   const locked = useLocked();
   useEffect(() => {
@@ -219,6 +236,7 @@ function Header({ route }: { route: Route }) {
   const shown = all ? others : others.slice(0, 2);
   const first = others[0] ?? waiting[0];
   const pause = status?.usagePause;
+  const lost = useLasting(view.link === "lost");
 
   return (
     <>
@@ -241,7 +259,7 @@ function Header({ route }: { route: Route }) {
 
       <p className="sr-only" role="status">{waiting.length > 0 && `${count(waiting.length, "card needs", "cards need")} you`}</p>
 
-      {view.link === "lost" && (
+      {lost && (
         <div className="strip lost" role="status">
           <p><strong>Connection lost.</strong> What you see may be out of date. Trying to reconnect…</p>
           <button type="button" onClick={live.retryNow}>Try now</button>
@@ -276,6 +294,17 @@ function Header({ route }: { route: Route }) {
       )}
     </>
   );
+}
+
+/** True once something has been true for a moment, so that coming back to the page doesn't make it jump. */
+function useLasting(now: boolean) {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!now) return setLasting(false);
+    const timer = setTimeout(() => setLasting(true), 1_000);
+    return () => clearTimeout(timer);
+  }, [now]);
+  return now && lasting;
 }
 
 export const Flag = () => (
