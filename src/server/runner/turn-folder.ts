@@ -10,6 +10,8 @@ export interface TurnFolder {
   temp: string;
   /** Package manager caches. */
   cache: string;
+  /** Made by localhost.ts. Commands can read it, not change it. */
+  guard: string;
   remove(): void;
 }
 
@@ -21,6 +23,7 @@ export function createTurnFolder(): TurnFolder {
     root,
     temp: join(root, `claude-${process.getuid?.() ?? 0}`),
     cache,
+    guard: join(root, "guard"),
     remove() {
       try {
         rmSync(root, { recursive: true, force: true });

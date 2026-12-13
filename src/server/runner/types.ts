@@ -48,6 +48,8 @@ export interface RunRequest {
   readPaths: string[];
   /** Absolute paths outside cwd that commands may also write. File tools may not. */
   writePaths: string[];
+  /** Ports of servers on this Mac that commands may reach besides the ones they start. */
+  localPorts: number[];
   maxTurns: number;
   maxBudgetUsd: number;
   signal: AbortSignal;

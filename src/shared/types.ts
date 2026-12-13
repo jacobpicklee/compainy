@@ -22,6 +22,11 @@ export interface CompanySettings {
    * worktree so builds start warm, e.g. "target" or "node_modules".
    */
   copyPaths: string[];
+  /**
+   * Ports of services on this Mac that commands may reach, e.g. 5432 for a local database.
+   * Servers a command starts itself need no entry. Default [].
+   */
+  localPorts?: number[];
 }
 
 export interface Company {

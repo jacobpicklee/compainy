@@ -910,6 +910,7 @@ export class Engine {
       allowedDomains: company.settings.allowedDomains,
       readPaths: company.settings.readPaths,
       writePaths: company.settings.writePaths,
+      localPorts: company.settings.localPorts ?? [],
       maxTurns: limits.maxTurns,
       maxBudgetUsd: Math.min(limits.maxUsd, Math.max(left, 0.25)),
       signal: run.abort.signal,

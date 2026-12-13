@@ -16,7 +16,7 @@ const PASSED_ON = [
 
 export function childEnvironment(
   parent: Record<string, string | undefined>,
-  folder: Pick<TurnFolder, "root" | "cache">,
+  folder: Pick<TurnFolder, "root" | "cache" | "guard">,
   openPaths: string[] = [],
 ): Record<string, string> {
   const env: Record<string, string> = {};
@@ -30,6 +30,8 @@ export function childEnvironment(
   if (!openPaths.some((path) => contains(cargoHome, path))) env.CARGO_HOME = join(folder.cache, "cargo");
   return {
     ...env,
+    // Claude Code starts its sandbox through the `env` in there; see localhost.ts.
+    PATH: `${folder.guard}:${env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`,
     CLAUDE_AGENT_SDK_CLIENT_APP: "compainy",
     CLAUDE_CODE_TMPDIR: folder.root,
     // Nothing of the owner's is loaded besides the login.

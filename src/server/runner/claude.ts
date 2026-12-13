@@ -10,6 +10,7 @@ import { describeTool } from "./activity.ts";
 import { childEnvironment, claudeConfigDir } from "./environment.ts";
 import { startGuardian, type Guardian } from "./guardian.ts";
 import { BUILT_IN, decide, OFFICE, officeName } from "./guard.ts";
+import { commandCheck, installGuard } from "./localhost.ts";
 import { endingOf, planProblem, planUsage, usageLimit, type Evidence } from "./outcome.ts";
 import { processesOf, stopProcessesOf } from "./processes.ts";
 import { extraPathProblem, sandboxFor, sandboxProblem } from "./sandbox.ts";
@@ -73,7 +74,10 @@ async function runTurn(original: RunRequest, hooks: RunnerHooks): Promise<RunRes
   const guardian = startGuardian(folder);
   try {
     // Fails here, before the turn, if leftover commands could not be found later.
-    if (runsCommands) processesOf(folder.cache);
+    if (runsCommands) {
+      processesOf(folder.cache);
+      installGuard(folder, request.localPorts);
+    }
     return await converse(request, folder, guardian, hooks);
   } finally {
     const left = runsCommands ? await stopProcessesOf(folder.cache) : [];
@@ -246,6 +250,7 @@ function turnOptions(
     if (input.hook_event_name !== "PreToolUse") return {};
     const given = (input.tool_input ?? {}) as Record<string, unknown>;
     const decision = decide(turn, input.tool_name, given);
+    if (decision.allow && input.tool_name === "Bash") decision.input = { ...given, command: commandCheck(folder) + String(given.command) };
     if (decision.allow) {
       const line = describeTool(request.cwd, input.tool_name, given);
       tell(line.state, line.detail);

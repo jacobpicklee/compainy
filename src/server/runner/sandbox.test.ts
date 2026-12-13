@@ -29,10 +29,10 @@ test("finds the repo's .git folder from a worktree", () => {
 });
 
 test("closes the home folder, opens the worktree, and keeps git read-only", () => {
-  const sandbox = sandboxFor({ cwd, allowedDomains: ["a.com"], readPaths: [], writePaths: [] }, { cache: "/c", temp: "/t" }, home);
+  const sandbox = sandboxFor({ cwd, allowedDomains: ["a.com"], readPaths: [], writePaths: [] }, { cache: "/c", temp: "/t", guard: "/g" }, home);
   expect(sandbox).toMatchObject({
     enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false,
-    network: { allowedDomains: ["a.com"], strictAllowlist: true, allowAllUnixSockets: false },
+    network: { allowedDomains: ["a.com"], strictAllowlist: true, allowAllUnixSockets: false, allowLocalBinding: false },
   });
   expect(sandbox.filesystem?.denyRead).toContain(home);
   expect(sandbox.filesystem?.allowRead).toContain(cwd);
@@ -43,7 +43,7 @@ test("closes the home folder, opens the worktree, and keeps git read-only", () =
 
 test("extra paths keep their credentials closed", () => {
   const registry = join(home, ".cargo/registry");
-  const { filesystem } = sandboxFor({ cwd, allowedDomains: [], readPaths: [registry], writePaths: [] }, { cache: "/c", temp: "/t" }, home);
+  const { filesystem } = sandboxFor({ cwd, allowedDomains: [], readPaths: [registry], writePaths: [] }, { cache: "/c", temp: "/t", guard: "/g" }, home);
   expect(filesystem?.allowRead).toContain(registry);
   expect(filesystem?.allowWrite).not.toContain(registry);
   expect(filesystem?.denyRead).toContain(join(registry, "credentials.toml"));
@@ -58,7 +58,7 @@ test("the data folder is closed wherever COMPAINY_HOME puts it", () => {
   process.env.COMPAINY_HOME = data;
   try {
     const request = { cwd: own, allowedDomains: [], readPaths: [], writePaths: [] };
-    const { filesystem } = sandboxFor(request, { cache: "/c", temp: "/t" }, home);
+    const { filesystem } = sandboxFor(request, { cache: "/c", temp: "/t", guard: "/g" }, home);
     expect(filesystem?.denyRead).toContain(data);
     expect(filesystem?.allowRead).toContain(own);
     for (const path of [data, join(data, "worktrees"), join(data, "worktrees/b")]) {
@@ -74,7 +74,7 @@ test("refuses extra paths that would open too much", () => {
   const problem = (readPaths: string[], writePaths: string[] = []) =>
     extraPathProblem({ cwd, readPaths, writePaths }, join(home, ".cargo/bin"), home);
   expect(problem([join(home, "Assets")], [join(home, ".cargo/registry")])).toBeNull();
-  for (const path of [home, "/", base, join(home, ".compainy"), join(home, ".ssh"), join(home, "Library"), "Assets"]) {
+  for (const path of [home, "/", base, join(home, ".compainy"), join(home, ".ssh"), join(home, "Library"), "Assets", "/private/tmp"]) {
     expect(problem([path])).toBeString();
   }
   for (const path of [join(home, ".cargo"), join(home, ".cargo/bin")]) {

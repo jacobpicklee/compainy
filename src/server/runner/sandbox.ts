@@ -19,7 +19,7 @@ const TOOLCHAINS = [
 
 export function sandboxFor(
   request: { cwd: string; allowedDomains: string[]; readPaths: string[]; writePaths: string[] },
-  folder: Pick<TurnFolder, "cache" | "temp">,
+  folder: Pick<TurnFolder, "cache" | "temp" | "guard">,
   home = homedir(),
 ): Sandbox {
   const cwd = realpathSync(request.cwd);
@@ -36,11 +36,9 @@ export function sandboxFor(
     network: {
       allowedDomains: request.allowedDomains,
       strictAllowlist: true,
-      // Needed to run and test a dev server. It also lets commands reach every other
-      // server on this Mac's localhost, compAIny's own included, and the SDK has no way
-      // to leave one out. That is why compAIny's API wants a key, and why its data folder
-      // and the owner's browser profiles must stay closed.
-      allowLocalBinding: true,
+      // This would open every server on this Mac to commands. localhost.ts opens only
+      // what they may reach, so a dev server still works.
+      allowLocalBinding: false,
       allowAllUnixSockets: false,
     },
     filesystem: {
@@ -67,7 +65,7 @@ export function sandboxFor(
       // settings or hooks could make the server run anything.
       denyWrite: [
         join(cwd, ".git"), join(cwd, "**/.git"), join(cwd, "**/.git/**"), ...(git ? [git] : []),
-        "/private/tmp/claude", "/tmp/claude",
+        folder.guard, "/private/tmp/claude", "/tmp/claude",
       ],
     },
   };
@@ -84,6 +82,9 @@ export function extraPathProblem(
     if (!isAbsolute(extra)) return `Extra folders need a full path, but the company settings have "${extra}".`;
     if (contains(real, home) || contains(real, request.cwd)) {
       return `"${extra}" can't be opened to agents, because it holds your whole home folder or their own working folders. Pick a folder inside it in the company settings.`;
+    }
+    if (contains(real, "/private/tmp")) {
+      return `"${extra}" can't be opened to agents, because every agent's temporary files are in it. Pick a folder inside it in the company settings.`;
     }
     if (credentialFolders(home).some((folder) => contains(folder, real) || (contains(real, folder) && existsSync(folder)))) {
       return `"${extra}" can't be opened to agents, because it may hold credentials. Remove it in the company settings.`;
