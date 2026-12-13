@@ -91,7 +91,7 @@ export class World {
       },
     };
     this.store = new Store(this.home);
-    this.engine = new Engine({ store: this.store, runner, home: this.home, retryDelayMs: 0, ...this.options });
+    this.engine = new Engine({ store: this.store, runner, home: this.home, retryDelayMs: 0, decorateNew: false, ...this.options });
     await this.engine.start();
   }
 

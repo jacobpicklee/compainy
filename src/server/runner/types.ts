@@ -1,11 +1,11 @@
 // The contract between the engine (which decides who works on what) and the
 // thing that runs one agent turn. Two implementations: Claude and a fake.
 import type { z } from "zod";
-import type { ActivityState, Effort, Role, TurnOutcome, TurnUsage } from "../../shared/types.ts";
+import type { ActivityState, DESIGNER, Effort, Role, TurnOutcome, TurnUsage } from "../../shared/types.ts";
 
 /**
  * What an agent may do in its working folder.
- * - read: read files only (Architect)
+ * - read: read files only (Architect, designer)
  * - docs: read, and edit Markdown files (PM)
  * - code: read, edit, and run sandboxed commands (developers)
  * - test: read and run sandboxed commands, no edit tools (QA)
@@ -33,7 +33,7 @@ export interface UsageLimit {
 }
 
 export interface RunRequest {
-  role: Role;
+  role: Role | typeof DESIGNER;
   model: string;
   effort: Effort;
   systemPrompt: string;

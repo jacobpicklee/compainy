@@ -19,6 +19,9 @@ export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; max
   answer: { access: "read", maxTurns: 100, maxUsd: 5 },
 };
 
+/** The designer reads a little and draws a lot. */
+export const DESIGN_LIMITS = { access: "read", maxTurns: 80, maxUsd: 5 } as const;
+
 /** A turn with no sign of life for this long counts as an error. One command may run for 30 minutes. */
 export const SILENCE_MS = 45 * MINUTE;
 /** How long an agent may go on after calling the tool that ends its job. */
@@ -35,7 +38,7 @@ export const MAX_SIGN_OFF_ROUNDS = 2;
 /** Conflicts with the default branch that are sorted out without the owner when autoMerge is on. */
 export const MAX_AUTO_CONFLICTS = 2;
 
-export const DEFAULT_SETTINGS: Settings = { maxConcurrentTurns: 2, usagePauseAt: 0.8, turnMemoryGb: null };
+export const DEFAULT_SETTINGS: Settings = { maxConcurrentTurns: 2, usagePauseAt: 0.8, turnMemoryGb: null, christmas: "auto" };
 
 export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   autoMerge: false,

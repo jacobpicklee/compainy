@@ -9,6 +9,7 @@ import type { Engine } from "./engine/index.ts";
 import { messageOf, Refusal } from "./errors.ts";
 import { hasKey } from "./key.ts";
 import type { ServeAddresses } from "./tailscale.ts";
+import { parseTheme } from "./theme.ts";
 
 const name = z.string().trim().min(1).max(100);
 const body = z.string().trim().min(1).max(100_000);
@@ -33,7 +34,8 @@ const companySettings = z
 
 const schemas = {
   createCompany: z.object({ name, repoPath: z.string().trim().min(1).max(4000), createRepo: z.boolean().optional(), defaultBranch: branch.optional() }),
-  updateCompany: z.object({ name: name.optional(), defaultBranch: branch.optional(), paused: z.boolean().optional(), settings: companySettings.optional() }),
+  updateCompany: z.object({ name: name.optional(), defaultBranch: branch.optional(), paused: z.boolean().optional(), settings: companySettings.optional(), theme: z.unknown().transform((theme) => (theme === null ? null : parseTheme(theme))).optional() }),
+  decorate: z.object({ wish: z.string().trim().max(2000).optional() }),
   updateAgent: z.object({
     name: name.optional(),
     model: z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "That isn't a model name.").optional(),
@@ -43,7 +45,7 @@ const schemas = {
   sendMessage: z.object({ to: z.string().min(1), body, replyTo: z.string().min(1).optional() }),
   requestChanges: z.object({ body }),
   settings: z
-    .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable() })
+    .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable(), christmas: z.enum(["auto", "on", "off"]) })
     .partial(),
 };
 
@@ -126,6 +128,11 @@ export function startServer({ engine, port, key, website, addresses, development
       GET: route<"/api/companies/:id">((request) => engine.snapshot(request.params.id)),
       PATCH: route<"/api/companies/:id">(async (request) =>
         engine.updateCompany(request.params.id, await read(request, schemas.updateCompany)),
+      ),
+    },
+    "/api/companies/:id/decorate": {
+      POST: route<"/api/companies/:id/decorate">(async (request) =>
+        engine.decorate(request.params.id, await read(request, schemas.decorate)),
       ),
     },
     "/api/companies/:id/cards": {

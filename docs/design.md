@@ -25,10 +25,11 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 
 | Part | Where | Job |
 |---|---|---|
-| Contracts | `src/shared/types.ts`, `src/server/runner/types.ts` | Shared types. Change them only when the design changes. |
+| Contracts | `src/shared/types.ts`, `src/shared/theme.ts`, `src/server/runner/types.ts` | Shared types. Change them only when the design changes. |
 | Store | `src/server/store.ts` | SQLite tables and the event log |
 | Git | `src/server/git.ts` | Branches, worktrees, commits, merges |
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
+| Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
 | HTTP | `src/server/http.ts`, `main.ts` | API, WebSocket, serves the website |
 | Website | `src/web/` | React |
@@ -50,6 +51,12 @@ Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
 New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
 that job.
+
+**The designer** isn't on the team. It makes the theme of the company's office (Opus 5.5,
+medium, read access, only the tool `submit_theme`): colours, the view, pets and a few pixel
+drawings from the project's world, plus some for Christmas. It comes once by itself when a
+company is created on a repo with files, and again when the owner asks, with a wish if they
+like. A theme with mistakes goes back to it with the drawing and the row to fix.
 
 ## How a card moves
 
@@ -122,6 +129,14 @@ session if they have one.
 **Sessions.** The PM and the Architect keep one session per card. A developer and
 QA keep one per task. Agents share knowledge through stored documents and the repo,
 never through each other's transcripts.
+
+**The designer's turn** isn't a job, because it has no card (`engine/designer.ts`). Its
+assignment is stored until the theme is in, so it survives a restart. It starts after the jobs
+that can start, one designer at a time, under the same daily budget, usage pause and
+`maxConcurrentTurns`. Pausing the company holds it back only if the owner didn't ask for it.
+It works in a detached worktree that is removed afterwards. Its turns are stored like any
+other, with `designer` as the agent, so they count towards today's usage. After two failed
+turns `company.decorating` says why, and the old theme stays.
 
 ## Git
 

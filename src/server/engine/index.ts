@@ -13,6 +13,7 @@ import type {
   CompanySummary,
   CreateCardRequest,
   CreateCompanyRequest,
+  DecorateRequest,
   EngineStatus,
   Message,
   NeedsYou,
@@ -22,10 +23,12 @@ import type {
   UpdateAgentRequest,
   UpdateCompanyRequest,
 } from "../../shared/types.ts";
+import { DESIGNER } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
-import { checkBaseBranch, openRepo, Repo } from "../git.ts";
-import type { AgentRunner, RunResult, UsageLimit } from "../runner/types.ts";
+import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
+import type { Access, AgentRunner, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
 import type { Job, Store } from "../store.ts";
+import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
 import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
 import { checkPaths } from "./settings.ts";
@@ -62,7 +65,18 @@ export interface EngineOptions {
   retryDelayMs?: number;
   graceMs?: number;
   silenceMs?: number;
+  /** Send a designer to new companies. Default true. */
+  decorateNew?: boolean;
 }
+
+/** How a turn went that never got going. */
+export const failedTurn = (error: unknown): RunResult => ({
+  outcome: "error",
+  error: messageOf(error),
+  sessionId: null,
+  finalText: null,
+  usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedUsd: 0 },
+});
 
 export const newMessage = (
   fields: Pick<Message, "companyId" | "cardId" | "from" | "to" | "kind" | "body"> & Partial<Message>,
@@ -82,9 +96,10 @@ export class Engine {
   private runner: AgentRunner;
   private home: string;
   private fake: boolean;
-  private retryDelayMs: number;
+  readonly retryDelayMs: number;
   readonly graceMs: number;
   private silenceMs: number;
+  private decorateNew: boolean;
 
   private repos = new Map<string, Repo>();
   private background = new Set<Promise<void>>();
@@ -105,6 +120,7 @@ export class Engine {
     this.retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
     this.graceMs = options.graceMs ?? GRACE_MS;
     this.silenceMs = options.silenceMs ?? SILENCE_MS;
+    this.decorateNew = options.decorateNew ?? true;
   }
 
   // ---- Starting and stopping
@@ -122,7 +138,10 @@ export class Engine {
       }
       for (const company of store.companies()) for (const agent of store.agents(company.id)) this.rest(agent.id);
     });
-    for (const company of store.companies()) await this.clearStaleLocks(company);
+    for (const company of store.companies()) {
+      await this.clearStaleLocks(company);
+      await recoverDesigner(this, company);
+    }
     this.started = true;
     store.onCommit((events) => {
       if (events.length) this.poke();
@@ -225,6 +244,7 @@ export class Engine {
 
   async createCompany(input: CreateCompanyRequest): Promise<Company> {
     const { path, defaultBranch } = await openRepo(input.repoPath, input.createRepo ?? false, this.home, input.defaultBranch);
+    const decorate = this.decorateNew && (await hasFiles(path, defaultBranch));
     return this.store.tx(() => {
       const other = this.store.companies().find((company) => company.repoPath === path);
       if (other) throw new Refusal(`${other.name} already works on ${path}.`);
@@ -239,7 +259,7 @@ export class Engine {
       };
       this.store.putCompany(company);
       for (const agent of newTeam(company.id)) this.store.putAgent(agent);
-      return company;
+      return decorate ? askDesigner(this, company.id, null, true) : company;
     });
   }
 
@@ -258,9 +278,15 @@ export class Engine {
         }
       }
       const next = { ...company, ...patch, settings: { ...company.settings, ...settings } };
+      // The owner has settled how it looks, so an old failure is no news any more.
+      if (patch.theme !== undefined && next.decorating?.state === "failed") next.decorating = null;
       this.store.putCompany(next);
       return next;
     });
+  }
+
+  decorate(companyId: string, { wish }: DecorateRequest): Company {
+    return askDesigner(this, companyId, wish || null);
   }
 
   updateAgent(id: string, patch: UpdateAgentRequest): Agent {
@@ -539,7 +565,7 @@ export class Engine {
     return {
       fake: this.fake,
       runningTurns: this.turnsRunning(),
-      queuedJobs: this.store.jobs("queued").length,
+      queuedJobs: this.store.jobs("queued").length + this.store.companies().filter((company) => company.decorating?.state === "queued").length,
       settings: this.settings(),
       usagePause: this.usagePause(),
       planUsage: Object.fromEntries(
@@ -761,6 +787,15 @@ export class Engine {
       this.begin(job);
     }
 
+    // After the cards. One at a time, so designers don't take every place.
+    for (const company of store.companies()) {
+      if (pause || this.isBusy(DESIGNER) || this.turnsRunning() >= maxConcurrentTurns) break;
+      const due = designerDue(this, company);
+      if (due === null || this.isOverBudget(company)) continue;
+      if (due > now) wake.push(due);
+      else startDesigner(this, company);
+    }
+
     this.cleanUp();
     this.wakeAt(Math.min(...wake));
     this.broadcastStatus();
@@ -861,15 +896,7 @@ export class Engine {
     const { store } = this;
     try {
       if (run.turnId) {
-        const result = await this.runTurn(run).catch(
-          (error): RunResult => ({
-            outcome: "error",
-            error: messageOf(error),
-            sessionId: null,
-            finalText: null,
-            usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedUsd: 0 },
-          }),
-        );
+        const result = await this.runTurn(run).catch(failedTurn);
         if (this.stopped) return;
         this.endTurn(run, result);
       }
@@ -904,9 +931,7 @@ export class Engine {
     if (this.stopped) throw new Error("The server is stopping.");
 
     const isLive = () => !this.stopped && this.running.get(run.jobId) === run && store.job(run.jobId)?.state === "running";
-    const left = company.settings.dailyBudgetUsd - this.todayUsd(company.id);
-    run.lastSign = Date.now();
-    const turn = this.runner.run({
+    return this.runAgent(run, company, limits, {
       role: agent.role,
       model: agent.model,
       effort: agent.effort,
@@ -914,19 +939,8 @@ export class Engine {
       prompt,
       cwd,
       resumeSessionId: session,
-      access: limits.access,
       tools,
-      allowedDomains: company.settings.allowedDomains,
-      readPaths: company.settings.readPaths,
-      writePaths: company.settings.writePaths,
-      localPorts: company.settings.localPorts ?? [],
-      concurrentTurns: this.settings().maxConcurrentTurns,
-      turnMemoryGb: this.settings().turnMemoryGb,
-      maxTurns: limits.maxTurns,
-      maxBudgetUsd: Math.min(limits.maxUsd, Math.max(left, 0.25)),
-      signal: run.abort.signal,
       onSession: (sessionId) => {
-        run.lastSign = Date.now();
         if (!isLive()) return;
         store.tx(() => {
           store.setSession(agent.id, scope, sessionId);
@@ -934,8 +948,40 @@ export class Engine {
         });
       },
       onActivity: (state, detail) => {
-        run.lastSign = Date.now();
         if (isLive()) store.setActivity(agent.id, { state, detail: detail && cap(detail, 200), cardId: start.cardId, taskId: start.taskId });
+      },
+    });
+  }
+
+  /** Runs one turn within the company's settings and the given limits. */
+  async runAgent(
+    run: Run,
+    company: Company,
+    limits: { access: Access; maxTurns: number; maxUsd: number },
+    request: Pick<RunRequest, "role" | "model" | "effort" | "systemPrompt" | "prompt" | "cwd" | "resumeSessionId" | "tools" | "onSession" | "onActivity">,
+  ): Promise<RunResult> {
+    const { maxConcurrentTurns, turnMemoryGb } = this.settings();
+    const left = company.settings.dailyBudgetUsd - this.todayUsd(company.id);
+    run.lastSign = Date.now();
+    const turn = this.runner.run({
+      ...request,
+      access: limits.access,
+      allowedDomains: company.settings.allowedDomains,
+      readPaths: company.settings.readPaths,
+      writePaths: company.settings.writePaths,
+      localPorts: company.settings.localPorts ?? [],
+      concurrentTurns: maxConcurrentTurns,
+      turnMemoryGb,
+      maxTurns: limits.maxTurns,
+      maxBudgetUsd: Math.min(limits.maxUsd, Math.max(left, 0.25)),
+      signal: run.abort.signal,
+      onSession: (sessionId) => {
+        run.lastSign = Date.now();
+        request.onSession(sessionId);
+      },
+      onActivity: (state, detail) => {
+        run.lastSign = Date.now();
+        request.onActivity(state, detail);
       },
       onUsageLimit: (limit) => {
         run.lastSign = Date.now();
@@ -966,19 +1012,24 @@ export class Engine {
     }
   }
 
+  /** Writes down how a turn went, and that a plan limit ended it. Call inside a transaction. */
+  recordTurn(run: Run, result: RunResult) {
+    const turn = this.store.turn(run.turnId!);
+    if (turn) {
+      this.store.putTurn({ ...turn, endedAt: Date.now(), outcome: result.outcome, error: result.error, usage: result.usage });
+    }
+    if (result.outcome === "rate_limited" && !this.usagePause()) {
+      this.noteLimit({ type: "plan", utilization: null, resetsAt: null, rejected: true, usingOverage: false });
+    }
+  }
+
   /** Records how a turn went, and without a result from the agent, decides whether it gets another go. */
   private endTurn(run: Run, result: RunResult) {
     const { store } = this;
     store.tx(() => {
-      const turn = store.turn(run.turnId!);
-      if (turn) {
-        store.putTurn({ ...turn, endedAt: Date.now(), outcome: result.outcome, error: result.error, usage: result.usage });
-      }
+      this.recordTurn(run, result);
       const job = store.job(run.jobId);
       if (job?.state !== "running") return;
-      if (result.outcome === "rate_limited" && !this.usagePause()) {
-        this.noteLimit({ type: "plan", utilization: null, resetsAt: null, rejected: true, usingOverage: false });
-      }
       if (job.result) return;
       const again = (patch: Partial<Job>) => store.updateJob(job.id, { state: "queued", ...patch });
       // A turn cut short may not have taken in what it was told, so that is sent again.

@@ -10,7 +10,7 @@
 //   [limit]            the PM's first turn hits a plan limit that resets after 10 seconds
 //   [conflict]         both developers change the same line, so the second merge conflicts
 //   [silent]           developers end their turns without handing anything in
-//   [error]            developers' turns crash
+//   [error]            developers' turns crash. In a wish for the office, the designer's do
 //   [hang]             developers never finish (cancel the card to stop them)
 //
 // The text is only in a job's full prompt, not in follow-ups, so "ask first" and
@@ -18,6 +18,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ActivityState } from "../../shared/types.ts";
+import { EXAMPLE_THEME } from "../example-theme.ts";
 import type { AgentRunner, RunRequest, RunResult } from "./types.ts";
 
 export interface FakeOptions {
@@ -194,6 +195,12 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
   if (tool("reply")) {
     await step("reading", "Looking it up");
     return call("reply", { message: "Yes, go with the simplest version.", bubble: "Good question!" });
+  }
+  if (tool("submit_theme")) {
+    await step("reading", "Reading README.md");
+    // A wish isn't repeated when the designer gets another try, but it only ever fails because of one.
+    if (has("error") || prompt.startsWith("The last turn was cut off by an error.")) throw new Error("The fake designer fell off the ladder.");
+    return call("submit_theme", { ...EXAMPLE_THEME });
   }
   throw new Error("The fake agent doesn't know this job.");
 }

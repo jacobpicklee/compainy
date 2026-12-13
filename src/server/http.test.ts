@@ -3,8 +3,9 @@ import { chmodSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { KEY_PATTERN, KEY_PROTOCOL, SOCKET_PROTOCOL } from "../shared/auth.ts";
-import type { Card, CompanyEvent, CompanySnapshot, ServerMessage } from "../shared/types.ts";
+import type { Card, Company, CompanyEvent, CompanySnapshot, EngineStatus, ServerMessage } from "../shared/types.ts";
 import { makeRepo, ownerGit, tempFolder, until, World } from "./engine/testing.ts";
+import { EXAMPLE_THEME } from "./example-theme.ts";
 import { startServer } from "./http.ts";
 import { ensureKey, findRunning } from "./key.ts";
 
@@ -144,6 +145,46 @@ test("bad requests get an explanation", async () => {
     expect(response.status).toBe(status);
     expect(((await response.json()) as { error: string }).error).toContain(text);
   }
+});
+
+test("a theme can be put up, taken down and designed, and a wrong one is explained", async () => {
+  const path = `/api/companies/${world.company.id}`;
+  const patch = (body: unknown) => fetch(base + path, { method: "PATCH", body: JSON.stringify(body), headers: signedIn });
+  expect(await (await patch({ theme: EXAMPLE_THEME })).json()).toMatchObject({ name: "Testers", theme: EXAMPLE_THEME });
+  // Other changes leave it alone.
+  expect(await (await patch({ name: "Gardeners" })).json()).toMatchObject({ name: "Gardeners", theme: EXAMPLE_THEME });
+  const [first, ...rest] = EXAMPLE_THEME.props;
+  const refused = await patch({ theme: { ...EXAMPLE_THEME, props: [{ ...first, place: "desk" }, ...rest] } });
+  expect(refused.status).toBe(400);
+  expect(((await refused.json()) as { error: string }).error).toBe('Prop 1 ("A shelf of seedlings") is 38 wide and 23 high. With place "desk" it can be at most 14 wide and 16 high.');
+  expect(await (await patch({ theme: null })).json()).toMatchObject({ theme: null });
+
+  const asked = await post(`${path}/decorate`, { wish: "Plants" });
+  expect(await asked.json()).toMatchObject({ decorating: { state: "queued", error: null } });
+  const again = await post(`${path}/decorate`, {});
+  expect(again.status).toBe(409);
+  expect((await post("/api/companies/nope/decorate", {})).status).toBe(404);
+  await until("the theme is up", () => world.engine.company(world.company.id).theme);
+  expect(await (await get(path)).json()).toMatchObject({ company: { theme: EXAMPLE_THEME, decorating: null } });
+});
+
+test("Christmas follows the calendar until the owner decides otherwise", async () => {
+  const set = (christmas: string) => fetch(`${base}/api/settings`, { method: "PATCH", body: JSON.stringify({ christmas }), headers: signedIn });
+  // Settings stored before there was such a choice.
+  world.store.set("settings", { maxConcurrentTurns: 4, usagePauseAt: 0.5 });
+  expect(((await (await get("/api/status")).json()) as EngineStatus).settings).toMatchObject({ christmas: "auto", maxConcurrentTurns: 4 });
+  expect(((await (await set("off")).json()) as EngineStatus).settings.christmas).toBe("off");
+  expect((await set("easter")).status).toBe(400);
+  expect(world.engine.settings()).toMatchObject({ christmas: "off", maxConcurrentTurns: 4 });
+});
+
+test("a company from before there were themes works as it did", async () => {
+  const { theme: _theme, decorating: _decorating, ...old } = world.engine.company(world.company.id);
+  world.store.putCompany(old as Company);
+  await world.needs(world.add("Add a thing").id, "approval");
+  expect(await (await get("/api/companies")).json()).toMatchObject([{ company: old }]);
+  world.engine.decorate(old.id, {});
+  await until("the theme is up", () => world.engine.company(old.id).theme);
 });
 
 test("a client that joins or rejoins gets every event once, in order", async () => {

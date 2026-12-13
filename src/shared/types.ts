@@ -195,14 +195,18 @@ export type TurnOutcome =
   | "aborted"
   | "error";
 
+/** Who a turn belongs to when a designer decorates the office. It isn't on the team, so there is no such agent. */
+export const DESIGNER = "designer";
+
 /** One run of one agent. */
 export interface Turn {
   id: string;
   companyId: string;
+  /** An agent id, or DESIGNER. */
   agentId: string;
   cardId: string | null;
   taskId: string | null;
-  /** The kind of job, e.g. "pm.review". */
+  /** The kind of job, e.g. "pm.review", or "decorate" for a designer. */
   job: string;
   startedAt: number;
   endedAt: number | null;

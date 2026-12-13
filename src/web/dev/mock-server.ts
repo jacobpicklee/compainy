@@ -6,11 +6,13 @@
 //   MOCK=limits       start while work is held back by plan limits
 import type { ServerWebSocket } from "bun";
 import { SOCKET_PROTOCOL } from "../../shared/auth.ts";
+import { EXAMPLE_THEME } from "../../server/example-theme.ts";
 import page from "../index.html";
 import { BIG_ACCEPTANCE, BIG_DESIGN, BIG_NAME, BIG_PATCH, BIG_PATH, BIG_REPORT, BIG_REQUIREMENTS, BIG_TASKS, BIG_TITLE } from "./big-project.ts";
+import type { OfficeTheme } from "../../shared/theme.ts";
 import type {
   Activity, Agent, Card, CardDiff, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
-  CreateCardRequest, CreateCompanyRequest, EngineStatus, EventBody, Message, RequestChangesRequest, Role,
+  CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Message, RequestChangesRequest, Role,
   SendMessageRequest, ServerMessage, Settings, Task, Turn, UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
 
@@ -39,7 +41,7 @@ const status: EngineStatus = {
   fake: true,
   runningTurns: 0,
   queuedJobs: 0,
-  settings: { maxConcurrentTurns: 2, usagePauseAt: 0.8, turnMemoryGb: null },
+  settings: { maxConcurrentTurns: 2, usagePauseAt: 0.8, turnMemoryGb: null, christmas: "auto" },
   usagePause: process.env.MOCK === "limits" ? { reason: "82% of your 5-hour limit is used", until: Date.now() + 95 * 60_000 } : null,
   planUsage: {
     five_hour: { utilization: process.env.MOCK === "limits" ? 0.82 : 0.31, resetsAt: Date.now() + 95 * 60_000 },
@@ -81,6 +83,30 @@ function addCompany(name: string, repoPath: string, defaultBranch = "main"): Com
   });
   return company;
 }
+
+function decorate(company: Company, change: Pick<Company, "decorating"> & Partial<Company>) {
+  Object.assign(company, change);
+  emit(company.id, { type: "company.updated", company });
+}
+
+/** A designer takes a few seconds. One who is asked for something with "fail" in it doesn't manage. */
+async function playDesigner(company: Company, wish = "") {
+  decorate(company, { decorating: { state: "queued", error: null } });
+  await Bun.sleep(2000 / speed);
+  decorate(company, { decorating: { state: "working", error: null } });
+  await Bun.sleep(6000 / speed);
+  if (/fail/i.test(wish)) return decorate(company, { decorating: { state: "failed", error: "The designer tried twice and didn't hand in a theme." } });
+  decorate(company, { decorating: null, theme: company.theme ? BAKERY : EXAMPLE_THEME });
+}
+
+/** Another look, so that decorating again shows. */
+const BAKERY: OfficeTheme = {
+  ...EXAMPLE_THEME,
+  idea: "A bakery before opening time",
+  colours: { wall: "#5a4152", floor: "#c09a6b", rug: "#7a3b46", rugEdge: "#f0cf8e", wood: "#8c5a3a", cloth: "#5f8a8b", sign: "#ffd08a" },
+  wall: "tiles", floor: "planks", outside: "city",
+  pets: [{ kind: "dog", name: "Crumb", coat: "#e0b070" }],
+};
 
 const team = (companyId: string, role: Role) => [...agents.values()].find((a) => a.companyId === companyId && a.role === role)!;
 
@@ -354,6 +380,7 @@ new file mode 100644
 
 if (process.env.MOCK !== "empty") {
   const garden = addCompany("Pocket Garden", "~/code/pocket-garden");
+  decorate(garden, { decorating: null, theme: EXAMPLE_THEME });
   spent.set(garden.id, 3.18);
   addCard(garden.id, "Show when a plant was last watered", "Under the plant's name, small.", { column: "done", report: REPORT, requirements: REQUIREMENTS, design: DESIGN, createdAt: minutesAgo(1500), updatedAt: minutesAgo(1300) });
   const failed = addCard(garden.id, "Import plants from a spreadsheet", "People keep lists in spreadsheets. Let them drop one in.", {
@@ -371,6 +398,7 @@ if (process.env.MOCK !== "empty") {
 /** A finished card in a large workspace, and somebody busy enough to send an event every second. */
 function addBigCompany() {
   const company = addCompany(BIG_NAME, BIG_PATH, "develop");
+  decorate(company, { decorating: null, theme: BAKERY });
   company.settings.copyPaths = ["target"];
   const [pm, architect, senior, junior, qa] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent];
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
@@ -433,7 +461,9 @@ async function api(request: Request, url: URL): Promise<unknown> {
       if (!/^(\/|~\/)/.test(repoPath)) throw new Refused("Give the whole path of the folder, starting with / or ~/.");
       if (!createRepo && /new|missing/.test(repoPath)) throw new Refused(`There's no folder at ${repoPath}. Check the path, or let compAIny create it.`);
       if (defaultBranch === "nope") throw new Refused(`There's no branch called ${defaultBranch} in that repository.`);
-      return addCompany(name, repoPath, defaultBranch);
+      const company = addCompany(name, repoPath, defaultBranch);
+      if (!createRepo) void playDesigner(company);
+      return company;
     }
     case "GET companies/:id": {
       const company = find(companies, id, "company");
@@ -452,7 +482,15 @@ async function api(request: Request, url: URL): Promise<unknown> {
       if (rest.defaultBranch && of(cards, company).some((c) => !["inbox", "done", "cancelled"].includes(c.column)))
         throw new Refused(`Cards are in progress, so the branch has to stay ${company.defaultBranch} for now. Finish or cancel them first. Nothing was changed.`, 409);
       Object.assign(company, rest, { settings: { ...company.settings, ...settings } });
+      if (rest.theme !== undefined && company.decorating?.state === "failed") company.decorating = null;
       emit(company.id, { type: "company.updated", company });
+      return company;
+    }
+    case "POST companies/:id/decorate": {
+      const company = find(companies, id, "company");
+      if (company.decorating && company.decorating.state !== "failed")
+        throw new Refused("A designer is already working on this office. Wait until it's finished, then ask again.", 409);
+      void playDesigner(company, (await body<DecorateRequest>()).wish);
       return company;
     }
     case "POST companies/:id/cards": {

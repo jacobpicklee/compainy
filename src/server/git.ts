@@ -160,6 +160,11 @@ export async function openRepo(
   return { path, defaultBranch };
 }
 
+/** Whether there is anything on the branch for an agent to read. */
+export async function hasFiles(path: string, branch: string): Promise<boolean> {
+  return (await git(["ls-tree", "--name-only", ref(branch)], { cwd: path })).out.trim() !== "";
+}
+
 /** A branch that cards may start from and merge into. */
 export async function checkBaseBranch(path: string, branch: string): Promise<void> {
   if (branch.startsWith(BRANCH_PREFIX)) throw new Refusal(`"${branch}" is a branch of compAIny's own. Pick one of yours.`, 400);
