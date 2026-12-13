@@ -64,7 +64,7 @@ The office already has desks with computers, chairs, couches, shelves, a kitchen
   - "floor": stands on the floor, ${size("floor")}. The bottom row is where it touches the floor.
   - "desk": stands on somebody's desk, ${size("desk")}. One simple object.
   - "front": hangs outside next to the company's name, ${size("front")}. One bold shape that says what the company does. Every theme should have one.
-- \`christmas\`: up to four drawings that are only there at Christmas. Every office already gets a tree, presents, string lights, garlands, stockings and Santa hats, so don't draw those by themselves. Draw this project's own things dressed up: the guild's dragon skull with a red scarf, the lighthouse with a wreath. Reuse your own drawings and change them. Two or three is good.
+- \`christmas\`: up to four drawings that are only there at Christmas. Every office already gets a tree, presents, string lights, garlands, stockings and Santa hats, so don't draw those by themselves. Draw this project's own things dressed up: the guild's dragon skull with a red scarf, the lighthouse with a wreath. Reuse your own drawings and change them. One with the same \`name\` and \`place\` as an everyday prop takes its place at Christmas, so give it exactly that name, or both stand there. Two or three is good.
 
 A prop's \`name\` says what it is in a few words, with some charm. The owner sees it when pointing at it: "The quest board", "A map nobody can fold".
 

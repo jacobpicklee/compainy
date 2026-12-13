@@ -409,7 +409,7 @@ export const EXAMPLE_THEME: OfficeTheme = {
   ],
   christmas: [
     {
-      name: "Monty in his party lights",
+      name: "Monty, the monstera",
       place: "floor",
       palette: {
         k: "#16121a", d: "#1d4a26", g: "#2f7a34", l: "#56a83f", y: "#9fd663", T: "#7d402a",
@@ -555,7 +555,7 @@ export const EXAMPLE_THEME: OfficeTheme = {
       ],
     },
     {
-      name: "The cactus, dressed up",
+      name: "A cactus in bloom",
       place: "desk",
       palette: {
         k: "#16121a", d: "#1d4a26", g: "#2f7a34", l: "#56a83f", y: "#9fd663", T: "#7d402a",
