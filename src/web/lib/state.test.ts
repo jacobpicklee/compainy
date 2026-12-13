@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { agent, card, event, message, snapshot, task } from "./fixtures.ts";
+import { agent, card, event, message, snapshot, task, turn } from "./fixtures.ts";
 import { applyEvent, applyReply, feedFromHistory, fromSnapshot, needsOwner } from "./state.ts";
 
 const start = fromSnapshot(snapshot());
@@ -39,6 +39,22 @@ describe("applyEvent", () => {
   });
 });
 
+describe("turns", () => {
+  test("come from the snapshot, and an event replaces one when it ends", () => {
+    let state = fromSnapshot(snapshot({ turns: [turn()] }));
+    state = applyEvent(state, event(11, { type: "turn.updated", turn: turn({ endedAt: 60_000, outcome: "completed" }) }));
+    state = applyEvent(state, event(12, { type: "turn.updated", turn: turn({ id: "u2", job: "pm.wrap_up" }) }));
+    expect(Object.values(state.turns).map((t) => [t.id, t.outcome])).toEqual([["u1", "completed"], ["u2", null]]);
+    expect(state.feed).toEqual([]);
+  });
+
+  test("a full snapshot means older turns are missing", () => {
+    const turns = Array.from({ length: 200 }, (_, i) => turn({ id: `u${i}`, startedAt: 50 + i }));
+    expect(fromSnapshot(snapshot({ turns })).turnsSince).toBe(50);
+    expect(fromSnapshot(snapshot({ turns: turns.slice(1) })).turnsSince).toBeNull();
+  });
+});
+
 describe("feed", () => {
   test("says when a card moves, and stays quiet about other edits", () => {
     let state = applyEvent(start, event(11, { type: "card.updated", card: card({ requirements: "…" }) }));
@@ -60,6 +76,11 @@ describe("feed", () => {
     expect(state.feed).toHaveLength(1);
     expect(state.feed[0]).toMatchObject({ actor: "pm", to: "user", text: "asked", quote: "Quick one!" });
     expect(state.messages.m1?.answeredAt).toBe(9);
+  });
+
+  test("without a bubble, quotes the message as plain text", () => {
+    const state = applyEvent(start, event(11, { type: "message.updated", message: message({ body: "**Passed.**\n\n- [x] `snake_case` works\n- --all works" }) }));
+    expect(state.feed[0]?.quote).toBe("Passed. snake_case works --all works");
   });
 
   test("shows QA sending a task back", () => {

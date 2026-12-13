@@ -1,6 +1,16 @@
 import { expect, test } from "bun:test";
 import { parseDiff } from "./diff.ts";
 import { parsePath, urls } from "./router.tsx";
+import { duration, jobName, toLines } from "./text.ts";
+
+test("reads one path per line and keeps spaces inside paths", () => {
+  expect(toLines("/Volumes/Work Drive/assets\r\n\n  ~/My Cache  \n")).toEqual(["/Volumes/Work Drive/assets", "~/My Cache"]);
+});
+
+test("describes turns in plain words", () => {
+  expect([4_000, 95_000, 59.6 * 60_000, 125 * 60_000].map(duration)).toEqual(["4 s", "2 min", "1 h 0 min", "2 h 5 min"]);
+  expect([jobName("dev.fix"), jobName("architect.answer"), jobName("new.job")]).toEqual(["Fixing what QA found", "Answering a question", "new.job"]);
+});
 
 test("every address leads back to its screen", () => {
   expect(parsePath("/")).toEqual({ page: "companies" });

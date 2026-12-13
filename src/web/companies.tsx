@@ -87,6 +87,7 @@ function NewCompany({ onClose }: { onClose?: () => void }) {
   const [name, setName] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const [createRepo, setCreateRepo] = useState(false);
+  const [branch, setBranch] = useState("");
   const { busy, error, run } = useAction();
   return (
     <form
@@ -95,7 +96,7 @@ function NewCompany({ onClose }: { onClose?: () => void }) {
       onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
-          const company = await api.createCompany({ name: name.trim(), repoPath: repoPath.trim(), createRepo });
+          const company = await api.createCompany({ name: name.trim(), repoPath: repoPath.trim(), createRepo, defaultBranch: branch.trim() || undefined });
           reloadCompanies();
           navigate(urls.company(company.id));
         });
@@ -115,6 +116,14 @@ function NewCompany({ onClose }: { onClose?: () => void }) {
         <input type="checkbox" checked={createRepo} onChange={(event) => setCreateRepo(event.target.checked)} />
         Create the folder and repository if they don't exist yet
       </label>
+      <details className="more">
+        <summary>More options</summary>
+        <label>
+          Branch to start from
+          <input value={branch} onChange={(event) => setBranch(event.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} aria-describedby="branch-help" />
+        </label>
+        <p className="help" id="branch-help">Cards start from this branch and merge back into it. Leave it empty to use the one that's checked out now.</p>
+      </details>
       <Problem text={error} />
       <div className="buttons">
         <button className="primary" disabled={busy}>{busy ? "Creating…" : "Create company"}</button>

@@ -252,14 +252,14 @@ function Header({ route }: { route: Route }) {
               <Flag />
               <span className="needs-text">
                 <strong>{item.title}</strong>
-                <span>{item.companyName}: {item.needsYou.text}</span>
+                <span>{item.needsYou.text} · {item.companyName}</span>
               </span>
               <span className="needs-do">{WHAT_TO_DO[item.needsYou.reason]}</span>
             </Link>
           ))}
           {others.length > 2 && (
             <button type="button" aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? "Show fewer" : `${others.length - 2} more need you`}
+              {all ? "Show fewer" : `${count(others.length - 2, "more needs", "more need")} you`}
             </button>
           )}
         </nav>

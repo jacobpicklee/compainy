@@ -1,7 +1,7 @@
 // What the browser knows about one company, and how events change it. Pure, so
 // live updates, catch-up after a lost connection and tests all share it.
 import type {
-  Actor, Agent, Card, Column, Company, CompanyEvent, CompanySnapshot, EventBody, Message, Task,
+  Actor, Agent, Card, Column, Company, CompanyEvent, CompanySnapshot, EventBody, Message, Task, Turn,
 } from "../../shared/types.ts";
 
 export interface FeedItem {
@@ -23,15 +23,20 @@ export interface CompanyState {
   cards: Record<string, Card>;
   tasks: Record<string, Task>;
   messages: Record<string, Message>;
+  turns: Record<string, Turn>;
+  /** When the oldest turn we have started, if there are older ones we don't have. */
+  turnsSince: number | null;
   /** Newest first. */
   feed: FeedItem[];
   lastSeq: number;
 }
 
 const FEED_LIMIT = 200;
+/** How many turns a snapshot holds at most. */
+const TURNS_IN_SNAPSHOT = 200;
 
 export const EMPTY: CompanyState = {
-  company: null, agents: {}, cards: {}, tasks: {}, messages: {}, feed: [], lastSeq: 0,
+  company: null, agents: {}, cards: {}, tasks: {}, messages: {}, turns: {}, turnsSince: null, feed: [], lastSeq: 0,
 };
 
 const byId = <T extends { id: string }>(items: T[]): Record<string, T> =>
@@ -44,6 +49,8 @@ export function fromSnapshot(s: CompanySnapshot): CompanyState {
     cards: byId(s.cards),
     tasks: byId(s.tasks),
     messages: byId(s.messages),
+    turns: byId(s.turns),
+    turnsSince: s.turns.length >= TURNS_IN_SNAPSHOT ? (s.turns[0]?.startedAt ?? null) : null,
     feed: [],
     lastSeq: s.lastSeq,
   };
@@ -67,6 +74,8 @@ function upsert(state: CompanyState, body: EventBody): CompanyState {
       return { ...state, tasks: { ...state.tasks, [body.task.id]: body.task } };
     case "message.updated":
       return { ...state, messages: { ...state.messages, [body.message.id]: body.message } };
+    case "turn.updated":
+      return { ...state, turns: { ...state.turns, [body.turn.id]: body.turn } };
     default:
       return state;
   }
@@ -161,6 +170,6 @@ function describe(before: CompanyState, { seq, at, body }: CompanyEvent): FeedIt
 }
 
 const shorten = (text: string) => {
-  const line = text.replace(/[#*`>_]/g, "").replace(/\s+/g, " ").trim();
+  const line = text.replace(/^\s*[-*] +(\[[ x]\] )?/gm, "").replace(/[#*`>]/g, "").replace(/\s+/g, " ").trim();
   return line.length > 120 ? `${line.slice(0, 119).trimEnd()}…` : line;
 };

@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Card, CardDiff, Column, Message, Task } from "../shared/types.ts";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Card, CardDiff, Column, Message, Task, Turn } from "../shared/types.ts";
 import { Flag, Missing, PageTitle, useApp } from "./app.tsx";
 import { api } from "./lib/api.ts";
 import { parseDiff, type DiffFile } from "./lib/diff.ts";
 import { Link, urls } from "./lib/router.tsx";
 import { COLUMN_NAMES, isOpen, type CompanyState } from "./lib/state.ts";
-import { Ago, Confirm, count, Problem, Prose, sendOnEnter, TASK_STATUS, useAction, useDraft, Who } from "./ui.tsx";
+import { duration, jobName, OUTCOMES } from "./lib/text.ts";
+import { Ago, Confirm, count, money, Problem, Prose, sendOnEnter, TASK_STATUS, useAction, useDraft, useNow, Who } from "./ui.tsx";
 
 const STEPS: Column[] = ["inbox", "pm_review", "design", "in_progress", "qa", "approval", "done"];
 
@@ -18,6 +19,7 @@ export function CardPage({ state, number }: { state: CompanyState; number: numbe
 function CardView({ card, state }: { card: Card; state: CompanyState }) {
   const tasks = Object.values(state.tasks).filter((task) => task.cardId === card.id).sort((a, b) => a.number - b.number);
   const messages = Object.values(state.messages).filter((message) => message.cardId === card.id).sort((a, b) => a.createdAt - b.createdAt);
+  const turns = Object.values(state.turns).filter((turn) => turn.cardId === card.id).sort((a, b) => b.startedAt - a.startedAt);
   const busy = Object.values(state.agents).filter((agent) => agent.activity.cardId === card.id && agent.activity.state !== "idle");
   const reviewing = card.column === "approval";
   const step = STEPS.indexOf(card.column);
@@ -27,7 +29,7 @@ function CardView({ card, state }: { card: Card; state: CompanyState }) {
       <p className="back"><Link to={urls.company(card.companyId)}>Back to {state.company?.name}</Link></p>
       <div className="page-head">
         <PageTitle title={card.title}>{card.title} <span className="number">#{card.number}</span></PageTitle>
-        {isOpen(card) && <CancelButton card={card} />}
+        {isOpen(card) && <CancelButton card={card} branch={state.company?.defaultBranch} />}
       </div>
 
       {card.column === "cancelled" ? (
@@ -49,6 +51,7 @@ function CardView({ card, state }: { card: Card; state: CompanyState }) {
 
       {card.needsYou && isOpen(card) && <ActionPanel card={card} state={state} />}
 
+      <p className="jump"><a href="#conversation">Go to the conversation</a></p>
       <div className="card-layout">
         <div className="documents">
           {card.report && <Doc title="Final report"><Prose text={card.report} /></Doc>}
@@ -63,12 +66,13 @@ function CardView({ card, state }: { card: Card; state: CompanyState }) {
           </Doc>
           <Doc title="Tasks" note={tasks.length ? `${tasks.filter((task) => task.status === "merged").length} of ${tasks.length} passed` : undefined}>
             {tasks.length ? (
-              <ol className="tasks">{tasks.map((task) => <TaskItem key={task.id} task={task} tasks={tasks} state={state} />)}</ol>
+              <ol className="tasks">{tasks.map((task) => <TaskItem key={task.id} task={task} tasks={tasks} state={state} turns={turns} />)}</ol>
             ) : (
               <p className="help">The Architect splits the work into tasks when the design is ready.</p>
             )}
           </Doc>
           <CodeChanges card={card} version={tasks.filter((task) => task.status === "merged").length} />
+          <WorkLog card={card} turns={turns} tasks={tasks} state={state} />
         </div>
         <Conversation card={card} messages={messages} state={state} />
       </div>
@@ -199,7 +203,7 @@ function Retry({ card }: { card: Card }) {
   );
 }
 
-function CancelButton({ card }: { card: Card }) {
+function CancelButton({ card, branch }: { card: Card; branch: string | undefined }) {
   const { live } = useApp();
   const [asking, setAsking] = useState(false);
   const { busy, error, run } = useAction();
@@ -221,7 +225,7 @@ function CancelButton({ card }: { card: Card }) {
           })
         }
       >
-        <p>The team stops working on it and its branch is deleted. Your main branch isn't touched. This can't be undone.</p>
+        <p>The team stops working on it and its branch is deleted. {branch ? <code>{branch}</code> : "Your own branch"} isn't touched. This can't be undone.</p>
       </Confirm>
     </>
   );
@@ -229,19 +233,29 @@ function CancelButton({ card }: { card: Card }) {
 
 // ---- Tasks and code --------------------------------------------------------
 
-function TaskItem({ task, tasks, state }: { task: Task; tasks: Task[]; state: CompanyState }) {
+const usedBy = (turns: Turn[]) => turns.reduce((sum, turn) => sum + (turn.usage?.estimatedUsd ?? 0), 0);
+
+function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Task[]; turns: Turn[]; state: CompanyState }) {
   const role = state.agents[task.assigneeId]?.role;
   const waitsFor = tasks.filter((other) => task.dependsOn.includes(other.id) && other.status !== "merged");
   const passed = task.status === "merged";
+  const used = usedBy(turns.filter((turn) => turn.taskId === task.id));
+  // With many tasks, only the ones being worked on start open.
+  const [open] = useState(tasks.length <= 3 || (task.status !== "todo" && !passed && task.status !== "cancelled"));
   return (
     <li className={role && `role-${role}`}>
+      <details open={open}>
+      <summary>
       <h3>{task.number}. {task.title}</h3>
-      <p className="task-facts">
+      <span className="task-facts">
         <span className={`status ${task.status}`}>{TASK_STATUS[task.status]}</span>
         <span><Who id={task.assigneeId} agents={state.agents} start /></span>
+        {used > 0 && <span>About {money(used)} used</span>}
         {task.qaFailures > 0 && <span>Sent back {count(task.qaFailures, "time")}</span>}
         {task.status === "todo" && waitsFor.length > 0 && <span>Starts after task {waitsFor.map((other) => other.number).join(" and ")}</span>}
-      </p>
+      </span>
+      </summary>
+      <div className="task-body">
       <Prose text={task.description} />
       {task.acceptance.length > 0 && (
         <>
@@ -251,6 +265,8 @@ function TaskItem({ task, tasks, state }: { task: Task; tasks: Task[]; state: Co
       )}
       {task.summary && <><h4>What was done</h4><Prose text={task.summary} /></>}
       {task.qaReport && <><h4>QA result</h4><Prose text={task.qaReport} /></>}
+      </div>
+      </details>
     </li>
   );
 }
@@ -274,9 +290,12 @@ function CodeChanges({ card, version }: { card: Card; version: number }) {
     return () => void (current = false);
   }, [card.id, hasBranch, version, wanted, tries]);
 
-  const files = diff ? parseDiff(diff.patch) : [];
+  const files = useMemo(() => (diff ? parseDiff(diff.patch) : []), [diff]);
+  // A large change starts as a list of files, so the rest of the page stays within reach.
+  const small = files.reduce((sum, file) => sum + file.lines.length, 0) <= OPEN_LINES;
+  const total = (key: "added" | "removed") => files.reduce((sum, file) => sum + file[key], 0);
   return (
-    <Doc title="Code changes" closed={!startOpen} onOpen={() => setWanted(true)} note={files.length ? count(files.length, "file") : undefined}>
+    <Doc title="Code changes" closed={!startOpen} onOpen={() => setWanted(true)} note={files.length ? `${count(files.length, "file")}, +${total("added")} −${total("removed")}` : undefined}>
       {!hasBranch ? (
         <p className="help">No code yet.</p>
       ) : error ? (
@@ -287,7 +306,7 @@ function CodeChanges({ card, version }: { card: Card; version: number }) {
         <p className="help">Nothing merged into this card's branch yet. Work shows up here once a task passes QA.</p>
       ) : (
         <>
-          {files.map((file, index) => <FileDiff key={`${index} ${file.name}`} file={file} />)}
+          {files.map((file, index) => <FileDiff key={`${index} ${file.name}`} file={file} startOpen={small} />)}
           {diff.truncated && <p className="help">This is only the first part. See the branch <code>{card.branch}</code> in your repository for all of it.</p>}
         </>
       )}
@@ -295,21 +314,69 @@ function CodeChanges({ card, version }: { card: Card; version: number }) {
   );
 }
 
-function FileDiff({ file }: { file: DiffFile }) {
-  const [open] = useState(file.lines.length <= 300);
+const OPEN_LINES = 400;
+const LINES_AT_ONCE = 500;
+
+/** Lines are only drawn while the file is open, and a long file comes in parts. */
+const FileDiff = memo(function FileDiff({ file, startOpen }: { file: DiffFile; startOpen: boolean }) {
+  const [open, setOpen] = useState(startOpen);
+  const [shown, setShown] = useState(LINES_AT_ONCE);
+  const left = file.lines.length - shown;
   return (
-    <details className="file" open={open}>
+    <details className="file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <code>{file.name}</code>
         {file.note && <span className="help">{file.note}</span>}
         <span className="help"><span className="plus">+{file.added}</span> <span className="minus">−{file.removed}</span></span>
       </summary>
-      {file.lines.length > 0 && (
+      {open && file.lines.length > 0 && (
         <pre tabIndex={0} aria-label={`Changes in ${file.name}`}>
-          {file.lines.map((line, index) => <span key={index} className={line.kind}>{line.text || " "}{"\n"}</span>)}
+          <span className="lines">
+            {file.lines.slice(0, shown).map((line, index) => <span key={index} className={line.kind}>{line.text || " "}{"\n"}</span>)}
+          </span>
         </pre>
       )}
+      {open && left > 0 && <button type="button" onClick={() => setShown(shown + LINES_AT_ONCE)}>Show {Math.min(left, LINES_AT_ONCE)} more of {left} lines</button>}
     </details>
+  );
+});
+
+// ---- Work log --------------------------------------------------------------
+
+function WorkLog({ card, turns, tasks, state }: { card: Card; turns: Turn[]; tasks: Task[]; state: CompanyState }) {
+  const missing = state.turnsSince !== null && card.createdAt < state.turnsSince;
+  const total = `about ${money(usedBy(turns))}`;
+  return (
+    <Doc title="Work log" closed note={turns.length ? `${count(turns.length, "turn")}, ${total}` : undefined}>
+      {turns.length === 0 ? (
+        <p className="help">{missing ? "The turns for this card are too old to show." : "Nobody has worked on this yet."}</p>
+      ) : (
+        <>
+          <p className="help">
+            Amounts are estimates at API prices, not a bill. This ran on your Claude plan.
+            {missing && " Older turns aren't shown, so this card used more than the total above."}
+          </p>
+          <ol className="turns">
+            {turns.map((turn) => <TurnItem key={turn.id} turn={turn} task={tasks.find((task) => task.id === turn.taskId)} state={state} />)}
+          </ol>
+        </>
+      )}
+    </Doc>
+  );
+}
+
+function TurnItem({ turn, task, state }: { turn: Turn; task: Task | undefined; state: CompanyState }) {
+  const now = useNow();
+  return (
+    <li>
+      <p><Who id={turn.agentId} agents={state.agents} start />: {jobName(turn.job)}{task && `, task ${task.number}`}</p>
+      <p className="amount">{turn.usage ? money(turn.usage.estimatedUsd) : turn.endedAt === null ? "" : "Not known"}</p>
+      <p className="help">
+        {turn.endedAt === null ? `Working for ${duration(now - turn.startedAt)}` : `${duration(turn.endedAt - turn.startedAt)}, ${turn.outcome ? OUTCOMES[turn.outcome] : "ended"}`}
+        {turn.error && `: ${turn.error}`}
+      </p>
+      <p className="help amount"><Ago at={turn.startedAt} /></p>
+    </li>
   );
 }
 

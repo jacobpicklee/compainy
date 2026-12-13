@@ -105,8 +105,11 @@ const dayAndClock = new Intl.DateTimeFormat(undefined, { weekday: "short", day: 
 export const formatWhen = (at: number) =>
   (new Date(at).toDateString() === new Date().toDateString() ? clock : dayAndClock).format(at);
 
+/** The time, updated every 20 seconds. */
+export const useNow = () => useSyncExternalStore(onTick, () => now);
+
 export function Ago({ at }: { at: number }) {
-  const current = useSyncExternalStore(onTick, () => now);
+  const current = useNow();
   const minutes = Math.floor((Math.max(current, at) - at) / 60_000);
   const text = minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ago` : formatWhen(at);
   return <time dateTime={new Date(at).toISOString()} title={dayAndClock.format(at)}>{text}</time>;

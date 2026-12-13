@@ -1,9 +1,9 @@
 // Small valid objects for tests.
-import type { Agent, Card, Company, CompanyEvent, CompanySnapshot, EventBody, Message, Task } from "../../shared/types.ts";
+import type { Agent, Card, Company, CompanyEvent, CompanySnapshot, EventBody, Message, Task, Turn } from "../../shared/types.ts";
 
 export const company: Company = {
   id: "co", name: "Pocket Garden", repoPath: "~/garden", defaultBranch: "main", paused: false, createdAt: 0,
-  settings: { autoMerge: false, dailyBudgetUsd: 20, maxQaFailures: 3, allowedDomains: [] },
+  settings: { autoMerge: false, dailyBudgetUsd: 20, maxQaFailures: 3, allowedDomains: [], readPaths: [], writePaths: [], copyPaths: [] },
 };
 
 export const agent = (more: Partial<Agent> = {}): Agent => ({
@@ -24,6 +24,11 @@ export const task = (more: Partial<Task> = {}): Task => ({
 export const message = (more: Partial<Message> = {}): Message => ({
   id: "m1", companyId: "co", cardId: "c1", taskId: null, from: "pm", to: "user", kind: "question", body: "Which?", bubble: null,
   replyTo: null, answeredAt: null, createdAt: 0, ...more,
+});
+
+export const turn = (more: Partial<Turn> = {}): Turn => ({
+  id: "u1", companyId: "co", agentId: "pm", cardId: "c1", taskId: null, job: "pm.review", startedAt: 0, endedAt: null, outcome: null,
+  error: null, usage: null, ...more,
 });
 
 export const event = (seq: number, body: EventBody, more: Partial<CompanyEvent> = {}): CompanyEvent => ({ seq, companyId: "co", at: 0, body, ...more });

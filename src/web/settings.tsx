@@ -4,6 +4,7 @@ import { PageTitle, useApp } from "./app.tsx";
 import { api } from "./lib/api.ts";
 import { Link, urls } from "./lib/router.tsx";
 import type { CompanyState } from "./lib/state.ts";
+import { toLines } from "./lib/text.ts";
 import { byRole, formatWhen, Portrait, Problem, ROLE_NAMES, useAction } from "./ui.tsx";
 
 /**
@@ -77,10 +78,14 @@ function CompanyForm({ company }: { company: Company }) {
   const { live } = useApp();
   const form = useEdits({
     name: company.name,
+    branch: company.defaultBranch,
     autoMerge: company.settings.autoMerge,
     budget: String(company.settings.dailyBudgetUsd),
     maxQaFailures: String(company.settings.maxQaFailures),
     hosts: company.settings.allowedDomains.join("\n"),
+    readPaths: company.settings.readPaths.join("\n"),
+    writePaths: company.settings.writePaths.join("\n"),
+    copyPaths: company.settings.copyPaths.join("\n"),
   });
   const { values, set } = form;
   return (
@@ -92,11 +97,16 @@ function CompanyForm({ company }: { company: Company }) {
         void form.save(async () => {
           const updated = await api.updateCompany(company.id, {
             name: values.name.trim(),
+            // The server refuses a new branch while cards are in progress, so only send a real change.
+            defaultBranch: values.branch.trim() === company.defaultBranch ? undefined : values.branch.trim(),
             settings: {
               autoMerge: values.autoMerge,
               dailyBudgetUsd: Number(values.budget),
               maxQaFailures: Number(values.maxQaFailures),
               allowedDomains: values.hosts.split(/[\s,]+/).filter(Boolean),
+              readPaths: toLines(values.readPaths),
+              writePaths: toLines(values.writePaths),
+              copyPaths: toLines(values.copyPaths),
             },
           });
           live.put({ type: "company.updated", company: updated });
@@ -104,7 +114,13 @@ function CompanyForm({ company }: { company: Company }) {
       }}
     >
       <label>Name<input value={values.name} required maxLength={80} autoComplete="off" onChange={(event) => set({ name: event.target.value })} /></label>
-      <dl><dt>Project folder</dt><dd className="path">{company.repoPath}</dd><dt>Main branch</dt><dd className="path">{company.defaultBranch}</dd></dl>
+      <dl><dt>Project folder</dt><dd className="path">{company.repoPath}</dd></dl>
+
+      <label>
+        Branch that cards merge into
+        <input value={values.branch} required autoComplete="off" autoCapitalize="off" spellCheck={false} aria-describedby="branch-help" onChange={(event) => set({ branch: event.target.value })} />
+      </label>
+      <p className="help" id="branch-help">New cards also start from it. You can change it when no cards are in progress.</p>
 
       <label className="check">
         <input type="checkbox" checked={values.autoMerge} aria-describedby="merge-help" onChange={(event) => set({ autoMerge: event.target.checked })} />
@@ -128,6 +144,26 @@ function CompanyForm({ company }: { company: Company }) {
         <textarea rows={4} value={values.hosts} spellCheck={false} autoCapitalize="off" aria-describedby="hosts-help" onChange={(event) => set({ hosts: event.target.value })} />
       </label>
       <p className="help" id="hosts-help">One host per line, such as registry.npmjs.org. Commands run by the developers and QA can't reach anything else.</p>
+
+      <details className="more">
+        <summary>Extra folders</summary>
+        <p className="help">Most companies don't need these. Write one path per line.</p>
+        <label>
+          Folders agents may also read
+          <textarea rows={3} wrap="off" value={values.readPaths} spellCheck={false} autoCapitalize="off" aria-describedby="read-help" onChange={(event) => set({ readPaths: event.target.value })} />
+        </label>
+        <p className="help" id="read-help">Full paths outside the project, such as a folder of shared assets.</p>
+        <label>
+          Folders commands may also write to
+          <textarea rows={3} wrap="off" value={values.writePaths} spellCheck={false} autoCapitalize="off" aria-describedby="write-help" onChange={(event) => set({ writePaths: event.target.value })} />
+        </label>
+        <p className="help" id="write-help">Full paths outside the project, such as a package cache.</p>
+        <label>
+          Folders to copy into each new workspace
+          <textarea rows={3} wrap="off" value={values.copyPaths} spellCheck={false} autoCapitalize="off" aria-describedby="copy-help" onChange={(event) => set({ copyPaths: event.target.value })} />
+        </label>
+        <p className="help" id="copy-help">Folders inside the project that git ignores, such as target or node_modules, so builds don't start from nothing.</p>
+      </details>
       <SaveRow form={form} />
     </form>
   );

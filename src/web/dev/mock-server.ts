@@ -6,10 +6,11 @@
 //   MOCK=limits       start while work is held back by plan limits
 import type { ServerWebSocket } from "bun";
 import page from "../index.html";
+import { BIG_ACCEPTANCE, BIG_DESIGN, BIG_NAME, BIG_PATCH, BIG_PATH, BIG_REPORT, BIG_REQUIREMENTS, BIG_TASKS, BIG_TITLE } from "./big-project.ts";
 import type {
   Activity, Agent, Card, CardDiff, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
   CreateCardRequest, CreateCompanyRequest, EngineStatus, EventBody, Message, RequestChangesRequest, Role,
-  SendMessageRequest, ServerMessage, Settings, Task, UpdateAgentRequest, UpdateCompanyRequest,
+  SendMessageRequest, ServerMessage, Settings, Task, Turn, UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
 
 type Socket = ServerWebSocket<{ companyId: string | null }>;
@@ -29,6 +30,7 @@ const agents = new Map<string, Agent>();
 const cards = new Map<string, Card>();
 const tasks = new Map<string, Task>();
 const messages = new Map<string, Message>();
+const turns = new Map<string, Turn>();
 const events: CompanyEvent[] = [];
 const spent = new Map<string, number>();
 const sockets = new Set<Socket>();
@@ -61,10 +63,10 @@ const TEAM: [Role, string, string, string, Agent["effort"]][] = [
   ["qa", "Juno", "Kindly suspicious", "claude-sonnet-5-5", "medium"],
 ];
 
-function addCompany(name: string, repoPath: string): Company {
+function addCompany(name: string, repoPath: string, defaultBranch = "main"): Company {
   const company: Company = {
-    id: crypto.randomUUID().slice(0, 8), name, repoPath, defaultBranch: "main", paused: false, createdAt: Date.now(),
-    settings: { autoMerge: false, dailyBudgetUsd: 20, maxQaFailures: 3, allowedDomains: ["registry.npmjs.org", "github.com"] },
+    id: crypto.randomUUID().slice(0, 8), name, repoPath, defaultBranch, paused: false, createdAt: Date.now(),
+    settings: { autoMerge: false, dailyBudgetUsd: 25, maxQaFailures: 3, allowedDomains: ["registry.npmjs.org", "github.com"], readPaths: [], writePaths: [], copyPaths: [] },
   };
   companies.set(company.id, company);
   emit(company.id, { type: "company.updated", company });
@@ -114,13 +116,45 @@ function say(card: Card, message: Pick<Message, "from" | "to" | "kind" | "body">
 }
 
 function act(agent: Agent, state: Activity["state"], detail: string | null = null, card: Card | null = null, task: Task | null = null) {
+  const works = (s: Activity["state"]) => s !== "idle" && s !== "waiting";
+  if (works(state) !== works(agent.activity.state)) works(state) ? startTurn(agent, card, task) : endTurn(agent);
   agent.activity = { state, detail, cardId: card?.id ?? null, taskId: task?.id ?? null, since: Date.now() };
   emit(agent.companyId, { type: "agent.activity", agentId: agent.id, activity: agent.activity });
-  const running = [...agents.values()].filter((a) => a.activity.state !== "idle" && a.activity.state !== "waiting").length;
+  const running = [...agents.values()].filter((a) => works(a.activity.state)).length;
   if (running !== status.runningTurns) {
     status.runningTurns = running;
     sendStatus();
   }
+}
+
+function addTurn(agent: Agent, card: Card | null, task: Task | null, job: string, more: Partial<Turn> = {}) {
+  const turn: Turn = {
+    id: crypto.randomUUID(), companyId: agent.companyId, agentId: agent.id, cardId: card?.id ?? null, taskId: task?.id ?? null, job,
+    startedAt: Date.now(), endedAt: null, outcome: null, error: null, usage: null, ...more,
+  };
+  turns.set(turn.id, turn);
+  emit(agent.companyId, { type: "turn.updated", turn }, turn.startedAt);
+}
+
+const usage = (estimatedUsd: number) => ({ inputTokens: 4_000, outputTokens: 9_000, cacheReadTokens: 310_000, cacheWriteTokens: 42_000, estimatedUsd });
+
+function startTurn(agent: Agent, card: Card | null, task: Task | null) {
+  const job = {
+    pm: card?.column === "pm_review" ? "pm.review" : "pm.wrap_up",
+    architect: card?.column === "design" ? "architect.design" : "architect.sign_off",
+    senior_dev: "dev.work",
+    junior_dev: "dev.work",
+    qa: "qa.test",
+  }[agent.role];
+  addTurn(agent, card, task, job === "dev.work" && task?.qaFailures ? "dev.fix" : job);
+}
+
+function endTurn(agent: Agent) {
+  const turn = [...turns.values()].findLast((t) => t.agentId === agent.id && t.endedAt === null);
+  if (!turn) return;
+  const seconds = (Date.now() - turn.startedAt) / 1000;
+  Object.assign(turn, { endedAt: Date.now(), outcome: "completed", usage: usage(seconds * speed * 0.03) });
+  emit(agent.companyId, { type: "turn.updated", turn });
 }
 
 // ---- The script ------------------------------------------------------------
@@ -329,7 +363,49 @@ if (process.env.MOCK !== "empty") {
   addCard(garden.id, "Gentler colours in the evening", "The app is too bright at night. Make it easier on the eyes after sunset.");
   addCard(garden.id, "Let me undo deleting a plant", "I deleted my fern by accident. An undo for a few seconds would have saved it.");
   addCompany("Tiny Tools", "~/code/tiny-tools");
+  addBigCompany();
   setTimeout(() => runInbox(garden.id), 1500 / speed);
+}
+
+/** A finished card in a large workspace, and somebody busy enough to send an event every second. */
+function addBigCompany() {
+  const company = addCompany(BIG_NAME, BIG_PATH, "develop");
+  company.settings.copyPaths = ["target"];
+  const [pm, architect, senior, junior, qa] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent];
+  const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
+    column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, branch: "compainy/card-1", createdAt: minutesAgo(600),
+    needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
+  });
+  const done = (agent: Agent, task: Task | null, job: string, start: number, minutes: number, usd: number, more: Partial<Turn> = {}) =>
+    addTurn(agent, card, task, job, { startedAt: minutesAgo(start), endedAt: minutesAgo(start - minutes), outcome: "completed", usage: usage(usd), ...more });
+  done(pm, null, "pm.review", 595, 6, 0.41);
+  say(card, { from: pm.id, to: architect.id, kind: "handoff", body: BIG_REQUIREMENTS, bubble: "It's a long one. Tea first.", createdAt: minutesAgo(589) });
+  done(architect, null, "architect.design", 588, 14, 2.87);
+  say(card, { from: architect.id, to: pm.id, kind: "handoff", body: BIG_DESIGN, createdAt: minutesAgo(574) });
+  BIG_TASKS.forEach((title, i) => {
+    const dev = i % 3 === 2 ? junior : senior;
+    const start = 570 - i * 60;
+    const report = `**Passed.**\n\n${BIG_ACCEPTANCE.map((line) => `- [x] ${line}`).join("\n")}`;
+    const task: Task = {
+      id: crypto.randomUUID(), companyId: company.id, cardId: card.id, number: i + 1, title, acceptance: BIG_ACCEPTANCE, dependsOn: [], assigneeId: dev.id,
+      description: "Follow the design. Keep the public functions working for existing callers, and don't add a dependency without asking.\n\nStart with `crates/lanternfish_stream/src/streaming/tile_streamer.rs`.",
+      status: "merged", branch: `compainy/card-1-task-${i + 1}`, qaFailures: i === 3 ? 1 : 0, escalations: 0,
+      summary: "Done as designed. `cargo test --workspace --all-features` passes locally.", qaReport: report, createdAt: minutesAgo(574), updatedAt: minutesAgo(start - 50),
+    };
+    tasks.set(task.id, task);
+    emit(company.id, { type: "task.updated", task });
+    if (i === 1) done(dev, task, "dev.work", start, 11, 0.9, { outcome: "rate_limited" });
+    done(dev, task, "dev.work", start - 12, 18, 1.2 + i * 0.37);
+    if (i === 3) done(dev, task, "dev.fix", start - 32, 7, 0.66);
+    done(qa, task, "qa.test", start - 40, 9, 0.38, i === 5 ? { outcome: "error", error: "The connection to Claude was lost", usage: null } : {});
+    say(card, { from: dev.id, to: qa.id, taskId: task.id, kind: "handoff", body: task.summary!, createdAt: minutesAgo(start - 30) });
+    say(card, { from: qa.id, to: architect.id, taskId: task.id, kind: "report", body: report, createdAt: minutesAgo(start - 49) });
+  });
+  done(architect, null, "architect.sign_off", 60, 5, 1.1);
+  done(pm, null, "pm.wrap_up", 54, 3, 0.22);
+  spent.set(company.id, 21.4);
+  const next = addCard(company.id, "Remember the window's position", "", { column: "in_progress" });
+  setInterval(() => act(senior, "running", `Running cargo build --workspace, crate ${(Math.floor(Date.now() / 1000) % 13) + 1} of 13`, next), 1000).unref();
 }
 
 // ---- HTTP and WebSocket ----------------------------------------------------
@@ -352,16 +428,17 @@ async function api(request: Request, url: URL): Promise<unknown> {
         return { company, agents: of(agents, company), openCards: open.length, needsYou: open.filter((c) => c.needsYou).length, todayUsd: spent.get(company.id) ?? 0 };
       });
     case "POST companies": {
-      const { name, repoPath, createRepo } = await body<CreateCompanyRequest>();
+      const { name, repoPath, createRepo, defaultBranch } = await body<CreateCompanyRequest>();
       if (!/^(\/|~\/)/.test(repoPath)) throw new Refused("Give the whole path of the folder, starting with / or ~/.");
       if (!createRepo && /new|missing/.test(repoPath)) throw new Refused(`There's no folder at ${repoPath}. Check the path, or let compAIny create it.`);
-      return addCompany(name, repoPath);
+      if (defaultBranch === "nope") throw new Refused(`There's no branch called ${defaultBranch} in that repository.`);
+      return addCompany(name, repoPath, defaultBranch);
     }
     case "GET companies/:id": {
       const company = find(companies, id, "company");
       return {
         company, agents: of(agents, company), cards: of(cards, company), tasks: of(tasks, company), messages: of(messages, company).slice(-500),
-        turns: [], todayUsd: spent.get(company.id) ?? 0, lastSeq: events.length,
+        turns: of(turns, company).slice(-200), todayUsd: spent.get(company.id) ?? 0, lastSeq: events.length,
       } satisfies CompanySnapshot;
     }
     case "GET companies/:id/events": {
@@ -371,6 +448,8 @@ async function api(request: Request, url: URL): Promise<unknown> {
     case "PATCH companies/:id": {
       const company = find(companies, id, "company");
       const { settings, ...rest } = await body<UpdateCompanyRequest>();
+      if (rest.defaultBranch && of(cards, company).some((c) => !["inbox", "done", "cancelled"].includes(c.column)))
+        throw new Refused(`Cards are in progress, so the branch has to stay ${company.defaultBranch} for now. Finish or cancel them first. Nothing was changed.`, 409);
       Object.assign(company, rest, { settings: { ...company.settings, ...settings } });
       emit(company.id, { type: "company.updated", company });
       return company;
@@ -431,8 +510,11 @@ async function api(request: Request, url: URL): Promise<unknown> {
       for (const agent of of(agents, find(companies, card.companyId, "company"))) if (agent.activity.cardId === card.id) act(agent, "idle");
       return card;
     }
-    case "GET cards/:id/diff":
-      return { patch: find(cards, id, "card").branch ? PATCH : "", truncated: false } satisfies CardDiff;
+    case "GET cards/:id/diff": {
+      const card = find(cards, id, "card");
+      const patch = card.title === BIG_TITLE ? BIG_PATCH : card.branch ? PATCH : "";
+      return { patch, truncated: false } satisfies CardDiff;
+    }
     default:
       throw new Refused("There's nothing here.", 404);
   }
