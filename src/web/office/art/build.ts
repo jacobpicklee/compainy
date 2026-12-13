@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const UNUSED = /^(lobster|christmas_tree_short|meeting_screen|exit_sign|standing_desk|token_sheet|meeting_chair|desk_chair_|poinsettia)/;
+const UNUSED = /^(lobster|christmas_tree|presents|meeting_screen|exit_sign|standing_desk|token_sheet|meeting_chair|desk_chair_|poinsettia)/;
 /** The longest run that one character can say. See `runs` and art.ts. */
 const LONGEST = 90;
 

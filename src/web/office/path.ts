@@ -48,6 +48,25 @@ export class Floor {
     return this.middle(cells[Math.min(cells.length - 1, Math.floor(share * cells.length))]!);
   }
 
+  /** Whether somebody can walk between all these places. */
+  joins(points: Point[]): boolean {
+    const goals = new Set(points.map((p) => this.cellAt(this.nearest(p))));
+    const [start] = goals;
+    if (start === undefined) return true;
+    const seen = new Uint8Array(this.free.length);
+    seen[start] = 1;
+    for (const open = [start]; open.length && goals.size; ) {
+      const at = open.pop()!;
+      goals.delete(at);
+      for (const next of [at % this.columns ? at - 1 : at, (at + 1) % this.columns ? at + 1 : at, at - this.columns, at + this.columns]) {
+        if (!this.free[next] || seen[next]) continue;
+        seen[next] = 1;
+        open.push(next);
+      }
+    }
+    return goals.size === 0;
+  }
+
   /** Corners to walk through, ending at `to`. Straight there when there's no way around. */
   path(from: Point, to: Point): Point[] {
     const start = this.cellAt(this.nearest(from)), goal = this.cellAt(this.nearest(to));

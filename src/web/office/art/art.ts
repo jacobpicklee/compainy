@@ -1,5 +1,6 @@
 // The office's drawings, as canvases of one pixel per pixel. art.json is made by build.ts.
-import { shade } from "../colour.ts";
+import { follow, shade } from "../colour.ts";
+import type { Drawing } from "../props.ts";
 import data from "./art.json";
 
 type SpriteName = keyof typeof data.sprites;
@@ -67,12 +68,52 @@ export function picture(name: SpriteName, frame = 0, paint = NO_PAINT): Picture 
   return canvas;
 }
 
+const pages = new WeakMap<Drawing, Picture[]>();
+
+/** One frame of a drawing that came with a theme, or of our own Christmas decorations. */
+export function drawn(drawing: Drawing, frame = 0): Picture {
+  let frames = pages.get(drawing);
+  if (!frames) {
+    frames = drawing.frames.map((rows) => {
+      const [canvas, pen] = blank(Math.max(1, drawing.w), Math.max(1, drawing.h));
+      rows.forEach((row, y) => {
+        for (let x = 0; x < row.length; x++) {
+          const colour = row[x] === "." ? undefined : drawing.palette[row[x]!];
+          if (!colour) continue;
+          pen.fillStyle = colour;
+          pen.fillRect(x, y, 1, 1);
+        }
+      });
+      return canvas;
+    });
+    pages.set(drawing, frames);
+  }
+  return frames[frame % frames.length]!;
+}
+
+const repaints = new Map<string, Paint>();
+
+/** Paints wood, cloth or fur in another colour, and keeps the difference between its shades. `keys` starts with the main one. */
+export function repaint(keys: string, colour: string): Paint {
+  const name = keys + colour;
+  let paint = repaints.get(name);
+  if (!paint) repaints.set(name, (paint = Object.fromEntries([...keys].map((key) => [key, follow(colour, palette[keys[0]!]!, palette[key]!)]))));
+  return paint;
+}
+
 // ---- People ----------------------------------------------------------------
 
 export interface Look {
   hair: "bun" | "crop" | "curls" | "long" | "messy" | "mop" | "ponytail" | "shaggy" | "side_part";
   /** Shirt, hair, skin and trousers. */
   paint: Paint;
+  wears?: Outfit;
+}
+/** What somebody has on over everything else, such as a hat. Drawn around the middle of the head. */
+export interface Outfit {
+  name: string;
+  hat?: Drawing;
+  scarf?: Drawing;
 }
 
 /** A person and the line around them. Put `x`, `y` where the middle of their feet should be. */
@@ -104,7 +145,7 @@ function outline(pen: CanvasRenderingContext2D, w: number, h: number) {
 export function person(look: Look, pose: Pose, frame = 0): Figure {
   const { w, h, marks, frames } = sprites[pose];
   frame %= frames.length;
-  const key = `${pose} ${frame} ${look.hair} ${Object.values(look.paint).join()}`;
+  const key = `${pose} ${frame} ${look.hair} ${Object.values(look.paint).join()} ${look.wears?.name ?? ""}`;
   let figure = figures.get(key);
   if (!figure) {
     const [view, points] = Object.entries(marks!)[0]!;
@@ -118,6 +159,13 @@ export function person(look: Look, pose: Pose, frame = 0): Figure {
     hair("behind");
     pen.drawImage(picture(pose, frame, look.paint), 1, top);
     hair("over");
+    const { hat, scarf } = look.wears ?? {};
+    if (scarf && view !== "crown") pen.drawImage(drawn(scarf), 1 + headX - Math.ceil(scarf.w / 2), 31);
+    if (hat) {
+      // It goes over any hairstyle, so nothing sticks out on top.
+      pen.clearRect(0, 0, canvas.width, 18);
+      pen.drawImage(drawn(hat), 1 + headX - 13, 8);
+    }
     outline(pen, canvas.width, canvas.height);
     figures.set(key, (figure = { picture: canvas, x: canvas.width / 2, y: top + h }));
   }

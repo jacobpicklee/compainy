@@ -8,7 +8,10 @@ export interface Ask { who: Role; kind: "question" | "approval"; card: number; t
 export interface News { at: number; text: string }
 export interface Beat { do: Partial<Record<Role, [ActivityState, string]>>; say?: [from: Role, to: Role, text: string] }
 export interface Co {
-  id: string; name: string; folder: string; paused: boolean; used: number; limit: number;
+  id: string; name: string; folder: string;
+  /** One of the themes in ../themes.ts. */
+  theme?: string;
+  paused: boolean; used: number; limit: number;
   team: Person[]; notes: Note[]; asks: Ask[]; later: { ask: Ask; note?: Partial<Note> }[]; news: News[];
   beats: Beat[]; beat: number; handoff: { id: number; from: Role; to: Role; text: string } | null; saying: { id: number; who: Role; text: string } | null;
 }
@@ -25,7 +28,7 @@ const minutes = (n: number) => Date.now() - n * 60_000;
 const blankCo = { paused: false, limit: 25, beat: 0, handoff: null, saying: null, asks: [], later: [], beats: [] };
 
 const GARDEN: Co = {
-  ...blankCo, id: "garden", name: "Pocket Garden", folder: "~/Code/pocket-garden", used: 6.4,
+  ...blankCo, id: "garden", theme: "greenhouse", name: "Pocket Garden", folder: "~/Code/pocket-garden", used: 6.4,
   team: [
     person("pm", "Mabel", 0, "waiting", "Has something for you to look at"),
     person("architect", "Anselm", 1, "waiting", "Waiting for your answer"),
@@ -98,7 +101,7 @@ const TOOLS: Co = {
 };
 
 const MARKET: Co = {
-  ...blankCo, id: "market", name: "Night Market", folder: "~/Code/night-market", used: 11.8,
+  ...blankCo, id: "market", theme: "market", name: "Night Market", folder: "~/Code/night-market", used: 11.8,
   team: [
     person("pm", "Wren", 17, "talking", "Talking to Cato"),
     person("architect", "Cato", 20, "reading", "Reading the requirements"),
@@ -120,6 +123,33 @@ const MARKET: Co = {
     { do: { senior_dev: ["typing", "Turning the code around"], qa: ["idle", "Having a break"] } },
     { do: { senior_dev: ["running", "Running the tests"], architect: ["typing", "Writing the plan"] } },
     { do: { senior_dev: ["talking", "Talking to Maud"], qa: ["running", "Walking through the checkout"] }, say: ["senior_dev", "qa", "Right way up. Promise."] },
+  ],
+};
+
+const GUILD: Co = {
+  ...blankCo, id: "guild", theme: "guild", name: "Idle Guild", folder: "~/Code/idle-guild", used: 9.2,
+  team: [
+    person("pm", "Saffron", 6),
+    person("architect", "Corvin", 13, "thinking", "Planning the auction house"),
+    person("senior_dev", "Hazel", 18, "typing", "Building loot drops"),
+    person("junior_dev", "Tam", 27, "waiting", "Waiting for your answer"),
+    person("qa", "Briar", 12, "running", "Letting a bowman hunt all night"),
+  ],
+  notes: [
+    { n: 6, title: "Pets for warriors", column: "inbox", colour: LILAC, want: "A little companion that picks up coins.", said: [] },
+    { n: 5, title: "Auction house", column: "design", colour: BLUE, want: "Characters sell what they don't need.", plan: ["A stall per character", "Bids that run on their own", "A letter when something sells"], said: [] },
+    { n: 4, title: "Restock potions", column: "in_progress", colour: PINK, want: "They should buy potions before they run out.", plan: ["Count what's left", "Walk to town", "Buy as much as fits"], said: [] },
+    { n: 3, title: "Loot drops", column: "qa", colour: YELLOW, want: "Monsters drop coins and sometimes something rare.", plan: ["A table per monster"], said: [] },
+    { n: 2, title: "A bowman's journal", column: "done", colour: GREEN, want: "I want to read what they did today.", result: ["Every character writes a short journal."], said: [] },
+    { n: 1, title: "Hunt in the fields", column: "done", colour: PEACH, want: "They hunt on their own.", result: ["Warriors and bowmen hunt around the clock."], said: [] },
+  ],
+  asks: [{ who: "junior_dev", kind: "question", card: 4, text: "When a warrior has no coins left for potions, should they borrow from the guild or go hunting without?", choices: ["Borrow from the guild", "Hunt without"] }],
+  news: [{ at: minutes(6), text: "Hazel handed in “Loot drops”." }, { at: minutes(48), text: "“A bowman's journal” is finished and merged." }],
+  beats: [
+    { do: { architect: ["typing", "Writing the plan"], senior_dev: ["running", "Running the tests"] } },
+    { do: { senior_dev: ["talking", "Talking to Briar"], qa: ["reading", "Reading Hazel's work"] }, say: ["senior_dev", "qa", "One coin in a thousand is a lucky one."] },
+    { do: { qa: ["running", "Hunting for the lucky coin"], senior_dev: ["idle", "Having a break"], architect: ["thinking", "Planning the auction house"] } },
+    { do: { senior_dev: ["typing", "Building loot drops"] } },
   ],
 };
 
@@ -210,9 +240,9 @@ function reduce(all: Co[], action: Action): Co[] {
 }
 
 export function useCompanies() {
-  const [all, act] = useReducer(reduce, [GARDEN, TOOLS, MARKET]);
+  const [all, act] = useReducer(reduce, [GUILD, GARDEN, TOOLS, MARKET]);
   useEffect(() => {
-    const timers = [GARDEN, TOOLS, MARKET].flatMap(({ id }, i) => [
+    const timers = [GUILD, GARDEN, TOOLS, MARKET].flatMap(({ id }, i) => [
       setInterval(() => act({ do: "beat", id }), 8000 + i * 1300),
       setInterval(() => act({ do: "next", id }), 45_000),
     ]);

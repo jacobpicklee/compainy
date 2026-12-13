@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { ActivityState, Role } from "../../shared/types.ts";
 import type { Look } from "./art/art.ts";
 import { arrange, scaleFor, type Box, type Use } from "./layout.ts";
+import { petsOf } from "./looks.ts";
 import { RoomPainter, type RoomView } from "./paint.ts";
 import { useFrames, useSize, useStill } from "./stage.ts";
 import { World } from "./world.ts";
@@ -44,10 +45,12 @@ export interface RoomProps extends Pick<RoomView, "lights" | "notes" | "papers" 
   onPerson(id: string): void;
 }
 
-const PETS = ["cat", "dog"] as const;
+/** Where a name has room next to the edge of the window. */
+const sideOf = ({ x, w }: Box, room: number) => (x + w / 2 < room * 0.3 ? "left" : x + w / 2 > room * 0.7 ? "right" : undefined);
 
 export function Room(props: RoomProps) {
-  const { team, labels, focus, christmas } = props;
+  const { team, labels, focus, christmas, theme } = props;
+  const pets = petsOf(theme);
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useSize(box);
@@ -60,14 +63,14 @@ export function Room(props: RoomProps) {
   const moving = useRef(new Map<string, HTMLElement>());
 
   const scale = size ? scaleFor(size.width, size.height, devicePixelRatio) : 1;
-  const layout = useMemo(() => (size ? arrange(Math.ceil(size.width / scale), Math.ceil(size.height / scale), christmas) : null), [size, scale, christmas]);
+  const layout = useMemo(() => (size ? arrange(Math.ceil(size.width / scale), Math.ceil(size.height / scale), christmas, theme) : null), [size, scale, christmas, theme]);
   if (layout && !world.current) {
     world.current = new World(layout, performance.now(), still);
     for (const { id, role, state, asking } of team) world.current.add(id, role, state, asking);
-    for (const kind of PETS) world.current.addPet(kind);
   }
 
   useEffect(() => void (layout && world.current!.setLayout(layout)), [layout]);
+  useEffect(() => void world.current?.setPets(pets.map(({ kind }) => kind)), [pets, layout === null]);
   useEffect(() => {
     for (const { id, state, asking } of team) world.current?.set(id, state, asking);
   }, [team]);
@@ -143,8 +146,15 @@ export function Room(props: RoomProps) {
         {places.map(([use, place]) => (
           <button key={use} type="button" className="hotspot" data-use={use} style={at(place)} aria-label={labels[use]} {...look(use)} onClick={() => props.onUse(use)} />
         ))}
-        {layout && PETS.map((kind, i) => (
-          <button key={kind} ref={held(`pet-${i}`)} type="button" className="hotspot" style={{ width: 30 * scale, height: 24 * scale }} aria-label={`Pet the ${kind}`} {...look(`pet-${i}`)} onClick={() => world.current?.pet(i)} />
+        {layout?.props.map(({ prop, ...place }, i) => (
+          <div key={i} role="img" className="hotspot ornament" style={at(place)} aria-label={prop.name} onPointerEnter={() => setHover(`prop-${i}`)} onPointerLeave={() => setHover((now) => (now === `prop-${i}` ? null : now))}>
+            {hover === `prop-${i}` && <span className="name" data-side={sideOf(place, layout.w)} data-below={place.y < 14 || undefined}>{prop.name}</span>}
+          </div>
+        ))}
+        {layout && pets.map(({ kind, name }, i) => (
+          <button key={i} ref={held(`pet-${i}`)} type="button" className="hotspot" style={{ width: 30 * scale, height: 24 * scale }} aria-label={`Pet ${name ?? `the ${kind}`}`} {...look(`pet-${i}`)} onClick={() => world.current?.pet(i)}>
+            {name && hover === `pet-${i}` && <span className="name">{name}</span>}
+          </button>
         ))}
         {layout && team.map(({ id, name, about }) => (
           <button key={id} ref={held(id)} type="button" className="hotspot person" data-person={id} style={{ width: 26 * scale, height: 50 * scale }} aria-label={about} {...look(id)} onClick={() => props.onPerson(id)}>

@@ -1,6 +1,8 @@
 // What each person looks like. Their shirt says what they do, and the rest is their own.
+import type { OfficeTheme } from "../../shared/theme.ts";
 import type { Role } from "../../shared/types.ts";
-import type { Look } from "./art/art.ts";
+import { repaint, type Look, type Paint } from "./art/art.ts";
+import { lightness, mix, shade, tame } from "./colour.ts";
 
 const HAIRSTYLES: Look["hair"][] = ["bun", "long", "side_part", "crop", "curls", "shaggy", "messy", "mop", "ponytail"];
 const HAIR = ["#8a3b1c", "#2b2730", "#1d120c", "#c8642e", "#a8a8b0", "#c7a34a", "#5b3a29", "#523210"];
@@ -23,4 +25,68 @@ export function lookOf({ role, spriteSeed }: { role: Role; spriteSeed: number })
     hair: HAIRSTYLES[(place * 2 + (seed % 2)) % HAIRSTYLES.length]!,
     paint: { B: shirt, H: HAIR[(place + (seed >> 1)) % HAIR.length]!, S: SKIN[(place + (seed >> 2)) % SKIN.length]!, P: trousers },
   };
+}
+
+// ---- The office ------------------------------------------------------------
+
+/** A theme's colours, made fit for walls and furniture: people have to stand out, whatever somebody thought of. */
+export interface Style {
+  wall: OfficeTheme["wall"];
+  floor: OfficeTheme["floor"];
+  outside: OfficeTheme["outside"];
+  wallColour: string;
+  floorColour: string;
+  rug: string;
+  rugEdge: string;
+  wood: string;
+  sign: string;
+  /** For everything made of wood, and for couches. */
+  woodPaint?: Paint;
+  clothPaint?: Paint;
+  /** For what's drawn in the theme's own colour at Christmas. */
+  accent: string;
+}
+
+export const PLAIN: Style = {
+  wall: "plain", floor: "planks", outside: "city",
+  wallColour: "#35354c", floorColour: "#a2734c", rug: "#7c2a35", rugEdge: "#c8a04c", wood: "#8b5a2b", sign: "#ffd98a", accent: "#ffd24a",
+};
+
+const styles = new WeakMap<OfficeTheme, Style>();
+export function styleOf(theme: OfficeTheme | null): Style {
+  if (!theme) return PLAIN;
+  let style = styles.get(theme);
+  if (!style) {
+    const { colours, wall, floor, outside } = theme;
+    const wood = tame(colours.wood, 0.36, 0.78, 0.14);
+    const wallColour = tame(colours.wall, 0.3, 0.9, 0.11);
+    let floorColour = tame(colours.floor, 0.42, 0.8, 0.1);
+    // A floor that looks like the wall makes the room flat.
+    if (Math.abs(lightness(floorColour) - lightness(wallColour)) < 0.07) floorColour = shade(floorColour, lightness(floorColour) > 0.6 ? -1.2 : 1.2);
+    const sign = tame(colours.sign, 0.74, 0.95, 0.17);
+    styles.set(theme, (style = {
+      wall, floor, outside, wallColour, floorColour, wood, sign,
+      rug: tame(colours.rug, 0.3, 0.8, 0.15), rugEdge: tame(colours.rugEdge, 0.35, 0.93, 0.17),
+      woodPaint: repaint("DdOσωψ", wood), clothPaint: repaint("CGΛΩ", tame(colours.cloth, 0.36, 0.82, 0.14)), accent: mix(sign, "#ffffff", 0.1),
+    }));
+  }
+  return style;
+}
+
+const WOODEN = new Set(["desk", "desk_north", "bookshelf", "pantry", "pantry_small", "meeting_table", "side_table", "fish_tank"]);
+export const paintFor = (art: string, { woodPaint, clothPaint }: Style): Paint | undefined => (WOODEN.has(art) ? woodPaint : art.startsWith("meeting_sofa") ? clothPaint : undefined);
+
+/** The animals of an office without a theme. */
+const PETS: { kind: "cat" | "dog"; name: string | null; coat: string | null }[] = [{ kind: "cat", name: null, coat: null }, { kind: "dog", name: null, coat: null }];
+export const petsOf = (theme: OfficeTheme | null) => theme?.pets ?? PETS;
+
+const coats = new Map<string, Paint>();
+export function coatOf(kind: "cat" | "dog", coat: string | null): Paint | undefined {
+  if (!coat) return undefined;
+  let paint = coats.get(kind + coat);
+  if (!paint) {
+    const fur = tame(coat, 0.36, 0.92, 0.15);
+    coats.set(kind + coat, (paint = kind === "cat" ? { t: fur, u: shade(fur, -5) } : { x: fur, z: shade(fur, -4) }));
+  }
+  return paint;
 }
