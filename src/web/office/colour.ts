@@ -45,3 +45,19 @@ export function mix(from: string, to: string, share: number): string {
   const [a, b] = [toLab(from), toLab(to)];
   return fromLab(a.map((value, i) => value + (b[i]! - value) * share) as Lab);
 }
+
+/** How light a colour looks, from 0 to 1. */
+export const lightness = (hex: string) => toLab(hex)[0];
+
+/** Makes a colour that somebody else picked fit for a large surface: not too dark, light or bright. */
+export function tame(hex: string, darkest: number, lightest: number, brightest = 0.13): string {
+  const [l, a, b] = toLab(hex);
+  const share = Math.min(1, brightest / Math.max(Math.hypot(a, b), 0.0001));
+  return fromLab([Math.min(lightest, Math.max(darkest, l)), a * share, b * share]);
+}
+
+/** As far from `base` as `other` is from `from`. */
+export function follow(base: string, from: string, other: string): string {
+  const [x, y, z] = [toLab(base), toLab(from), toLab(other)];
+  return fromLab([Math.min(0.97, Math.max(0.12, x[0] + z[0] - y[0])), x[1] + (z[1] - y[1]) * 0.6, x[2] + (z[2] - y[2]) * 0.6]);
+}

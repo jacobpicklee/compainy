@@ -50,7 +50,10 @@ export interface OfficeTheme {
   pets: { kind: "cat" | "dog"; name: string; coat: Colour }[];
   /** Three to eight, of which at least one for the wall and one for the floor. */
   props: OfficeProp[];
-  /** Up to four more that are only there at Christmas, next to the tree and the lights every office gets. */
+  /**
+   * Up to four more that are only there at Christmas, next to the tree and the lights every office gets.
+   * One with the same name and place as one of the others is that thing dressed up, and replaces it.
+   */
   christmas: OfficeProp[];
 }
 

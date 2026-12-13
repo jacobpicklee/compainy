@@ -1,8 +1,11 @@
 // Where everything in the office is, in the art's own pixels. The room always fills
 // the window: there's a wide one for computers and a tall one for phones, and both
 // stretch to the size they get. The viewer sits at their own desk, at the front.
+import type { OfficeTheme } from "../../shared/theme.ts";
 import type { Role } from "../../shared/types.ts";
 import type { Pose } from "./art/art.ts";
+import { fits, footprint, hang, onDesks, stand as standing, type Placed, type Room as Space, type Stretch } from "./place.ts";
+import { propsOf } from "./props.ts";
 
 export interface Point {
   x: number;
@@ -63,6 +66,8 @@ export interface Layout {
   clock: Box;
   /** Where the floor isn't free. */
   blocked: Box[];
+  /** What the company's theme brought. */
+  props: Placed[];
 }
 
 const stand = (id: string, x: number, y: number, pose: Pose = "standing"): Spot => ({ id, walk: { x, y }, at: { x, y }, z: y, pose });
@@ -85,7 +90,7 @@ function desk(id: string, x: number, y: number, facing: Desk["facing"]): Desk {
 const SIZES = {
   pantry: [128, 40], pantry_small: [80, 32], water_cooler: [16, 36], bookshelf: [32, 48], whiteboard: [56, 44], filing_cabinet: [16, 24],
   meeting_sofa: [80, 28], meeting_sofa_north: [80, 28], meeting_table: [44, 20], plant: [24, 28], plant_tall: [24, 40], plant_flower: [24, 24],
-  christmas_tree: [24, 40], presents: [20, 16], fish_tank: [56, 44], coat_rack: [20, 48], printer: [28, 32], vending_machine: [28, 52], floor_lamp: [16, 48],
+  tree: [39, 64], presents: [37, 19], cane: [13, 30], fish_tank: [56, 44], coat_rack: [20, 48], printer: [28, 32], vending_machine: [28, 52], floor_lamp: [16, 48],
 } as const;
 
 /** Furniture so far, and the floor it takes up. */
@@ -134,13 +139,55 @@ function windows(from: number, to: number, floor: number): Box[] {
 const deskFloor = ({ x, y, facing }: Pick<Desk, "x" | "y" | "facing">): Box =>
   facing === "south" ? { x, y: y + 14, w: 56, h: 22 } : { x, y: y + 20, w: 56, h: 24 };
 
-function finish(room: Room, rest: Omit<Layout, "things" | "rugs" | "blocked">): Layout {
-  const { tray } = rest.owner;
-  return {
-    ...room, ...rest,
-    blocked: [...room.blocked, ...Object.values(rest.desks).map(deskFloor), deskFloor({ ...rest.owner, facing: "north" }), { x: tray.x, y: tray.y + 12, w: tray.w, h: tray.h - 12 }],
-  };
+/** Furniture that only fills a corner: drawing, left, base, and how deep it is. */
+type Filler = [art: keyof typeof SIZES, x: number, base: number, deep: number];
+
+interface Style {
+  theme: OfficeTheme | null;
+  christmas: boolean;
 }
+type Plan = Omit<Layout, "things" | "rugs" | "blocked" | "props" | "windows"> & { fillers: Filler[]; tree: [x: number, base: number]; view: Stretch; walls: Stretch[] };
+
+function finish(it: Room, { fillers, tree, view, walls, ...rest }: Plan, { theme, christmas }: Style): Layout {
+  const { w, h, floor, desks, owner } = rest;
+  const { tray } = owner;
+  const furniture = { things: it.things, rugs: it.rugs };
+  const blocked = [...Object.values(desks).map(deskFloor), deskFloor({ ...owner, facing: "north" }), { x: tray.x, y: tray.y + 12, w: tray.w, h: tray.h - 12 }];
+  if (christmas) {
+    it.put("tree", ...tree, 8);
+    it.put("presents", tree[0] < 20 ? tree[0] + 22 : tree[0] - 30, tree[1] + 4, 6);
+  }
+  if (!theme) {
+    for (const filler of fillers) it.put(...filler);
+    return { ...furniture, ...rest, windows: windows(view.from, view.to, floor), props: [], blocked: [...it.blocked, ...blocked] };
+  }
+  const props = propsOf(theme, christmas);
+  const at = (place: Placed["prop"]["place"]) => props.filter((prop) => prop.place === place);
+  const wall = hang(walls, at("wall"), floor, christmas ? 13 : 8, [rest.lift, rest.lights, ...it.things.filter(({ z }) => z < floor + 20)]);
+  const space: Space = {
+    w, h, floor, owner,
+    blocked: [...it.blocked, ...blocked],
+    solid: [
+      ...it.things, rest.board, rest.lift, rest.lights, tray, { x: owner.x, y: owner.y - 2, w: 56, h: 62 },
+      ...Object.values(desks).map(({ x, y, facing }) => (facing === "south" ? { x, y: y - 30, w: 56, h: 68 } : { x, y: y - 2, w: 56, h: 64 })),
+    ],
+    spots: [...Object.values(desks).flatMap(({ seat, visit }) => [seat, visit]), ...owner.visits, rest.whiteboard, ...rest.breaks],
+  };
+  const floorProps = standing(space, at("floor"));
+  for (const filler of christmas ? [...fillers, ...canes(w, h)] : fillers) {
+    const [art, x, base, deep] = filler;
+    const [wide, high] = SIZES[art];
+    const box = { x, y: base - high, w: wide, h: high };
+    if (!fits(space, box)) continue;
+    it.put(art, x, base, deep);
+    space.solid.push(box);
+    space.blocked.push(footprint(box));
+  }
+  return { ...furniture, ...rest, windows: wall.windows, props: [...wall.placed, ...floorProps, ...onDesks(desks, at("desk"))], blocked: space.blocked };
+}
+
+/** Candy canes, where there's still a corner for them. */
+const canes = (w: number, h: number): Filler[] => [["cane", w - 18, h - 8, 4], ["cane", 5, h - 8, 4]];
 
 export const WIDE = { w: 470, h: 290 };
 export const TALL = { w: 250, h: 470 };
@@ -158,11 +205,12 @@ export function crisp(scale: number, density: number): number {
 /** The size of one of the art's pixels that fills a window best, in CSS pixels. */
 export const scaleFor = (width: number, height: number, density: number) => crisp(fit(width, height, isWide(width, height) ? WIDE : TALL), density);
 
-export function arrange(width: number, height: number, christmas = false): Layout {
-  return isWide(width, height) ? wide(Math.max(WIDE.w, width), Math.max(WIDE.h, height), christmas) : tall(Math.max(TALL.w, width), Math.max(TALL.h, height), christmas);
+export function arrange(width: number, height: number, christmas = false, theme: OfficeTheme | null = null): Layout {
+  const style = { christmas, theme };
+  return isWide(width, height) ? wide(Math.max(WIDE.w, width), Math.max(WIDE.h, height), style) : tall(Math.max(TALL.w, width), Math.max(TALL.h, height), style);
 }
 
-function wide(w: number, h: number, christmas: boolean): Layout {
+function wide(w: number, h: number, style: Style): Layout {
   const it = room(), { put, rugs } = it;
   const spare = h - WIDE.h;
   const floor = Math.round(92 + spare * 0.22);
@@ -194,19 +242,17 @@ function wide(w: number, h: number, christmas: boolean): Layout {
   };
   const yours = owner(Math.min(column(2) - 12, w - 100), front + 10);
   rugs.push({ x: yours.x - 46, y: yours.y + 20, w: 112, h: Math.min(48, h - yours.y - 22) });
-  put(christmas ? "christmas_tree" : "plant_tall", w - 28, floor + 52, 8);
-  if (christmas) put("presents", w - 46, floor + 56, 6);
-  put("plant_flower", 2, floor + 42, 8);
-  put("filing_cabinet", 8, h - 14, 8);
-  put("printer", 28, h - 12, 10);
-  put("plant_tall", 60, h - 12, 8);
-  if (pitch > 130) put("fish_tank", column(1) + 72, back + 34, 14);
+  const fillers: Filler[] = [["plant_tall", w - 28, floor + 52, 8], ["plant_flower", 2, floor + 42, 8], ["filing_cabinet", 8, h - 14, 8], ["printer", 28, h - 12, 10]];
+  if (!style.christmas) fillers.push(["plant_tall", 60, h - 12, 8]);
+  if (pitch > 130) fillers.push(["fish_tank", column(1) + 72, back + 34, 14]);
 
   return finish(it, {
-    w, h, floor, lift, lights, board, desks, owner: yours,
-    windows: windows(10, lift.x - 16, floor),
+    w, h, floor, lift, lights, board, desks, owner: yours, fillers,
+    tree: [88, h - 10],
+    view: { from: 10, to: lift.x - 16, windows: true },
+    walls: [{ from: 6, to: board.x - 6, windows: true }, { from: board.x + board.w + 6, to: lift.x - 14, windows: true }, { from: lift.x - 8, to: w - 36, windows: false }],
     whiteboard: stand("whiteboard", lift.x - 88, floor + 22, "walking_back"),
-    clock: { x: w - 58, y: 6, w: 28, h: 28 },
+    clock: { x: style.theme ? w - 33 : w - 58, y: 6, w: 28, h: 28 },
     breaks: [
       ...couches,
       stand("coffee-1", big ? 62 : 36, floor + 24, "holding_coffee"),
@@ -214,10 +260,10 @@ function wide(w: number, h: number, christmas: boolean): Layout {
       stand("cooler", kitchen + 6, floor + 24, "walking_back"),
       stand("window", from + 8, floor + 12, "walking_back"),
     ],
-  });
+  }, style);
 }
 
-function tall(w: number, h: number, christmas: boolean): Layout {
+function tall(w: number, h: number, style: Style): Layout {
   const it = room(), { put, rugs } = it;
   const spare = h - TALL.h;
   const floor = Math.round(92 + spare * 0.12);
@@ -226,8 +272,9 @@ function tall(w: number, h: number, christmas: boolean): Layout {
   put("pantry_small", 4, floor + 10, 12);
   const lift = { x: w - 68, y: floor - 53, w: 64, h: 56 };
   const lights = { x: lift.x - 12, y: floor - 36, w: 8, h: 12 };
-  const boardW = Math.min(118, lift.x - 26);
-  const board = { x: Math.round((lift.x - 16 - boardW) / 2 + 4), y: 8, w: boardW, h: 46 };
+  // With a theme it makes room for a window and something on the wall.
+  const boardW = Math.min(style.theme ? 110 : 118, lift.x - 26);
+  const board = { x: style.theme ? 7 : Math.round((lift.x - 16 - boardW) / 2 + 4), y: 8, w: boardW, h: Math.min(46, floor - 52) };
   put("bookshelf", 88, floor + 10, 12, "shelf");
 
   const first = Math.round(floor + 46 + spare * 0.15), second = Math.round(first + 66 + spare * 0.2), third = Math.round(second + 88 + spare * 0.25);
@@ -242,13 +289,15 @@ function tall(w: number, h: number, christmas: boolean): Layout {
   const yours = owner(Math.round(w / 2) - 22, h - 60);
   rugs.push({ x: yours.x - 48, y: yours.y + 20, w: 114, h: 38 });
   put("whiteboard", w - 58, h - 10, 10, "whiteboard");
-  put(christmas ? "christmas_tree" : "plant_tall", 2, h - 8, 8);
 
   return finish(it, {
     w, h, floor, lift, lights, board, desks, owner: yours,
-    windows: windows(8, lift.x - 14, floor),
+    fillers: style.christmas ? [] : [["plant_tall", 2, h - 8, 8]],
+    tree: [0, h - 8],
+    view: { from: 8, to: lift.x - 14, windows: true },
+    walls: [{ from: board.x + board.w + 6, to: lift.x - 8, windows: true }, { from: lift.x - 4, to: w - 34, windows: false }],
     whiteboard: stand("whiteboard", w - 66, h - 14, "walking_back"),
-    clock: { x: w - 50, y: 6, w: 28, h: 28 },
+    clock: { x: style.theme ? w - 32 : w - 50, y: 6, w: 28, h: 28 },
     breaks: [...couches, stand("coffee-1", 34, floor + 24, "holding_coffee"), stand("coffee-2", 66, floor + 27, "holding_coffee"), stand("window", 134, floor + 14, "walking_back")],
-  });
+  }, style);
 }

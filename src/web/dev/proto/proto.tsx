@@ -1,12 +1,14 @@
 // A clickable try-out of the building: sample companies, the real office.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { isChristmas, type ChristmasSetting, type OfficeTheme } from "../../../shared/theme.ts";
 import type { Column, Role } from "../../../shared/types.ts";
 import { person as figureOf, type Look } from "../../office/art/art.ts";
 import { Building } from "../../office/building.tsx";
 import type { Use } from "../../office/layout.ts";
 import { lookOf } from "../../office/looks.ts";
 import { Room, type Teammate } from "../../office/room.tsx";
+import { THEMES } from "../themes.ts";
 import { useCompanies, isAsking, type Action, type Co, type Note, type Person } from "./sample.ts";
 
 const ROLE: Record<Role, string> = { pm: "Project Manager", architect: "Architect", senior_dev: "Senior Developer", junior_dev: "Junior Developer", qa: "QA" };
@@ -21,7 +23,14 @@ const look = ({ role, seed }: Person) => {
 type Place = "street" | string;
 type Near = { what: Use | "card" | "person" | "lease"; id?: string; n?: number } | null;
 
+// ?at=guild&skip=8&christmas=off, and to try something out: &hour=21.5&theme=greenhouse&outside=space
 const params = new URLSearchParams(location.search);
+const themeOf = (co: Co): OfficeTheme | null => {
+  const theme = THEMES[params.get("theme") ?? co.theme ?? ""] ?? null;
+  const outside = params.get("outside") as OfficeTheme["outside"] | null;
+  return theme && outside ? (outdoors[co.id] ??= { ...theme, outside }) : theme;
+};
+const outdoors: Record<string, OfficeTheme> = {};
 
 function App() {
   const [all, act] = useCompanies();
@@ -32,8 +41,8 @@ function App() {
   const [skip, setSkip] = useState(Number(params.get("skip") ?? 0));
   const [party, setParty] = useState(0);
   const now = new Date(useMinute());
-  const hour = (now.getHours() + now.getMinutes() / 60 + skip) % 24;
-  const snow = now.getMonth() === 11;
+  const hour = (Number(params.get("hour") ?? now.getHours() + now.getMinutes() / 60) + skip) % 24;
+  const christmas = isChristmas((params.get("christmas") ?? "auto") as ChristmasSetting, now);
 
   const go = (to: Place) => {
     if (doors === "shut") return;
@@ -51,11 +60,11 @@ function App() {
   return (
     <>
       {co ? (
-        <Office key={co.id} co={co} all={all} act={act} hour={hour} snow={snow} near={near} setNear={setNear} go={go} onClock={() => setSkip(skip + 3)} onParty={() => setParty(party + 1)} />
+        <Office key={co.id} co={co} all={all} act={act} hour={hour} christmas={christmas} near={near} setNear={setNear} go={go} onClock={() => setSkip(skip + 3)} onParty={() => setParty(party + 1)} />
       ) : (
         <Building
-          hour={hour} christmas={snow} entering={entering}
-          storeys={all.map((co) => ({ id: co.id, name: co.name, lights: !co.paused, theme: null, people: co.team.map((p) => ({ role: p.role, look: look(p), state: p.state, asking: isAsking(co, p.role) })) }))}
+          hour={hour} christmas={christmas} entering={entering}
+          storeys={all.map((co) => ({ id: co.id, name: co.name, lights: !co.paused, theme: themeOf(co), people: co.team.map((p) => ({ role: p.role, look: look(p), state: p.state, asking: isAsking(co, p.role) })) }))}
           labelOf={(id) => {
             const co = all.find((co) => co.id === id);
             return co ? `${co.name}. ${co.asks.length ? "Somebody is waiting for you" : "Nobody needs you"}` : "An empty floor. Start a company here";
@@ -82,11 +91,11 @@ function useMinute() {
 // ---- The office ------------------------------------------------------------
 
 interface OfficeProps {
-  co: Co; all: Co[]; act: (action: Action) => void; hour: number; snow: boolean;
+  co: Co; all: Co[]; act: (action: Action) => void; hour: number; christmas: boolean;
   near: Near; setNear(near: Near): void; go(to: Place): void; onClock(): void; onParty(): void;
 }
 
-function Office({ co, all, act, hour, snow, near, setNear, go, onClock, onParty }: OfficeProps) {
+function Office({ co, all, act, hour, christmas, near, setNear, go, onClock, onParty }: OfficeProps) {
   const team = useMemo(
     () => co.team.map((p): Teammate => {
       const asking = isAsking(co, p.role);
@@ -116,8 +125,8 @@ function Office({ co, all, act, hour, snow, near, setNear, go, onClock, onParty 
   return (
     <>
       <Room
-        theme={null}
-        team={team} labels={labels} notes={notes} papers={papers} paperwork={{ senior_dev: 2, junior_dev: 1, qa: 1 }} lights={!co.paused} hour={hour} christmas={snow}
+        theme={themeOf(co)}
+        team={team} labels={labels} notes={notes} papers={papers} paperwork={{ senior_dev: 2, junior_dev: 1, qa: 1 }} lights={!co.paused} hour={hour} christmas={christmas}
         handoff={co.handoff} saying={co.saying} focus={focus} liftOpen={near?.what === "lift"} onUse={use}
         onPerson={(id) => setNear({ what: "person", id })}
       />

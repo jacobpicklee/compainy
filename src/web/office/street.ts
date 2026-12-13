@@ -2,11 +2,15 @@
 // and you can see through the windows who's in and what they are up to.
 import type { OfficeTheme } from "../../shared/theme.ts";
 import type { ActivityState, Role } from "../../shared/types.ts";
-import { blank, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
+import { blank, drawn, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
+import { bows, bulb, bulbsFor, decoration, dressed, fir, petHat, snowOn, TWINKLE_MS, TWINKLES } from "./christmas.ts";
 import { mix, shade } from "./colour.ts";
 import type { Box } from "./layout.ts";
+import { styleOf } from "./looks.ts";
 import { SCREEN, question } from "./paint.ts";
+import { cut, propsOf } from "./props.ts";
 import { chance, drawClouds, drawSnow, nightAt, outside, type Outside } from "./sky.ts";
+import { drawFloor, drawWall } from "./surfaces.ts";
 import { isWorking } from "./world.ts";
 
 type Pen = CanvasRenderingContext2D;
@@ -44,7 +48,7 @@ export function planStreet(w: number, h: number, ids: string[]): Street {
     w, h,
     building: { x, y, w: width, h: height },
     floors: all.map((id, i) => ({ id, box: { x, y: y + i * STOREY, w: width, h: STOREY } })),
-    entrance: { x: x + width / 2 - 34, y: h - STREET - 54, w: 68, h: 54 },
+    entrance: { x: Math.round(x + width / 2) - 34, y: h - STREET - 54, w: 68, h: 54 },
   };
 }
 
@@ -54,16 +58,22 @@ const TRIM = "#d8c3a0";
 export class StreetPainter {
   private view: Outside | null = null;
   private front: Picture | null = null;
+  /** The walls behind the windows of each floor. */
+  private walls = new Map<string, Picture>();
+  private lights: Picture[] = [];
   private key = "";
 
   paint(pen: Pen, street: Street, storeys: Storey[], options: { hour: number; christmas: boolean; hover: string | null; still: boolean }, now: number) {
     const { w, h, building } = street;
     const hour = Math.round(options.hour * 6) / 6;
     const night = nightAt(hour);
-    const key = `${w} ${h} ${hour} ${storeys.map(({ id, name }) => id + name).join()}`;
+    const { christmas } = options;
+    const key = `${w} ${h} ${hour} ${christmas} ${storeys.map(({ id, name, lights, theme }) => `${id} ${name} ${lights} ${theme ? idOf(theme) : ""}`).join()}`;
     if (key !== this.key) {
-      this.view = outside(w, h - STREET + 8, hour);
-      this.front = this.drawFront(street, storeys, night);
+      this.view = outside(w, h - STREET + 8, hour, "city", christmas);
+      this.front = this.drawFront(street, storeys, night, christmas);
+      this.walls = new Map(storeys.map((storey) => [storey.id, drawBehind(building.w, storey, night)]));
+      this.lights = christmas ? this.hangLights(street, storeys) : [];
       this.key = key;
     }
     const time = options.still ? 0 : now;
@@ -71,8 +81,16 @@ export class StreetPainter {
     drawClouds(pen, w, this.view!.cloud, time, h * 0.7);
     pen.drawImage(this.view!.city, 0, 0);
 
-    for (const { id, box } of street.floors) this.drawInside(pen, box, storeys.find((storey) => storey.id === id), night, time);
+    for (const { id, box } of street.floors) this.drawInside(pen, box, storeys.find((storey) => storey.id === id), time, christmas);
     pen.drawImage(this.front!, 0, 0);
+    for (const { id, box } of street.floors) {
+      const storey = storeys.find((storey) => storey.id === id);
+      if (storey?.theme) drawFronts(pen, box, storey, christmas, time);
+    }
+    if (christmas) {
+      pen.drawImage(this.lights[options.still ? 1 : Math.floor(time / TWINKLE_MS) % TWINKLES]!, 0, 0);
+      this.pavement(pen, street, time);
+    }
     for (const { id, box } of street.floors) {
       if (options.hover === id) {
         pen.fillStyle = "#ffe7a026";
@@ -100,23 +118,70 @@ export class StreetPainter {
       for (const x of lampsOf(street)) pool(x, h - STREET - 44, 42, "#ffd98a66");
     }
     const cat = picture("cat_walk", Math.floor(time / 130) % 8);
-    const x = ((time / 1000) * 14) % (w + 80) - 40;
-    pen.drawImage(cat, Math.round(x), h - 30);
-    if (options.christmas) drawSnow(pen, w, h, time);
+    const x = Math.round((((time / 1000) * 14) % (w + 80)) - 40);
+    pen.drawImage(cat, x, h - 30);
+    if (!christmas) return;
+    const { hat, x: dx, y: dy } = petHat("cat_walk", cat, 1);
+    pen.drawImage(hat, x + dx, h - 30 + dy);
+    drawSnow(pen, w, h, time);
+  }
+
+  /** What stands in the snow. */
+  private pavement(pen: Pen, { w, h, building, entrance }: Street, now: number) {
+    const ground = h - STREET + 10;
+    const beat = Math.floor(now / TWINKLE_MS);
+    const set = (name: "snowman" | "tree" | "presents" | "cane", middle: number, base: number) => {
+      const drawing = decoration(name);
+      const x = Math.round(middle - drawing.w / 2);
+      if (x < 0 || x + drawing.w > w) return;
+      pen.drawImage(drawn(drawing, name === "snowman" ? (beat % 5 === 4 ? 1 : 0) : beat), x, base - drawing.h);
+    };
+    // Next to the building if there's room, or in front of it.
+    const beside = building.x > 60;
+    set("tree", beside ? building.x - 44 : building.x + 24, ground);
+    set("presents", beside ? building.x - 70 : building.x + 48, ground + 3);
+    set("snowman", beside ? building.x + building.w + 44 : building.x + building.w - 24, ground + 1);
+    set("cane", entrance.x - 8, ground - 4);
+    set("cane", entrance.x + entrance.w + 8, ground - 4);
+  }
+
+  /** Lights along every floor and around the roof, at each moment. */
+  private hangLights({ w, h, building, floors }: Street, storeys: Storey[]): Picture[] {
+    const pictures = Array.from({ length: TWINKLES }, () => blank(w, h));
+    const [branches, pen] = blank(w, h);
+    const bulbs: [x: number, y: number, colour: string][] = [];
+    const along = (y: number, accent: string, below?: Storey) => {
+      const colours = bulbsFor(accent);
+      // Names stay readable.
+      const name = below ? signWidth(below.name) / 2 + Math.max(0, ...propsOf(below.theme, true).map((prop) => (prop.place === "front" ? cut(prop).w + 6 : 0))) : 0;
+      for (const at of bows(building.x + 1, building.x + building.w - 2, building.w / 5, y, 4)) {
+        fir(pen, at.x, at.y);
+        if (at.along % 8 === 4 && Math.abs(at.x - building.x - building.w / 2) > name + 2) bulbs.push([at.x, at.y + 4, colours[bulbs.length % colours.length]!]);
+      }
+    };
+    const companies = floors.map(({ id }) => storeys.find((storey) => storey.id === id));
+    along(building.y - 2, "#ff9ad0");
+    floors.forEach(({ box }, i) => along(box.y + 68, styleOf(companies[i]?.theme ?? null).accent, companies[i + 1]));
+    pictures.forEach(([, light], phase) => {
+      light.drawImage(branches, 0, 0);
+      bulbs.forEach(([x, y, colour], i) => bulb(light, x, y, colour, (i * 2 + phase) % TWINKLES !== 0));
+    });
+    return pictures.map(([picture]) => picture);
   }
 
   /** What you see through one floor's windows. */
-  private drawInside(pen: Pen, box: Box, storey: Storey | undefined, night: number, now: number) {
+  private drawInside(pen: Pen, box: Box, storey: Storey | undefined, now: number, christmas: boolean) {
     const top = box.y + 18, height = 46;
     const lit = storey?.lights ?? false;
-    const wall = storey ? (lit ? mix("#8a7a78", "#d9a86c", 0.25 + night * 0.5) : "#23253a") : "#3a3d4a";
-    pen.fillStyle = wall;
-    pen.fillRect(box.x, top, box.w, height);
-    pen.fillStyle = shade(wall, -2);
-    pen.fillRect(box.x, top + 30, box.w, height - 30);
-    if (!storey) return;
-    pen.fillStyle = lit ? "#fff0c0" : shade(wall, 1);
-    for (let i = 0; i < 5; i++) pen.fillRect(middleOf(box, i) - 8, top + 1, 16, 2);
+    if (!storey) {
+      pen.fillStyle = "#3a3d4a";
+      pen.fillRect(box.x, top, box.w, height);
+      pen.fillStyle = shade("#3a3d4a", -2);
+      pen.fillRect(box.x, top + 30, box.w, height - 30);
+      return;
+    }
+    pen.drawImage(this.walls.get(storey.id)!, box.x, top);
+    const { woodPaint } = styleOf(storey.theme);
     storey.people.forEach((person, i) => {
       const x = middleOf(box, i);
       const works = isWorking(person.state);
@@ -127,10 +192,10 @@ export class StreetPainter {
       pen.clip();
       const atDesk = works || person.state === "waiting";
       const pose = person.asking ? "standing" : works ? "typing" : atDesk ? "seated" : "holding_coffee";
-      const figure = figureOf(person.look, pose, works ? Math.floor(now / 140 + i) : 0);
+      const figure = figureOf(christmas ? dressed(person.look, person.role) : person.look, pose, works ? Math.floor(now / 140 + i) : 0);
       pen.drawImage(figure.picture, Math.round(x - figure.x), Math.round(top + (person.asking ? 64 : atDesk ? 48 : 58) - figure.y));
       if (!person.asking && atDesk) {
-        pen.drawImage(picture("desk"), x - 28, top + 33);
+        pen.drawImage(picture("desk", 0, woodPaint), x - 28, top + 33);
         pen.drawImage(picture("desk_front"), x - 28, top + 33);
       }
       if (glow) {
@@ -150,7 +215,7 @@ export class StreetPainter {
   }
 
   /** The wall with holes for the windows, the roof, and the street. */
-  private drawFront({ w, h, building, floors, entrance }: Street, storeys: Storey[], night: number): Picture {
+  private drawFront({ w, h, building, floors, entrance }: Street, storeys: Storey[], night: number, christmas: boolean): Picture {
     const [canvas, pen] = blank(w, h);
     const tone = (colour: string) => mix(colour, "#232650", night * 0.55);
     const brick = tone(BRICK), trim = tone(TRIM), line = "#16121a";
@@ -196,6 +261,16 @@ export class StreetPainter {
 
     for (const { id, box } of floors) {
       const storey = storeys.find((storey) => storey.id === id);
+      // The same building, with a little of what's inside.
+      const style = styleOf(storey?.theme ?? null);
+      if (storey?.theme) {
+        const paint = mix(tone(style.wallColour), brick, 0.45);
+        const [strip, ink] = blank(width, 66);
+        drawWall(ink, { x: 0, y: 0, w: width, h: 66 }, style.wall, paint, mix(tone(style.wood), brick, 0.4), 34);
+        ink.fillStyle = "#1a142420";
+        ink.fillRect(width - 6, 0, 6, 66);
+        pen.drawImage(strip, x, box.y);
+      }
       pen.fillStyle = trim;
       pen.fillRect(x, box.y + 66, width, 4);
       pen.fillStyle = shade(trim, -3);
@@ -210,9 +285,10 @@ export class StreetPainter {
         pen.fillStyle = line;
         pen.fillRect(left - 1, box.y + 17, half * 2 + 2, 48);
         pen.clearRect(left, box.y + 18, half * 2, 46);
+        if (christmas) snowOn(pen, left - 3, box.y + 67, half * 2 + 6, 4);
         // Glass.
         pen.fillStyle = "#cfe4ff14";
-        pen.fillRect(left, box.y + 18, half * 2, 46);
+        pen.fillRect(left, box.y + 18, half * 2, christmas ? 43 : 46);
         pen.fillStyle = "#e6f1ff30";
         for (let j = 0; j < 14; j++) pen.fillRect(left + 4 + j, box.y + 18 + 14 - j, 3, 1);
         if (!storey && i === 2) {
@@ -224,7 +300,7 @@ export class StreetPainter {
           write(pen, "rent", left + half, box.y + 46, 10, "#a12c12");
         }
       }
-      if (storey) neon(pen, storey.name, x + width / 2, box.y + 8, 10, "#ffd98a", "#1a1620");
+      if (storey) neon(pen, storey.name, x + width / 2, box.y + 8, 10, style.sign, "#1a1620");
     }
 
     // The ground floor.
@@ -249,6 +325,7 @@ export class StreetPainter {
       shop(entrance.x + entrance.w + 10, side - 4);
     }
     const { x: ex, y: ey, w: ew, h: eh } = entrance;
+    const white = tone("#eef3fc");
     pen.fillStyle = line;
     pen.fillRect(ex + 4, ey + 10, ew - 8, eh - 10);
     pen.fillStyle = mix("#93a9b8", "#ffd58f", 0.25 + night * 0.6);
@@ -266,10 +343,20 @@ export class StreetPainter {
     pen.fillRect(ex - 5, ey + 12, ew + 10, 1);
 
     // Pavement and road.
-    pen.fillStyle = tone("#9a97a0");
+    pen.fillStyle = christmas ? white : tone("#9a97a0");
     pen.fillRect(0, ground, w, 16);
+    if (christmas) {
+      // Trodden down on the way to the door.
+      const random = chance(17);
+      for (let i = 0; i < w / 3; i++) {
+        pen.fillStyle = random() < 0.5 ? tone("#d3deef") : tone("#ffffff");
+        pen.fillRect(Math.floor(random() * w), ground + 2 + Math.floor(random() * 12), 2 + Math.floor(random() * 5), 1);
+      }
+      pen.fillStyle = tone("#bccae2");
+      for (let i = 0; i < 9; i++) pen.fillRect(Math.round(ex + ew / 2 - 20 + i * 5), ground + 3 + (i % 2) * 3 + (i % 3), 3, 1);
+    }
     pen.fillStyle = tone("#85828c");
-    for (let i = 0; i < w; i += 20) pen.fillRect(i, ground, 1, 16);
+    if (!christmas) for (let i = 0; i < w; i += 20) pen.fillRect(i, ground, 1, 16);
     pen.fillStyle = tone("#6d6a75");
     pen.fillRect(0, ground + 15, w, 2);
     pen.fillStyle = tone("#3c3d48");
@@ -282,11 +369,65 @@ export class StreetPainter {
       pen.fillRect(left - 5, ground - 52, 11, 8);
       pen.fillStyle = night > 0.3 ? "#ffe9a8" : "#cfd4d8";
       pen.fillRect(left - 4, ground - 51, 9, 6);
+      if (christmas) snowOn(pen, left - 5, ground - 52, 11, 3);
+    }
+    if (christmas) {
+      snowOn(pen, x - 5, y - 8, width + 10, 6);
+      snowOn(pen, tank + 4, y - 44, 22, 4);
+      snowOn(pen, ex - 5, ey + 1, ew + 10, 5);
+      const wreath = drawn(decoration("wreath"));
+      pen.drawImage(wreath, Math.round(ex + ew / 2 - wreath.width / 2), ey + 14);
+      snowOn(pen, 0, ground + 1, w, 2);
+      // Swept off the road.
+      pen.fillStyle = tone("#dde6f4");
+      for (let i = 0; i < w; i++) pen.fillRect(i, ground + 15, 1, 2 + Math.round(Math.sin(i * 0.2) + Math.sin(i * 0.47)));
     }
     pen.drawImage(picture("plant_flower"), ex - 34, ground - 20);
     pen.drawImage(picture("plant_flower"), ex + ew + 10, ground - 20);
     return canvas;
   }
+}
+
+const ids = new WeakMap<OfficeTheme, number>();
+let count = 0;
+/** Tells two versions of a theme apart. */
+function idOf(theme: OfficeTheme): number {
+  if (!ids.has(theme)) ids.set(theme, ++count);
+  return ids.get(theme)!;
+}
+
+/** The wall, floor and lamps of one company, as far as the windows show them. */
+function drawBehind(w: number, { lights, theme }: Storey, night: number): Picture {
+  const [canvas, pen] = blank(w, 46);
+  const style = styleOf(theme);
+  // Seen through glass, and in the light of the lamps.
+  const seen = (colour: string) => (lights ? mix(mix(colour, "#b59a86", 0.3), "#d9a86c", night * 0.4) : mix(colour, "#1f2238", 0.82));
+  if (theme) {
+    drawWall(pen, { x: 0, y: 0, w, h: 34 }, style.wall, seen(style.wallColour), seen(style.wood), 22);
+    drawFloor(pen, { x: 0, y: 34, w, h: 12 }, style.floor, seen(shade(style.floorColour, -1)));
+  } else {
+    const wall = lights ? mix("#8a7a78", "#d9a86c", 0.25 + night * 0.5) : "#23253a";
+    pen.fillStyle = wall;
+    pen.fillRect(0, 0, w, 46);
+    pen.fillStyle = shade(wall, -2);
+    pen.fillRect(0, 30, w, 16);
+  }
+  pen.fillStyle = lights ? "#fff0c0" : "#34374e";
+  for (let i = 0; i < 5; i++) pen.fillRect(middleOf({ x: 0, y: 0, w, h: 0 }, i) - 8, 1, 16, 2);
+  return canvas;
+}
+
+/** What hangs next to a company's name: one thing on both sides, or two different ones. */
+function drawFronts(pen: Pen, box: Box, { name, theme }: Storey, christmas: boolean, now: number) {
+  const props = propsOf(theme, christmas).filter(({ place }) => place === "front").map(cut).filter(({ w }) => w);
+  const [first, second = first] = props;
+  if (!first) return;
+  const half = signWidth(name) / 2 + 4;
+  [first, second!].forEach((drawing, side) => {
+    const x = Math.round(box.x + box.w / 2 + (side ? half : -half - drawing.w));
+    if (x < box.x + 2 || x + drawing.w > box.x + box.w - 2) return;
+    pen.drawImage(drawn(drawing, Math.floor(now / 620)), x, box.y + 16 - drawing.h);
+  });
 }
 
 /** The middle of one of a floor's five windows. */
@@ -309,13 +450,20 @@ export function write(pen: Pen, text: string, middle: number, y: number, size: n
   return width;
 }
 
-/** Letters that light up, on a dark plate. */
-function neon(pen: Pen, text: string, middle: number, y: number, size: number, colour: string, plate: string) {
-  const [, ruler] = blank(1, 1);
+/** As much of a name as fits, and how wide that is. */
+function fitted(text: string, size: number): [string, number] {
+  const ruler = (letters ??= blank(1, 1)[1]);
   ruler.font = `${size}px Nook`;
   let shown = text;
   while (ruler.measureText(shown).width > 200 && shown.length > 4) shown = `${shown.slice(0, -2).trimEnd()}…`;
-  const width = Math.ceil(ruler.measureText(shown).width);
+  return [shown, Math.ceil(ruler.measureText(shown).width)];
+}
+let letters: Pen | null = null;
+const signWidth = (name: string) => fitted(name, 10)[1] + 12;
+
+/** Letters that light up, on a dark plate. */
+function neon(pen: Pen, text: string, middle: number, y: number, size: number, colour: string, plate: string) {
+  const [shown, width] = fitted(text, size);
   pen.fillStyle = plate;
   pen.fillRect(Math.round(middle - width / 2) - 6, Math.round(y - size * 0.6) - 1, width + 12, Math.round(size * 1.2) + 2);
   pen.shadowColor = colour;

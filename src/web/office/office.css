@@ -14,6 +14,11 @@
   position: absolute; left: 50%; top: -12px; translate: -50% 0; padding: 2px 8px;
   background: #16121a; color: #fff6c9; font: 20px/1.1 "Nook", sans-serif; -webkit-font-smoothing: none; white-space: nowrap; pointer-events: none;
 }
+.ornament, .ornament:hover, .ornament:active { cursor: default; }
+.name[data-side] { translate: 0; }
+.name[data-side="left"] { left: 0; }
+.name[data-side="right"] { left: auto; right: 0; }
+.name[data-below] { top: calc(100% + 4px); }
 .says {
   position: absolute; left: 0; top: 0; width: max-content; max-width: min(230px, 70vw); padding: 6px 10px;
   background: #fffdf3; color: #1d1a22; font: 600 14px/1.3 system-ui, sans-serif; pointer-events: none;

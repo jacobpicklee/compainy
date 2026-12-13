@@ -2,10 +2,15 @@
 // shows it enlarged. What doesn't move is drawn once and kept.
 import type { OfficeTheme } from "../../shared/theme.ts";
 import type { ActivityState, Role } from "../../shared/types.ts";
-import { blank, framesOf, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
+import { blank, drawn, framesOf, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
+import { decoration, deskLights, dressed, isDecoration, petHat, snowOn, TWINKLE_MS, TWINKLES, wallDecorations } from "./christmas.ts";
 import { mix, shade } from "./colour.ts";
 import type { Box, Layout } from "./layout.ts";
+import { coatOf, paintFor, petsOf, styleOf, type Style } from "./looks.ts";
+import type { Placed } from "./place.ts";
+import { cut } from "./props.ts";
 import { drawClouds, drawSnow, nightAt, outside, chance, type Outside } from "./sky.ts";
+import { drawFloor, drawRug, drawWall } from "./surfaces.ts";
 import { isWorking, type Person, type World } from "./world.ts";
 
 type Pen = CanvasRenderingContext2D;
@@ -39,6 +44,8 @@ export const SCREEN: Partial<Record<ActivityState, string>> = {
 };
 const LAMP = "#ffb54a";
 const DARK = "#14141f";
+/** How long one picture of a theme's drawing stays. */
+const PROP_MS = 620;
 
 const outlines = new WeakMap<Picture, Picture>();
 /** The drawing as a bright shape, to show around what can be clicked. */
@@ -77,54 +84,58 @@ export const question = (pen: Pen, x: number, y: number) => glyph(pen, MARK, Mat
 
 // ---- What stays the same ---------------------------------------------------
 
-const WALL = "#35354c";
-const WOOD = "#a2734c";
-const RUG = "#7c2a35";
-
-function drawRug(pen: Pen, { x, y, w, h }: Box) {
-  pen.fillStyle = shade(RUG, 2);
-  for (let i = 0; i < w; i += 2) pen.fillRect(x + i, y - 2, 1, h + 4);
-  pen.fillStyle = RUG;
-  pen.fillRect(x, y, w, h);
-  pen.fillStyle = shade(RUG, -1);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if ((i + j) % 8 === 0 || (i - j + 800) % 8 === 0) pen.fillRect(x + i, y + j, 1, 1);
-  pen.strokeStyle = "#c8a04c";
-  pen.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
-}
-
 /** Wall, floor and rugs. The windows are holes. */
-function drawRoom({ w, h, floor, windows, rugs }: Layout): Picture {
+function drawRoom({ w, h, floor, windows, rugs }: Layout, style: Style, themed: boolean, christmas: boolean): Picture {
   const [canvas, pen] = blank(w, h);
-  pen.fillStyle = WALL;
-  pen.fillRect(0, 0, w, floor);
-  pen.fillStyle = shade(WALL, -2);
+  const { wall, wallColour, wood } = style;
+  drawWall(pen, { x: 0, y: 0, w, h: floor }, wall, wallColour, wood);
+  pen.fillStyle = themed ? shade(wood, -1) : shade(wallColour, -2);
   pen.fillRect(0, 0, w, 4);
+  if (themed) {
+    pen.fillStyle = shade(wood, -4);
+    pen.fillRect(0, 4, w, 1);
+  }
   for (const { x, y, w: width, h: height } of windows) {
     pen.fillStyle = DARK;
-    pen.fillRect(x - 2, y - 2, width + 4, height + 4);
+    if (themed) {
+      pen.fillRect(x - 4, y - 4, width + 8, height + 8);
+      pen.fillStyle = wood;
+      pen.fillRect(x - 3, y - 3, width + 6, height + 6);
+      pen.fillStyle = shade(wood, 1.5);
+      pen.fillRect(x - 3, y - 3, width + 6, 1);
+      pen.fillRect(x - 3, y - 3, 1, height + 6);
+      pen.fillStyle = DARK;
+      pen.fillRect(x - 1, y - 1, width + 2, height + 2);
+    } else pen.fillRect(x - 2, y - 2, width + 4, height + 4);
     pen.clearRect(x, y, width, height);
+    if (themed) pen.fillStyle = shade(wood, -2);
     pen.fillRect(x + Math.floor(width / 2) - 1, y, 2, height);
     pen.fillRect(x, y + Math.round(height * 0.66), width, 2);
-    pen.fillStyle = shade(WALL, 3);
-    pen.fillRect(x - 3, y + height + 2, width + 6, 2);
+    if (christmas) {
+      const half = Math.floor(width / 2) - 1;
+      snowOn(pen, x, y + height, half, 6);
+      snowOn(pen, x + half + 2, y + height, width - half - 2, 6);
+      snowOn(pen, x, y + Math.round(height * 0.66), half, 2);
+      snowOn(pen, x + half + 2, y + Math.round(height * 0.66), width - half - 2, 2);
+    }
+    pen.fillStyle = themed ? DARK : shade(wallColour, 3);
+    pen.fillRect(x - 3 - (themed ? 3 : 0), y + height + 2, width + 6 + (themed ? 6 : 0), themed ? 5 : 2);
+    if (!themed) continue;
+    pen.fillStyle = shade(wood, 1);
+    pen.fillRect(x - 5, y + height + 3, width + 10, 3);
+    pen.fillStyle = shade(wood, 2.4);
+    pen.fillRect(x - 5, y + height + 3, width + 10, 1);
   }
-  pen.fillStyle = shade(WALL, -3);
+  const skirting = themed ? shade(wood, -1.5) : wallColour;
+  pen.fillStyle = shade(skirting, themed ? -1 : -3);
   pen.fillRect(0, floor - 5, w, 5);
-  pen.fillStyle = shade(WALL, 2);
+  pen.fillStyle = shade(skirting, 2);
   pen.fillRect(0, floor - 6, w, 1);
 
-  pen.fillStyle = WOOD;
-  pen.fillRect(0, floor, w, h - floor);
-  pen.fillStyle = shade(WOOD, 0.7);
-  for (let y = floor; y < floor + 60; y++) for (let x = y % 2; x < w; x += 2) if (y < floor + 30 || (x + y) % 4 === 0) pen.fillRect(x, y, 1, 1);
-  pen.fillStyle = shade(WOOD, -0.7);
-  for (let y = floor + 12, row = 0; y < h + 12; y += 12, row++) {
-    pen.fillRect(0, y, w, 1);
-    for (let x = (row % 2) * 24 + 10; x < w; x += 48) pen.fillRect(x, y - 12, 1, 12);
-  }
+  drawFloor(pen, { x: 0, y: floor, w, h: h - floor }, style.floor, style.floorColour);
   pen.fillStyle = "#00000040";
   pen.fillRect(0, floor, w, 3);
-  for (const rug of rugs) drawRug(pen, rug);
+  for (const rug of rugs) drawRug(pen, rug, style.rug, style.rugEdge);
   return canvas;
 }
 
@@ -157,6 +168,9 @@ export class RoomPainter {
   private viewKey = "";
   private room: Picture | null = null;
   private roomOf: Layout | null = null;
+  private roomKey = "";
+  private style = styleOf(null);
+  private festive: { still: Picture; lights: Picture[] } | null = null;
   /** Drawn on again for every picture. */
   private sheets: [Picture, Pen][] = [];
 
@@ -173,19 +187,26 @@ export class RoomPainter {
     const { w, h, floor } = layout;
     const hour = Math.round(view.hour * 6) / 6;
     const night = nightAt(hour);
-    const key = `${w} ${floor} ${hour}`;
-    if (key !== this.viewKey) [this.view, this.viewKey] = [outside(w, floor, hour), key];
-    if (layout !== this.roomOf) [this.room, this.roomOf] = [drawRoom(layout), layout];
+    const { theme, christmas } = view;
+    const style = (this.style = styleOf(theme));
+    const key = `${w} ${floor} ${hour} ${style.outside} ${christmas}`;
+    if (key !== this.viewKey) [this.view, this.viewKey] = [outside(w, floor, hour, style.outside, christmas), key];
+    const roomKey = `${christmas} ${Object.values(style).slice(0, 9).join()}`;
+    if (layout !== this.roomOf || roomKey !== this.roomKey) {
+      [this.room, this.roomOf, this.roomKey] = [drawRoom(layout, style, theme !== null, christmas), layout, roomKey];
+      this.festive = christmas ? wallDecorations(layout, style.accent, world.people.map(({ id }) => view.looks[id]?.paint.B ?? "#d8402f")) : null;
+    }
 
     // Outside first. The room goes over it, with its windows open.
     const { sky, city, cloud } = this.view!;
     pen.drawImage(sky, 0, 0);
-    drawClouds(pen, w, cloud, view.still ? 0 : now);
+    if (style.outside !== "space") drawClouds(pen, w, cloud, view.still ? 0 : now);
     pen.drawImage(city, 0, -14);
     if (view.christmas) drawSnow(pen, w, floor, view.still ? 0 : now);
 
     const [inside, room] = this.sheet(0, w, h);
     room.drawImage(this.room!, 0, 0);
+    if (this.festive) room.drawImage(this.festive.still, 0, 0);
     if (night < 0.6) this.daylight(room, layout, night, hour);
     const lights = this.things(room, layout, world, view, now);
 
@@ -201,10 +222,12 @@ export class RoomPainter {
       room.drawImage(shades, 0, 0);
     }
     room.globalCompositeOperation = "screen";
-    for (const light of lights) glow(room, light, dark > 0.4 ? "58" : "26");
+    // The small ones over what hangs on the wall only take the dark away.
+    for (const light of lights) if (light.r > 20) glow(room, light, dark > 0.4 ? "58" : "26");
     room.globalCompositeOperation = "destination-in";
     room.drawImage(shape, 0, 0);
     pen.drawImage(inside, 0, 0);
+    if (this.festive && view.lights) pen.drawImage(this.festive.lights[view.still ? 1 : Math.floor(now / TWINKLE_MS) % TWINKLES]!, 0, 0);
     this.signs(pen, layout, world, view, now);
   }
 
@@ -229,9 +252,15 @@ export class RoomPainter {
       pen.drawImage(drawing, x, y);
     };
     const beat = (ms: number) => (view.still ? 0 : Math.floor(now / ms));
+    const { style } = this;
+    const propAt = (placed: Placed, x: number, y: number) => {
+      const i = layout.props.indexOf(placed);
+      stamp(drawn(cut(placed.prop), beat(PROP_MS + i * 37) % placed.prop.frames.length), x, y, `prop-${i}`);
+    };
 
     // On the wall.
     stamp(picture("door", Math.round(view.lift)), layout.lift.x, layout.lift.y, "lift");
+    if (view.christmas) this.wreath(pen, layout.lift, view.lift);
     this.board(pen, layout.board, view);
     const { lights: plate, clock } = layout;
     pen.fillStyle = view.hover === "lights" ? "#fff6c9" : DARK;
@@ -250,11 +279,35 @@ export class RoomPainter {
     turn((view.hour % 12) / 12, 5, "#141419");
     turn(view.hour % 1, 8, "#141419");
 
+    for (const placed of layout.props) {
+      const { prop, desk, x, y, z } = placed;
+      if (desk) continue;
+      if (prop.place === "wall") {
+        propAt(placed, x, y);
+        if (view.lights) lights.push({ x: x + placed.w / 2, y: y + placed.h / 2, r: 15, colour: LAMP });
+        continue;
+      }
+      const { foot } = cut(prop);
+      add(z, () => {
+        shadow(pen, x + foot.x + foot.w / 2, z, Math.max(8, foot.w));
+        propAt(placed, x, y);
+      });
+    }
+
     for (const { art, x, y, w, z, use } of layout.things) {
+      if (isDecoration(art)) {
+        const drawing = decoration(art);
+        add(z, () => {
+          shadow(pen, x + drawing.foot.x + drawing.foot.w / 2, z, Math.max(8, drawing.foot.w));
+          stamp(drawn(drawing, beat(TWINKLE_MS)), x, y);
+        });
+        if (art === "tree" && view.lights) lights.push({ x: x + w / 2, y: y + 34, r: 30, colour: "#ffcf7a" });
+        continue;
+      }
       const frames = framesOf(art as never);
       add(z, () => {
         shadow(pen, x + w / 2, z, w);
-        stamp(picture(art as never, frames > 1 ? beat(art === "water_cooler" ? 900 : 300) % frames : 0), x, y, use);
+        stamp(picture(art as never, frames > 1 ? beat(art === "water_cooler" ? 900 : 300) % frames : 0, paintFor(art, style)), x, y, use);
       });
     }
 
@@ -262,15 +315,19 @@ export class RoomPainter {
       const sitter = world.people.find((person) => person.role === role);
       const there = sitter && sitter.settled && sitter.spot === desk.seat;
       const colour = there && isWorking(sitter.state) ? (SCREEN[sitter.state] ?? null) : null;
-      this.desk(desk, colour, view.paperwork[role as Role] ?? 0, Boolean(there), { pen, add, lights, beat, stamp });
+      const placed = layout.props.find((prop) => prop.desk === role);
+      const paper = view.paperwork[role as Role] ?? 0;
+      // It stands on the papers if there are any.
+      const onDesk = placed && (() => propAt(placed, placed.x, paper ? desk.y + (desk.facing === "south" ? 1 : 8) - placed.h : placed.y));
+      this.desk(desk, colour, paper, Boolean(there), { pen, add, lights, beat, stamp, view, onDesk });
     }
     // The owner's.
     const { owner } = layout;
-    this.desk({ ...owner, facing: "north" }, "#58b88a", 0, view.lights, { pen, add, lights, beat, stamp }, "computer");
+    this.desk({ ...owner, facing: "north" }, "#58b88a", 0, view.lights, { pen, add, lights, beat, stamp, view }, "computer");
     add(owner.y + 45, () => {
       const { tray } = owner;
       shadow(pen, tray.x + tray.w / 2, tray.y + tray.h, tray.w - 6);
-      stamp(picture("side_table"), tray.x + 3, tray.y + tray.h - 16, "papers");
+      stamp(picture("side_table", 0, style.woodPaint), tray.x + 3, tray.y + tray.h - 16, "papers");
       for (let i = 0; i < Math.min(view.papers * 2, 9); i++) {
         const [x, y] = [tray.x + 9 + ((i * 5) % 3), tray.y + tray.h - 17 - i * 3];
         pen.fillStyle = view.hover === "papers" ? "#fff6c9" : "#16121a";
@@ -286,7 +343,8 @@ export class RoomPainter {
     world.pets.forEach((pet, i) =>
       add(pet.at.y, () => {
         const art = `${pet.kind}_${pet.doing}` as "cat_walk";
-        const drawing = picture(art, pet.doing === "walk" ? Math.floor(pet.walked / 2) : beat(pet.doing === "sleep" ? 750 : 500) % 4);
+        const coat = petsOf(view.theme)[i]?.coat ?? null;
+        const drawing = picture(art, pet.doing === "walk" ? Math.floor(pet.walked / 2) : beat(pet.doing === "sleep" ? 750 : 500) % 4, coatOf(pet.kind, coat));
         const [x, y] = [Math.round(pet.at.x - drawing.width / 2), Math.round(pet.at.y - drawing.height)];
         shadow(pen, pet.at.x, pet.at.y, 18);
         if (pet.west) {
@@ -295,6 +353,10 @@ export class RoomPainter {
           pen.scale(-1, 1);
         }
         stamp(drawing, x, y, `pet-${i}`);
+        if (view.christmas) {
+          const { hat, x: dx, y: dy } = petHat(art, drawing, i);
+          pen.drawImage(hat, x + dx, y + dy);
+        }
         if (pet.west) pen.restore();
       }),
     );
@@ -304,14 +366,20 @@ export class RoomPainter {
 
   private desk(
     { x, y, facing }: { x: number; y: number; facing: "south" | "north" }, colour: string | null, paperwork: number, lamp: boolean,
-    { pen, add, lights, beat, stamp }: { pen: Pen; add(z: number, draw: () => void): void; lights: Light[]; beat(ms: number): number; stamp(drawing: Picture, x: number, y: number, id?: string): void },
+    { pen, add, lights, beat, stamp, view, onDesk }: {
+      pen: Pen; add(z: number, draw: () => void): void; lights: Light[]; beat(ms: number): number; stamp(drawing: Picture, x: number, y: number, id?: string): void;
+      view: RoomView; onDesk?: () => void;
+    },
     id?: string,
   ) {
     const south = facing === "south";
     const bottom = y + (south ? 36 : 44);
     add(south ? bottom : bottom - 2, () => {
       shadow(pen, x + 28, bottom, 56);
-      stamp(picture(south ? "desk" : "desk_north", 0, !south && colour ? { j: shade(colour, -6), J: shade(colour, -6) } : undefined), x, y, id);
+      const { woodPaint, accent } = this.style;
+      const art = south ? "desk" : "desk_north";
+      stamp(picture(art, 0, !south && colour ? { ...woodPaint, j: shade(colour, -6), J: shade(colour, -6) } : woodPaint), x, y, id);
+      if (view.christmas) pen.drawImage(deskLights(accent, beat(TWINKLE_MS) % TWINKLES, view.lights), x, y + (south ? 24 : 33));
       if (paperwork) pen.drawImage(picture("token_tower", paperwork - 1), south ? x + 42 : x - 2, south ? y - 3 : y + 4);
       if (south) {
         pen.drawImage(picture("desk_cup"), x + 2, y + 8);
@@ -331,6 +399,7 @@ export class RoomPainter {
           }
         }
       }
+      onDesk?.();
     });
     if (!south) add(bottom + 14, () => stamp(picture("desk_chair"), x + 12, bottom - 3));
     if (lamp) lights.push({ x: south ? x + 9 : x + 47, y: y + (south ? 12 : 16), r: 28, colour: LAMP });
@@ -340,7 +409,7 @@ export class RoomPainter {
   private person(pen: Pen, person: Person, world: World, view: RoomView, stamp: (drawing: Picture, x: number, y: number, id?: string) => void) {
     const at = person.settled ? person.spot.at : person.at;
     const look = view.looks[person.id]!;
-    const figure = figureOf(look, person.pose, world.frameOf(person));
+    const figure = figureOf(view.christmas ? dressed(look, person.role) : look, person.pose, world.frameOf(person));
     const onFeet = /walking|standing|holding/.test(person.pose);
     if (onFeet) shadow(pen, at.x, at.y, 20);
     stamp(figure.picture, at.x - figure.x, at.y - figure.y, person.id);
@@ -353,6 +422,20 @@ export class RoomPainter {
       pen.fillStyle = "#a9a28c";
       for (const line of [2, 4, 6]) pen.fillRect(x + 2, y + line, 8, 1);
     }
+  }
+
+  /** On the lift. Each half goes with its door. */
+  private wreath(pen: Pen, lift: Box, open: number) {
+    const drawing = drawn(decoration("wreath"));
+    const half = drawing.width / 2;
+    const [x, y] = [lift.x + 32 - half, lift.y + 17];
+    const away = Math.round(open) * 11;
+    pen.save();
+    pen.beginPath();
+    pen.rect(lift.x + 4, lift.y, 56, lift.h);
+    pen.clip();
+    for (const side of [0, 1]) pen.drawImage(drawing, side * half, 0, half, drawing.height, x + side * half + (side ? away : -away), y, half, drawing.height);
+    pen.restore();
   }
 
   /** The cards on the wall, as small as they are from here. */

@@ -1,6 +1,8 @@
-// What's outside: the sky at this hour, and a city whose windows light up at night.
-import { blank, picture, type Picture } from "./art/art.ts";
+// The sky at this hour, with its clouds and snow.
+import type { OfficeTheme } from "../../shared/theme.ts";
+import { blank, type Picture } from "./art/art.ts";
 import { mix, shade } from "./colour.ts";
+import { scenery } from "./scenery.ts";
 
 /** Hour, colour at the top, colour at the horizon. */
 const SKY: [number, string, string][] = [
@@ -24,61 +26,30 @@ export function chance(seed: number) {
   return () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 }
 
-const LIT = ["#fcd76e", "#ffd9a0", "#b4dcff"];
-
-function building(name: string, night: number, depth: number, low: string, random: () => number): Picture {
-  const wall = mix(mix("#5b6a8c", "#1d2238", night), low, depth * 0.4);
-  const glass = "#ff00fe";
-  const drawing = picture(name as never, 0, {
-    "+": wall, "-": shade(wall, -1), "~": shade(wall, 1), "0": glass, "|": shade(wall, -2), "*": shade(wall, -1), "=": mix("#dc8250", wall, 0.3 + depth * 0.4),
-  });
-  const [canvas, pen] = blank(drawing.width, drawing.height);
-  pen.drawImage(drawing, 0, 0);
-  const image = pen.getImageData(0, 0, canvas.width, canvas.height);
-  const { data, width, height } = image;
-  const isGlass = (i: number) => data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 254;
-  const dark = mix(wall, night > 0.5 ? "#11131f" : "#9fb6cf", 0.5);
-  for (let start = 0; start < data.length; start += 4) {
-    if (!isGlass(start)) continue;
-    const lit = random() < night * 0.5;
-    const colour = parseInt((lit ? mix(LIT[Math.floor(random() * 3)]!, wall, depth * 0.35) : dark).slice(1), 16);
-    // The whole window, pixel by pixel.
-    for (const todo = [start]; todo.length; ) {
-      const i = todo.pop()!;
-      if (i < 0 || i >= data.length || !isGlass(i)) continue;
-      data.set([colour >> 16, (colour >> 8) & 255, colour & 255], i);
-      const x = (i / 4) % width;
-      if (x > 0) todo.push(i - 4);
-      if (x < width - 1) todo.push(i + 4);
-      todo.push(i - width * 4, i + width * 4);
-    }
-  }
-  void height;
-  pen.putImageData(image, 0, 0);
-  return canvas;
-}
-
 export interface Outside {
   sky: Picture;
+  /** Or whatever else is out there. */
   city: Picture;
   /** The colour of clouds. */
   cloud: string;
 }
 
-/** `horizon` is how far down the city stands. */
-export function outside(w: number, h: number, hour: number): Outside {
+export function outside(w: number, h: number, hour: number, place: OfficeTheme["outside"] = "city", snow = false): Outside {
   const random = chance(11);
   const night = nightAt(hour);
-  const [top, low] = skyAt(hour);
+  const day = skyAt(hour);
+  // There's no air to turn blue in space.
+  const [top, low] = place === "space" ? [mix(day[0], "#07081a", 0.86), mix(day[1], "#221a44", 0.72)] : day;
   const [sky, pen] = blank(w, h);
   const bands = Math.max(10, Math.round(h / 9));
   for (let i = 0; i < bands; i++) {
     pen.fillStyle = mix(top, low, i / (bands - 1));
     pen.fillRect(0, Math.floor((i * h) / bands), w, Math.ceil(h / bands));
   }
-  if (night > 0.4) {
+  const stars = place === "space" ? 1 : night;
+  if (stars > 0.4) {
     for (let i = 0; i < (w * h) / 700; i++) {
-      pen.fillStyle = mix(random() < 0.3 ? "#ffffff" : "#aab4dd", top, 1 - night);
+      pen.fillStyle = mix(random() < 0.3 ? "#ffffff" : "#aab4dd", top, 1 - stars);
       pen.fillRect(Math.floor(random() * w), Math.floor(random() ** 1.4 * h * 0.75), 1, 1);
     }
   }
@@ -93,29 +64,7 @@ export function outside(w: number, h: number, hour: number): Outside {
       pen.fillRect(cx + x, cy + y, 1, 1);
     }
 
-  const [city, far] = blank(w, h);
-  for (let x = -4; x < w; ) {
-    const [bw, bh] = [8 + Math.floor(random() * 14), 10 + Math.floor(random() * 16)];
-    const tone = mix(mix("#7c8db0", "#2b3150", night), low, 0.4);
-    far.fillStyle = tone;
-    far.fillRect(x, h - bh, bw, bh);
-    if (night > 0.3)
-      for (let i = 0; i < 4; i++) {
-        far.fillStyle = mix("#fcd76e", tone, 0.4);
-        far.fillRect(x + 1 + Math.floor(random() * (bw - 2)), h - bh + 2 + Math.floor(random() * (bh - 3)), 1, 1);
-      }
-    x += bw;
-  }
-  const row = (names: string[], depth: number, tallest: number, gap: number) => {
-    for (let x = -10, i = Math.floor(random() * names.length); x < w; i++) {
-      const tower = building(names[i % names.length]!, night, depth, low, random);
-      far.drawImage(tower, x, h - Math.min(tower.height, Math.round(tallest)));
-      x += tower.width + Math.floor(random() * gap);
-    }
-  };
-  row(["building_low", "building_dome", "building_walkup", "building_sign", "building_slab"], 0.7, Math.min(h * 0.5, 48), 8);
-  row(["building_setback", "building_curtain", "building_twin", "building_slab", "building_spire"], 0, Math.min(h * 0.75, 72), 34);
-  return { sky, city, cloud: mix("#ffffff", low, night > 0.5 ? 0.78 : 0.25) };
+  return { sky, city: scenery(place, w, h, hour, snow), cloud: mix("#ffffff", low, night > 0.5 ? 0.78 : 0.25) };
 }
 
 /** Clouds that drift by, one screen in some minutes. */

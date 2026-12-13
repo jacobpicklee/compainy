@@ -93,7 +93,13 @@ export class World {
     return person;
   }
 
-  addPet(kind: Pet["kind"]) {
+  /** Keeps the animals that can stay, when the office gets others. */
+  setPets(kinds: Pet["kind"][]) {
+    this.pets.length = Math.min(this.pets.length, kinds.length);
+    kinds.forEach((kind, i) => (this.pets[i] ? (this.pets[i].kind = kind) : this.addPet(kind)));
+  }
+
+  private addPet(kind: Pet["kind"]) {
     this.pets.push({ kind, at: this.floor.somewhere(this.random()), path: [], walked: 0, west: false, doing: "sit", until: this.now + 3_000, happy: 0 });
   }
 
