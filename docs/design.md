@@ -158,8 +158,9 @@ never through each other's transcripts.
   starts, nothing new starts until the limit resets.
 - **Sandbox.** Commands run in the SDK's sandbox: writes only inside the worktree,
   temp folders and the company's `writePaths`, network only to allowed hosts, no reading
-  of credentials. If the
-  sandbox can't start, the turn fails; it never runs without one.
+  of credentials. On localhost they reach only servers started in the same turn and the
+  company's `localPorts`, as checked when each command starts. If the sandbox can't start, the
+  turn fails; it never runs without one.
 - **File tools** are confined to the worktree, plus reading `readPaths`, by a check on every call, including
   through symlinks.
 - **No user settings.** Agents don't load the owner's Claude settings, hooks or MCP
@@ -181,7 +182,7 @@ never through each other's transcripts.
 - **`bun run share`** adds the Serve entry for the running server's port, and `--off`
   removes it. It refuses when that port is used for anything else, and never touches other
   entries or turns on Funnel.
-- **The access key.** Agents' commands may reach local ports, so the server also wants
+- **The access key.** Other programs on this Mac can reach local ports, so the server also wants
   the owner's key: a random one in `key` in the data folder (mode 0600), as a bearer token
   on every API request and as a WebSocket subprotocol. The website's own files need no key
   and don't contain it. The owner gets it in a link's fragment, from the server's output or

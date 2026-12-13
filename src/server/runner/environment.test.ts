@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { homedir } from "node:os";
 import { childEnvironment } from "./environment.ts";
 
-const folder = { root: "/private/tmp/t", cache: "/private/tmp/t/cache" };
+const folder = { root: "/private/tmp/t", cache: "/private/tmp/t/cache", guard: "/private/tmp/t/guard" };
 
 test("nothing that could bill someone or leak reaches the agent", () => {
   const parent = {
@@ -13,7 +13,7 @@ test("nothing that could bill someone or leak reaches the agent", () => {
   };
   const env = childEnvironment(parent, folder);
   for (const name of Object.keys(parent).slice(3)) expect(env).not.toHaveProperty(name);
-  expect(env).toMatchObject({ PATH: "/bin", HOME: "/Users/o", USER: "o" });
+  expect(env).toMatchObject({ PATH: "/private/tmp/t/guard:/bin", HOME: "/Users/o", USER: "o" });
   expect(env.CLAUDE_CODE_TMPDIR).toBe(folder.root);
 });
 

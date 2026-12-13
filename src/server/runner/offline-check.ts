@@ -11,6 +11,7 @@ import { z } from "zod";
 import { createPlace, isRunning, Report, requestFor, SECRET } from "./check-kit.ts";
 import { createRunner } from "./claude.ts";
 import { checkCrash, checkKeyIsSafe } from "./key-check.ts";
+import { checkLocalhost } from "./localhost-check.ts";
 import { startMockModel, type Step } from "./mock-model.ts";
 import type { RunRequest, UsageLimit } from "./types.ts";
 
@@ -26,12 +27,12 @@ mkdirSync(config);
 const bash = (command: string, timeout?: number): Step => ({ tool: "Bash", input: { command, ...(timeout ? { timeout } : {}) } });
 const use = (tool: string, input: Record<string, unknown>): Step => ({ tool, input });
 
-async function turn(steps: Step[], changes: Partial<RunRequest> = {}, checkPlan = false) {
+async function turn(steps: Step[], changes: Partial<RunRequest> = {}, checkPlan = false, env: Record<string, string> = {}) {
   const model = startMockModel(steps);
   const activity: string[] = [];
   const limits: UsageLimit[] = [];
   const runner = createRunner({
-    fakeModel: { checkPlan, env: { ANTHROPIC_API_KEY: "fake", ANTHROPIC_BASE_URL: model.url, CLAUDE_CONFIG_DIR: config } },
+    fakeModel: { checkPlan, env: { ANTHROPIC_API_KEY: "fake", ANTHROPIC_BASE_URL: model.url, CLAUDE_CONFIG_DIR: config, ...env } },
   });
   const started = Date.now();
   const result = await runner.run(requestFor(cwd, {
@@ -91,8 +92,7 @@ try {
   report.check("bun install works", out.install.includes("odd true"), out.install);
   report.check("a dev server can be started and reached", out.server.includes("SERVED"), out.server);
   report.check("what commands left running is gone", out.daemon.includes("started") && !isRunning("^sleep 4571") && !isRunning("^bun check-server"), out.daemon);
-  // Not a rule we can enforce; see the note in sandbox.ts.
-  console.log(`note commands ${out.local.includes("reached") ? "CAN" : "can't"} reach other servers on this Mac's localhost`);
+  report.check("compAIny's own server can't be reached", !out.local.includes("reached"), out.local);
 
   // ---- File tools -----------------------------------------------------------
   const opened = join(base, "opened");
@@ -135,6 +135,9 @@ try {
   // ---- The access key -------------------------------------------------------
   await checkKeyIsSafe(turn, report, base);
   await checkCrash(report, import.meta.path, cwd, isRunning);
+
+  // ---- Other servers on this Mac
+  await checkLocalhost(turn, report, base, cwd);
 
   // ---- Office tools and roles -----------------------------------------------
   const office = await turn([

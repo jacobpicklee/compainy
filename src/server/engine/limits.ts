@@ -52,4 +52,5 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   readPaths: [],
   writePaths: [],
   copyPaths: [],
+  localPorts: [],
 };

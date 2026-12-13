@@ -51,6 +51,7 @@ export function requestFor(cwd: string, changes: Partial<RunRequest>): RunReques
     allowedDomains: [],
     readPaths: [],
     writePaths: [],
+    localPorts: [],
     maxTurns: 12,
     maxBudgetUsd: 0.5,
     signal: new AbortController().signal,

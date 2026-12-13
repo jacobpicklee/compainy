@@ -27,6 +27,7 @@ const companySettings = z
     readPaths: paths,
     writePaths: paths,
     copyPaths: paths,
+    localPorts: z.array(z.number().int().min(1).max(65_535)).max(50),
   })
   .partial();
 
