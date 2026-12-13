@@ -50,6 +50,10 @@ export interface RunRequest {
   writePaths: string[];
   /** Ports of servers on this Mac that commands may reach besides the ones they start. */
   localPorts: number[];
+  /** How many turns may run at once. They share the Mac's memory. */
+  concurrentTurns: number;
+  /** Memory this turn's commands may use together, in GB. Null: worked out from the Mac's. */
+  turnMemoryGb: number | null;
   maxTurns: number;
   maxBudgetUsd: number;
   signal: AbortSignal;

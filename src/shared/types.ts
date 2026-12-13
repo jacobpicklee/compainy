@@ -210,6 +210,8 @@ export interface Settings {
   maxConcurrentTurns: number;
   /** Start nothing new once this share (0 to 1) of a plan limit is used. Default 0.8. */
   usagePauseAt: number;
+  /** Memory the commands of one turn may use together, in GB. Null, the default: worked out from this Mac's. */
+  turnMemoryGb: number | null;
 }
 
 export interface EngineStatus {

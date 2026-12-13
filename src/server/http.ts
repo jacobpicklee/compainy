@@ -43,7 +43,7 @@ const schemas = {
   sendMessage: z.object({ to: z.string().min(1), body, replyTo: z.string().min(1).optional() }),
   requestChanges: z.object({ body }),
   settings: z
-    .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1) })
+    .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable() })
     .partial(),
 };
 

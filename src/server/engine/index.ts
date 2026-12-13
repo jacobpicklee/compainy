@@ -920,6 +920,8 @@ export class Engine {
       readPaths: company.settings.readPaths,
       writePaths: company.settings.writePaths,
       localPorts: company.settings.localPorts ?? [],
+      concurrentTurns: this.settings().maxConcurrentTurns,
+      turnMemoryGb: this.settings().turnMemoryGb,
       maxTurns: limits.maxTurns,
       maxBudgetUsd: Math.min(limits.maxUsd, Math.max(left, 0.25)),
       signal: run.abort.signal,

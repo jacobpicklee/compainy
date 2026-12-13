@@ -235,7 +235,7 @@ function GlobalSettings() {
 
 function GlobalForm({ status }: { status: EngineStatus }) {
   const { live } = useApp();
-  const form = useEdits({ turns: String(status.settings.maxConcurrentTurns), percent: String(Math.round(status.settings.usagePauseAt * 100)) });
+  const form = useEdits({ turns: String(status.settings.maxConcurrentTurns), percent: String(Math.round(status.settings.usagePauseAt * 100)), memory: String(status.settings.turnMemoryGb ?? "") });
   const { values, set } = form;
   const limits = Object.entries(status.planUsage);
   let held: ReactNode = "Nothing is on hold.";
@@ -248,7 +248,7 @@ function GlobalForm({ status }: { status: EngineStatus }) {
         onSubmit={(event) => {
           event.preventDefault();
           void form.save(async () =>
-            live.put({ type: "engine.status", status: await api.updateSettings({ maxConcurrentTurns: Number(values.turns), usagePauseAt: Number(values.percent) / 100 }) }),
+            live.put({ type: "engine.status", status: await api.updateSettings({ maxConcurrentTurns: Number(values.turns), usagePauseAt: Number(values.percent) / 100, turnMemoryGb: values.memory ? Number(values.memory) : null }) }),
           );
         }}
       >
@@ -261,6 +261,11 @@ function GlobalForm({ status }: { status: EngineStatus }) {
           <input type="number" min="1" max="100" step="1" required value={values.percent} aria-describedby="pause-help" onChange={(event) => set({ percent: event.target.value })} />
         </label>
         <p className="help" id="pause-help">This keeps some of your Claude plan free for your own use.</p>
+        <label>
+          Memory one agent's commands may use, in GB
+          <input type="number" min="1" step="any" placeholder="Automatic" value={values.memory} aria-describedby="memory-help" onChange={(event) => set({ memory: event.target.value })} />
+        </label>
+        <p className="help" id="memory-help">Commands that use more are stopped, so they can't crash this computer. Leave it empty to base it on how much memory this computer has.</p>
         <SaveRow form={form} />
       </form>
       <div className="box">
