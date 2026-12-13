@@ -1,0 +1,28 @@
+import { expect, test } from "bun:test";
+import { parseDiff } from "./diff.ts";
+import { parsePath, urls } from "./router.tsx";
+
+test("every address leads back to its screen", () => {
+  expect(parsePath("/")).toEqual({ page: "companies" });
+  expect(parsePath("/settings")).toEqual({ page: "settings" });
+  expect(parsePath(urls.company("a/b"))).toEqual({ page: "company", companyId: "a/b" });
+  expect(parsePath(urls.companySettings("co"))).toEqual({ page: "company-settings", companyId: "co" });
+  expect(parsePath(urls.card("co", 12))).toEqual({ page: "card", companyId: "co", number: 12 });
+  for (const path of ["/nope", "/companies", "/companies/co/cards/x", "/companies/co/cards/1/2", "/companies/%zz"])
+    expect(parsePath(path)).toEqual({ page: "missing" });
+});
+
+test("splits a diff into files and counts only real changes", () => {
+  const files = parseDiff(
+    `diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@\n same\n--- was a rule\n+++ plus\n` +
+      `diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n` +
+      `diff --git a/x.png b/x.png\nnew file mode 100644\nBinary files /dev/null and b/x.png differ\n`,
+  );
+  expect(files.map(({ name, note, added, removed }) => [name, note, added, removed])).toEqual([
+    ["a.md", null, 1, 1],
+    ["new.ts", "renamed from old.ts", 0, 0],
+    ["x.png", "new file, not text", 0, 0],
+  ]);
+  expect(files[0]?.lines.map((line) => line.kind)).toEqual(["hunk", "same", "remove", "add"]);
+  expect(parseDiff("")).toEqual([]);
+});

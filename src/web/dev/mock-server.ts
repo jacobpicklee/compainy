@@ -1,0 +1,468 @@
+// A pretend server for working on the website: `bun run dev:web`. Everything is
+// in memory and a script plays one company at work. It is not the real engine.
+//   PORT=4601         where to listen
+//   MOCK_SPEED=1      how fast the script runs
+//   MOCK=empty        start with no companies
+//   MOCK=limits       start while work is held back by plan limits
+import type { ServerWebSocket } from "bun";
+import page from "../index.html";
+import type {
+  Activity, Agent, Card, CardDiff, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
+  CreateCardRequest, CreateCompanyRequest, EngineStatus, EventBody, Message, RequestChangesRequest, Role,
+  SendMessageRequest, ServerMessage, Settings, Task, UpdateAgentRequest, UpdateCompanyRequest,
+} from "../../shared/types.ts";
+
+type Socket = ServerWebSocket<{ companyId: string | null }>;
+const speed = Number(process.env.MOCK_SPEED ?? 1);
+const minutesAgo = (n: number) => Date.now() - n * 60_000;
+
+class Refused extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+// ---- The world -------------------------------------------------------------
+
+const companies = new Map<string, Company>();
+const agents = new Map<string, Agent>();
+const cards = new Map<string, Card>();
+const tasks = new Map<string, Task>();
+const messages = new Map<string, Message>();
+const events: CompanyEvent[] = [];
+const spent = new Map<string, number>();
+const sockets = new Set<Socket>();
+const status: EngineStatus = {
+  fake: true,
+  runningTurns: 0,
+  queuedJobs: 0,
+  settings: { maxConcurrentTurns: 2, usagePauseAt: 0.8 },
+  usagePause: process.env.MOCK === "limits" ? { reason: "82% of your 5-hour limit is used", until: Date.now() + 95 * 60_000 } : null,
+  planUsage: {
+    five_hour: { utilization: process.env.MOCK === "limits" ? 0.82 : 0.31, resetsAt: Date.now() + 95 * 60_000 },
+    seven_day: { utilization: 0.46, resetsAt: Date.now() + 3 * 86_400_000 },
+  },
+};
+
+const send = (socket: Socket, message: ServerMessage) => void socket.send(JSON.stringify(message));
+
+function emit(companyId: string | null, body: EventBody, at = Date.now()) {
+  const event = structuredClone<CompanyEvent>({ seq: companyId ? events.length + 1 : 0, companyId, at, body });
+  if (companyId) events.push(event);
+  for (const socket of sockets) if (companyId === null || socket.data.companyId === companyId) send(socket, { type: "event", event });
+}
+const sendStatus = () => emit(null, { type: "engine.status", status });
+
+const TEAM: [Role, string, string, string, Agent["effort"]][] = [
+  ["pm", "Mabel", "Warm, tidy, loves a list", "claude-sonnet-5-5", "medium"],
+  ["architect", "Anselm", "Thinks in boxes and arrows", "claude-opus-5-5", "high"],
+  ["senior_dev", "Petra", "Calm and dry", "claude-opus-5-5", "high"],
+  ["junior_dev", "Wick", "Eager, asks good questions", "claude-sonnet-5-5", "low"],
+  ["qa", "Juno", "Kindly suspicious", "claude-sonnet-5-5", "medium"],
+];
+
+function addCompany(name: string, repoPath: string): Company {
+  const company: Company = {
+    id: crypto.randomUUID().slice(0, 8), name, repoPath, defaultBranch: "main", paused: false, createdAt: Date.now(),
+    settings: { autoMerge: false, dailyBudgetUsd: 20, maxQaFailures: 3, allowedDomains: ["registry.npmjs.org", "github.com"] },
+  };
+  companies.set(company.id, company);
+  emit(company.id, { type: "company.updated", company });
+  TEAM.forEach(([role, agentName, personality, model, effort], spriteSeed) => {
+    const agent: Agent = {
+      id: crypto.randomUUID(), companyId: company.id, role, name: agentName, personality, model, effort, spriteSeed,
+      activity: { state: "idle", detail: null, cardId: null, taskId: null, since: Date.now() },
+    };
+    agents.set(agent.id, agent);
+    emit(company.id, { type: "agent.updated", agent });
+  });
+  return company;
+}
+
+const team = (companyId: string, role: Role) => [...agents.values()].find((a) => a.companyId === companyId && a.role === role)!;
+
+function addCard(companyId: string, title: string, body: string, more: Partial<Card> = {}): Card {
+  const number = [...cards.values()].filter((c) => c.companyId === companyId).length + 1;
+  const card: Card = {
+    id: crypto.randomUUID(), companyId, number, title, body, column: "inbox", needsYou: null, requirements: null,
+    design: null, report: null, branch: null, createdAt: Date.now(), updatedAt: Date.now(), ...more,
+  };
+  cards.set(card.id, card);
+  emit(companyId, { type: "card.updated", card }, card.createdAt);
+  return card;
+}
+
+function setCard(card: Card, change: Partial<Card>) {
+  Object.assign(card, change, { updatedAt: Date.now() });
+  emit(card.companyId, { type: "card.updated", card });
+  return card;
+}
+
+function setTask(task: Task, change: Partial<Task>) {
+  Object.assign(task, change, { updatedAt: Date.now() });
+  emit(task.companyId, { type: "task.updated", task });
+}
+
+function say(card: Card, message: Pick<Message, "from" | "to" | "kind" | "body"> & Partial<Message>): Message {
+  const full: Message = {
+    id: crypto.randomUUID(), companyId: card.companyId, cardId: card.id, taskId: null, bubble: null, replyTo: null,
+    answeredAt: null, createdAt: Date.now(), ...message,
+  };
+  messages.set(full.id, full);
+  emit(card.companyId, { type: "message.updated", message: full }, full.createdAt);
+  return full;
+}
+
+function act(agent: Agent, state: Activity["state"], detail: string | null = null, card: Card | null = null, task: Task | null = null) {
+  agent.activity = { state, detail, cardId: card?.id ?? null, taskId: task?.id ?? null, since: Date.now() };
+  emit(agent.companyId, { type: "agent.activity", agentId: agent.id, activity: agent.activity });
+  const running = [...agents.values()].filter((a) => a.activity.state !== "idle" && a.activity.state !== "waiting").length;
+  if (running !== status.runningTurns) {
+    status.runningTurns = running;
+    sendStatus();
+  }
+}
+
+// ---- The script ------------------------------------------------------------
+
+const answers = new Map<string, () => void>();
+const decisions = new Map<string, (choice: "approve" | string) => void>();
+
+/** Waits, and keeps waiting while the company is paused or plan limits hold work back. */
+async function wait(card: Card, seconds: number) {
+  await Bun.sleep((seconds * 1000) / speed);
+  while (companies.get(card.companyId)?.paused || status.usagePause) await Bun.sleep(300);
+  if (card.column === "cancelled") throw new Refused("cancelled");
+  spent.set(card.companyId, (spent.get(card.companyId) ?? 0) + seconds * 0.013);
+}
+
+async function playCard(card: Card) {
+  const [pm, architect, senior, junior, qa] = TEAM.map(([role]) => team(card.companyId, role)) as [Agent, Agent, Agent, Agent, Agent];
+  setCard(card, { column: "pm_review" });
+  act(pm, "reading", "Reading README.md", card);
+  await wait(card, 5);
+  act(pm, "talking", "Asking you a question", card);
+  await wait(card, 2);
+  const question = say(card, {
+    from: pm.id, to: "user", kind: "question", bubble: "One quick thing before I write this up…",
+    body: "Two ways to read this card:\n\n1. Change it **for everyone** straight away.\n2. Add a switch, **off by default**.\n\nWhich would you like? I lean towards 2, since nobody gets a surprise.",
+  });
+  act(pm, "waiting", "Waiting for your answer", card);
+  setCard(card, { needsYou: { reason: "question", text: `${pm.name} asks: change it for everyone, or add a switch that's off by default?`, messageId: question.id } });
+  await new Promise<void>((done) => answers.set(question.id, done));
+
+  act(pm, "typing", "Writing the requirements", card);
+  await wait(card, 5);
+  setCard(card, { requirements: REQUIREMENTS, column: "design" });
+  say(card, { from: pm.id, to: architect.id, kind: "handoff", body: REQUIREMENTS, bubble: "All yours! I even numbered them." });
+  act(pm, "idle");
+
+  act(architect, "reading", "Reading src/settings.ts", card);
+  await wait(card, 4);
+  act(architect, "thinking", "Planning the work", card);
+  await wait(card, 5);
+  const branch = `compainy/card-${card.number}`;
+  setCard(card, { design: DESIGN, branch, column: "in_progress" });
+  const plan = (number: number, title: string, agent: Agent, dependsOn: string[], acceptance: string[]): Task => {
+    const task: Task = {
+      id: crypto.randomUUID(), companyId: card.companyId, cardId: card.id, number, title, acceptance, dependsOn,
+      description: "Follow the design above. Keep the change small and cover it with a test.", assigneeId: agent.id, status: "todo",
+      branch: null, qaFailures: 0, escalations: 0, summary: null, qaReport: null, createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    tasks.set(task.id, task);
+    setTask(task, {});
+    say(card, { from: architect.id, to: agent.id, taskId: task.id, kind: "handoff", body: `**${title}**\n\n${task.description}`, bubble: "A neat little box for you." });
+    return task;
+  };
+  const first = plan(1, "Store the setting", senior, [], ["The choice survives a restart", "Old settings files still load"]);
+  const second = plan(2, "Add the switch to the settings page", junior, [first.id], ["The switch works with the keyboard", "Turning it on applies at once"]);
+  act(architect, "idle");
+
+  await build(first, senior, false);
+  await build(second, junior, true);
+
+  act(architect, "reading", "Checking the combined result", card);
+  await wait(card, 4);
+  say(card, { from: architect.id, to: pm.id, kind: "report", body: "Signed off. Both parts fit the design.", bubble: "It holds together. I'm quietly pleased." });
+  act(architect, "idle");
+  act(pm, "typing", "Writing your report", card);
+  await wait(card, 4);
+  act(pm, "idle");
+  for (;;) {
+    setCard(card, { report: REPORT, column: "approval", needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null } });
+    const choice = await new Promise<string>((done) => decisions.set(card.id, done));
+    if (choice === "approve") break;
+    setCard(card, { column: "design", needsYou: null });
+    say(card, { from: "user", to: architect.id, kind: "chat", body: choice });
+    act(architect, "thinking", "Working out your changes", card);
+    await wait(card, 5);
+    act(architect, "idle");
+    setCard(card, { column: "in_progress" });
+    await build(plan([...tasks.values()].filter((t) => t.cardId === card.id).length + 1, "Make the changes you asked for", senior, [], ["Matches what the owner asked for"]), senior, false);
+  }
+  setCard(card, { column: "done", needsYou: null });
+
+  async function build(task: Task, dev: Agent, failsOnce: boolean) {
+    setTask(task, { status: "in_progress", branch: `${branch}-task-${task.number}` });
+    for (let attempt = 1; ; attempt++) {
+      act(dev, "reading", "Reading src/settings.ts", card, task);
+      await wait(card, 3);
+      act(dev, "typing", "Editing src/settings.ts", card, task);
+      await wait(card, 5);
+      act(dev, "running", "Running bun test", card, task);
+      await wait(card, 3);
+      setTask(task, { status: "qa", summary: attempt === 1 ? "Done, with a test for each criterion." : "The switch now takes focus and answers to Space." });
+      say(card, { from: dev.id, to: qa.id, taskId: task.id, kind: "handoff", body: task.summary!, bubble: attempt === 1 ? "Works on my machine!" : "Okay, *now* it works." });
+      act(dev, "idle");
+      setCard(card, { column: "qa" });
+      act(qa, "running", "Running bun test", card, task);
+      await wait(card, 5);
+      const failed = failsOnce && attempt === 1;
+      const report = failed
+        ? "**Failed.** The switch can't be reached with the Tab key.\n\n- [x] Turning it on applies at once\n- [ ] The switch works with the keyboard"
+        : `**Passed.**\n\n${task.acceptance.map((a) => `- [x] ${a}`).join("\n")}`;
+      setTask(task, { status: failed ? "changes_requested" : "merged", qaReport: report, qaFailures: task.qaFailures + (failed ? 1 : 0) });
+      say(card, { from: qa.id, to: failed ? dev.id : architect.id, taskId: task.id, kind: "report", body: report, bubble: failed ? "Found one! Sorry. Not sorry." : "I tried to break it. It won." });
+      act(qa, "idle");
+      if (!failed) return;
+      setCard(card, { column: "in_progress" });
+    }
+  }
+}
+
+const busy = new Set<string>();
+async function runInbox(companyId: string) {
+  if (busy.has(companyId)) return;
+  busy.add(companyId);
+  for (;;) {
+    const next = [...cards.values()].find((c) => c.companyId === companyId && c.column === "inbox");
+    if (!next) break;
+    await wait(next, 2).then(() => playCard(next)).catch(() => {});
+  }
+  busy.delete(companyId);
+}
+
+// ---- Documents -------------------------------------------------------------
+
+const REQUIREMENTS = `## Goal
+
+Let people choose, and surprise nobody.
+
+## Requirements
+
+1. A switch on the settings page, **off by default**.
+2. The choice is remembered between visits.
+3. It works with the keyboard and a screen reader.
+
+## Not included
+
+- Choosing a different setting per device.`;
+
+const DESIGN = `## Approach
+
+Keep the choice next to the other settings in \`src/settings.ts\`, and read it in one place.
+
+| Part | Change |
+|---|---|
+| \`src/settings.ts\` | New \`eveningMode\` field, \`false\` when missing |
+| \`src/page.tsx\` | A switch bound to the field |
+
+\`\`\`ts
+export const loadSettings = (raw: unknown) => ({ ...defaults, ...parse(raw) });
+\`\`\`
+
+Old settings files have no such field, so the default covers them.`;
+
+const REPORT = `## What you get
+
+A new switch on the settings page. It's **off** until someone turns it on, and the choice is remembered.
+
+## How it was checked
+
+- 14 tests pass, 5 of them new.
+- Juno found that the switch couldn't be reached with the keyboard. Wick fixed it.
+
+## Worth knowing
+
+The setting is per browser. Sharing it between devices would be a new card.`;
+
+const PATCH = `diff --git a/src/settings.ts b/src/settings.ts
+index 3b1c2aa..9f04e1d 100644
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -1,9 +1,11 @@
+ export interface Settings {
+   language: string;
++  eveningMode: boolean;
+ }
+ 
+-const defaults: Settings = { language: "en" };
++const defaults: Settings = { language: "en", eveningMode: false };
+ 
+ export function loadSettings(raw: unknown): Settings {
+-  return raw as Settings;
++  return { ...defaults, ...parse(raw) };
+ }
+diff --git a/src/settings.test.ts b/src/settings.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/settings.test.ts
+@@ -0,0 +1,5 @@
++import { expect, test } from "bun:test";
++
++test("old settings files still load", () => {
++  expect(loadSettings({ language: "nl" }).eveningMode).toBe(false);
++});
+`;
+
+// ---- Start state -----------------------------------------------------------
+
+if (process.env.MOCK !== "empty") {
+  const garden = addCompany("Pocket Garden", "~/code/pocket-garden");
+  spent.set(garden.id, 3.18);
+  addCard(garden.id, "Show when a plant was last watered", "Under the plant's name, small.", { column: "done", report: REPORT, requirements: REQUIREMENTS, design: DESIGN, createdAt: minutesAgo(1500), updatedAt: minutesAgo(1300) });
+  const failed = addCard(garden.id, "Import plants from a spreadsheet", "People keep lists in spreadsheets. Let them drop one in.", {
+    column: "pm_review", createdAt: minutesAgo(90), updatedAt: minutesAgo(40),
+    needsYou: { reason: "failed", text: "Mabel couldn't finish the requirements: Claude stopped responding twice. Nothing is lost.", messageId: null },
+  });
+  say(failed, { from: "user", to: team(garden.id, "pm").id, kind: "chat", body: "CSV is enough, no need for Excel files.", createdAt: minutesAgo(80) });
+  addCard(garden.id, "Gentler colours in the evening", "The app is too bright at night. Make it easier on the eyes after sunset.");
+  addCard(garden.id, "Let me undo deleting a plant", "I deleted my fern by accident. An undo for a few seconds would have saved it.");
+  addCompany("Tiny Tools", "~/code/tiny-tools");
+  setTimeout(() => runInbox(garden.id), 1500 / speed);
+}
+
+// ---- HTTP and WebSocket ----------------------------------------------------
+
+function find<T>(map: Map<string, T>, id: string | undefined, what: string): T {
+  const found = id === undefined ? undefined : map.get(id);
+  if (!found) throw new Refused(`That ${what} doesn't exist.`, 404);
+  return found;
+}
+const of = <T extends { companyId: string }>(map: Map<string, T>, company: Company) => [...map.values()].filter((x) => x.companyId === company.id);
+
+async function api(request: Request, url: URL): Promise<unknown> {
+  const [kind, id, action] = url.pathname.split("/").slice(2);
+  const route = `${request.method} ${kind}${id ? "/:id" : ""}${action ? `/${action}` : ""}`;
+  const body = async <T>() => (await request.json()) as T;
+  switch (route) {
+    case "GET companies":
+      return [...companies.values()].map((company): CompanySummary => {
+        const open = of(cards, company).filter((c) => c.column !== "done" && c.column !== "cancelled");
+        return { company, agents: of(agents, company), openCards: open.length, needsYou: open.filter((c) => c.needsYou).length, todayUsd: spent.get(company.id) ?? 0 };
+      });
+    case "POST companies": {
+      const { name, repoPath, createRepo } = await body<CreateCompanyRequest>();
+      if (!/^(\/|~\/)/.test(repoPath)) throw new Refused("Give the whole path of the folder, starting with / or ~/.");
+      if (!createRepo && /new|missing/.test(repoPath)) throw new Refused(`There's no folder at ${repoPath}. Check the path, or let compAIny create it.`);
+      return addCompany(name, repoPath);
+    }
+    case "GET companies/:id": {
+      const company = find(companies, id, "company");
+      return {
+        company, agents: of(agents, company), cards: of(cards, company), tasks: of(tasks, company), messages: of(messages, company).slice(-500),
+        turns: [], todayUsd: spent.get(company.id) ?? 0, lastSeq: events.length,
+      } satisfies CompanySnapshot;
+    }
+    case "GET companies/:id/events": {
+      const after = Number(url.searchParams.get("after") ?? 0);
+      return events.filter((e) => e.companyId === id && e.seq > after).slice(0, Number(url.searchParams.get("limit") ?? 500));
+    }
+    case "PATCH companies/:id": {
+      const company = find(companies, id, "company");
+      const { settings, ...rest } = await body<UpdateCompanyRequest>();
+      Object.assign(company, rest, { settings: { ...company.settings, ...settings } });
+      emit(company.id, { type: "company.updated", company });
+      return company;
+    }
+    case "POST companies/:id/cards": {
+      const company = find(companies, id, "company");
+      const { title, body: text } = await body<CreateCardRequest>();
+      const card = addCard(company.id, title, text);
+      void runInbox(company.id);
+      return card;
+    }
+    case "PATCH agents/:id": {
+      const agent = Object.assign(find(agents, id, "agent"), await body<UpdateAgentRequest>());
+      emit(agent.companyId, { type: "agent.updated", agent });
+      return agent;
+    }
+    case "GET status":
+      return status;
+    case "PATCH settings":
+      Object.assign(status.settings, await body<Partial<Settings>>());
+      sendStatus();
+      return status;
+    case "POST cards/:id/messages": {
+      const card = find(cards, id, "card");
+      const { to, body: text, replyTo } = await body<SendMessageRequest>();
+      const message = say(card, { from: "user", to, kind: replyTo ? "answer" : "chat", body: text, replyTo: replyTo ?? null });
+      if (replyTo) {
+        const question = Object.assign(find(messages, replyTo, "question"), { answeredAt: Date.now() });
+        emit(card.companyId, { type: "message.updated", message: question });
+        setCard(card, { needsYou: null });
+        answers.get(replyTo)?.();
+      } else {
+        const agent = find(agents, to, "agent");
+        setTimeout(() => say(card, { from: to, to: "user", kind: "answer", replyTo: message.id, body: "Thanks, noted. I'll work that in.", bubble: `${agent.name} nods and writes it down.` }), 3000 / speed);
+      }
+      return message;
+    }
+    case "POST cards/:id/approve": {
+      const card = find(cards, id, "card");
+      if (card.column !== "approval") throw new Refused("This card isn't ready to approve.", 409);
+      if (/undo/i.test(card.title) && !card.body.includes("​")) {
+        card.body += "​"; // refuse once, so the error can be seen
+        throw new Refused("You have uncommitted changes on main in ~/code/pocket-garden. Commit or stash them, then approve again. Nothing was merged.", 409);
+      }
+      setCard(card, { column: "done", needsYou: null });
+      decisions.get(card.id)?.("approve");
+      return card;
+    }
+    case "POST cards/:id/request-changes": {
+      const card = find(cards, id, "card");
+      decisions.get(card.id)?.((await body<RequestChangesRequest>()).body);
+      return card;
+    }
+    case "POST cards/:id/retry":
+      return setCard(find(cards, id, "card"), { needsYou: null, column: "inbox" });
+    case "POST cards/:id/cancel": {
+      const card = setCard(find(cards, id, "card"), { column: "cancelled", needsYou: null });
+      for (const agent of of(agents, find(companies, card.companyId, "company"))) if (agent.activity.cardId === card.id) act(agent, "idle");
+      return card;
+    }
+    case "GET cards/:id/diff":
+      return { patch: find(cards, id, "card").branch ? PATCH : "", truncated: false } satisfies CardDiff;
+    default:
+      throw new Refused("There's nothing here.", 404);
+  }
+}
+
+const server = Bun.serve<{ companyId: string | null }>({
+  hostname: "127.0.0.1",
+  port: Number(process.env.PORT ?? 4601),
+  routes: {
+    "/api/*": async (request: Request) => {
+      try {
+        return Response.json(await api(request, new URL(request.url)));
+      } catch (error) {
+        if (error instanceof Refused) return Response.json({ error: error.message }, { status: error.status });
+        console.error(error);
+        return Response.json({ error: "The mock server broke. See its log." }, { status: 500 });
+      }
+    },
+    "/ws": (request: Request, server: Bun.Server<{ companyId: string | null }>) => (server.upgrade(request, { data: { companyId: null } }) ? undefined : new Response("Expected a WebSocket", { status: 400 })),
+    "/*": page,
+  },
+  websocket: {
+    open: (socket) => void sockets.add(socket),
+    close: (socket) => void sockets.delete(socket),
+    message(socket, text) {
+      const { companyId, after } = JSON.parse(String(text)) as ClientMessage;
+      if (after > events.length || !companies.has(companyId)) return send(socket, { type: "error", error: "Start again from a new snapshot." });
+      socket.data.companyId = companyId;
+      for (const event of events) if (event.companyId === companyId && event.seq > after) send(socket, { type: "event", event });
+    },
+  },
+});
+console.log(`Mock compAIny: ${server.url}`);
