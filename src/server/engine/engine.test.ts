@@ -276,6 +276,10 @@ test("QA failures go to the Architect, then to the owner, whose answer starts an
   expect(task).toMatchObject({ qaFailures: 3, escalations: 2, status: "changes_requested" });
   const count = (job: string) => world.store.recentTurns(world.company.id, 200).filter((turn) => turn.job === job).length;
   expect([count("qa.test"), count("architect.escalation")]).toEqual([6, 1]);
+  // QA's latest report and the summary it is about have sections of their own.
+  const rewrite = world.requests.find((request) => isTurn(request, "revise_task"))!.prompt;
+  const tries = rewrite.split("## Earlier tries")[1]!.split("\n## ")[0]!;
+  expect([tries.split("Wrote the file and checked it.").length - 1, tries.split("the text is wrong").length - 1]).toEqual([2, 2]);
   await world.quiet();
 
   world.engine.sendMessage(id, { to: world.agent("architect").id, body: "Skip the hard part", replyTo: stuck.needsYou!.messageId! });

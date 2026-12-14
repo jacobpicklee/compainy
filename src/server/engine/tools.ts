@@ -40,7 +40,7 @@ const pictureInput = z.object({
 const findingInput = z.object({
   where: text(500).describe("File and line, or the name of what it is about."),
   problem: text(4000),
-  instead: text(4000).describe("The smaller alternative, concretely."),
+  instead: text(4000).describe("What to do instead, concretely."),
 });
 
 const holeInput = z.object({

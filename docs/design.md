@@ -66,6 +66,11 @@ New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
 that job.
 
+**How they work.** Every role that has turns gets rules of its own in its system prompt (`CRAFT` in
+`engine/prompts.ts`), and each job adds what only that job needs. They are based on
+[pstack](https://github.com/cursor/plugins/tree/main/pstack), which isn't installed: it is made
+for one agent that does everything, starts helpers and commits, and here the server does that.
+
 **Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer, InfoSec, Muse and the Janitor go, and hire them, at any time.
 Companies from before these roles existed start without them. Whoever is let go is only marked
 `away`, because old cards name them, and it's the same person who comes back. They get no jobs and

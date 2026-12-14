@@ -100,3 +100,6 @@ How it works: [docs/design.md](docs/design.md).
 Most of the office's pixel art comes from [pixtuoid](https://github.com/pixtuoid/pixtuoid)
 by its contributors, under the MIT license in
 [src/web/office/art/LICENSE](src/web/office/art/LICENSE).
+
+The way the agents work is based on [pstack](https://github.com/cursor/plugins/tree/main/pstack)
+by Lauren Tan, which is under the MIT license.
