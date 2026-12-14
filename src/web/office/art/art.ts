@@ -116,6 +116,7 @@ export interface Look {
 export interface Outfit {
   name: string;
   hat?: Drawing;
+  overalls?: Drawing;
   scarf?: Drawing;
 }
 
@@ -145,6 +146,21 @@ function outline(pen: CanvasRenderingContext2D, w: number, h: number) {
       if (!filled(x, y) && (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1))) pen.fillRect(x, y, 1, 1);
 }
 
+/** Draws on the shirt and nothing else, so hands and a cup stay in front. */
+function onShirt(pen: CanvasRenderingContext2D, { frames: [rows], palette: colours, w }: Drawing, middle: number, top: number, paint: Paint) {
+  const shirt = new Set(["B", ...Object.keys(ramps).filter((key) => ramps[key]![0] === "B")].map((key) => colourOf(key, paint)));
+  const { width, height } = pen.canvas;
+  const { data } = pen.getImageData(0, 0, width, height);
+  rows!.forEach((row, y) =>
+    [...row].forEach((key, i) => {
+      const x = middle - w / 2 + i, at = ((top + y) * width + x) * 4;
+      if (key === "." || !shirt.has(`#${[...data.subarray(at, at + 3)].map((part) => part.toString(16).padStart(2, "0")).join("")}`)) return;
+      pen.fillStyle = colours[key]!;
+      pen.fillRect(x, top + y, 1, 1);
+    }),
+  );
+}
+
 export function person(look: Look, pose: Pose, frame = 0): Figure {
   const { w, h, marks, frames } = sprites[pose];
   frame %= frames.length;
@@ -162,7 +178,8 @@ export function person(look: Look, pose: Pose, frame = 0): Figure {
     hair("behind");
     pen.drawImage(picture(pose, frame, look.paint), 1, top);
     hair("over");
-    const { hat, scarf } = look.wears ?? {};
+    const { hat, overalls, scarf } = look.wears ?? {};
+    if (overalls) onShirt(pen, overalls, 1 + headX, 33, look.paint);
     if (scarf && view !== "crown") pen.drawImage(drawn(scarf), 1 + headX - Math.ceil(scarf.w / 2), 31);
     if (hat) {
       // It goes over any hairstyle, so nothing sticks out on top.

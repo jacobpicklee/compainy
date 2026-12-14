@@ -85,6 +85,20 @@ describe("the office", () => {
     }
   });
 
+  test("the broom closet and the Janitor with their broom are in full sight", () => {
+    for (const { name, layout } of rooms) {
+      const { things, closet, post, owner, board, lift, lights, windows } = layout;
+      const { at } = closet.seat;
+      const door = things.find(({ art }) => art === "closet")!;
+      const janitor = { x: at.x - 12, y: at.y - 48, w: 28, h: 48 };
+      const others = [post.seat, post.visit, layout.whiteboard, ...owner.visits].map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 }));
+      expect(inside(janitor, layout) && !overlap(janitor, door), name).toBe(true);
+      for (const other of [lift, lights, board, ...others, ...deskBoxes(layout), ...layout.props.filter(({ desk }) => !desk), ...things])
+        for (const box of [janitor, door]) if (other !== door) expect(overlap(box, other), `${name}: ${"art" in other ? other.art : ""}`).toBe(false);
+      for (const pane of windows) expect(overlap(door, pane), name).toBe(false);
+    }
+  });
+
   test("everybody can walk to every spot, around all of it", () => {
     for (const { name, layout } of rooms) {
       const floor = new Floor(layout);

@@ -2,7 +2,9 @@
 import type { OfficeTheme } from "../../shared/theme.ts";
 import type { Role } from "../../shared/types.ts";
 import { repaint, type Look, type Paint } from "./art/art.ts";
+import { cap, overalls } from "./art/janitor.ts";
 import { lightness, mix, shade, tame } from "./colour.ts";
+import { worn } from "./props.ts";
 
 const HAIRSTYLES: Look["hair"][] = ["bun", "long", "side_part", "crop", "curls", "shaggy", "messy", "mop", "ponytail"];
 const HAIR = ["#8a3b1c", "#2b2730", "#1d120c", "#c8642e", "#a8a8b0", "#c7a34a", "#5b3a29", "#523210"];
@@ -18,8 +20,10 @@ const CLOTHES: Record<Role, [shirt: string, trousers: string, dyed?: string]> = 
   infosec: ["#2b3350", "#1b1f2e"],
   uiux: ["#cf5f3a", "#3a2f3f"],
   muse: ["#b9a0ea", "#46508a", "#e58fc0"],
-  janitor: ["#5f7f8f", "#33424d"],
+  janitor: ["#d8cba6", "#4f7ab8"],
 };
+/** For the Janitor, at any time of the year. */
+export const UNIFORM = { name: "cap and overalls", hat: worn(cap), overalls: worn(overalls) };
 
 /** Each role picks from two hairstyles, so that few colleagues have the same. */
 export function lookOf({ role, spriteSeed }: { role: Role; spriteSeed: number }): Look {
@@ -27,8 +31,10 @@ export function lookOf({ role, spriteSeed }: { role: Role; spriteSeed: number })
   const place = ROLES.indexOf(role);
   const [shirt, trousers, dyed] = CLOTHES[role];
   return {
-    hair: HAIRSTYLES[(place * 2 + (seed % 2)) % HAIRSTYLES.length]!,
+    // Short enough for the Janitor's cap.
+    hair: role === "janitor" ? "crop" : HAIRSTYLES[(place * 2 + (seed % 2)) % HAIRSTYLES.length]!,
     paint: { B: shirt, H: dyed ?? HAIR[(place + (seed >> 1)) % HAIR.length]!, S: SKIN[(place + (seed >> 2)) % SKIN.length]!, P: trousers },
+    wears: role === "janitor" ? UNIFORM : undefined,
   };
 }
 

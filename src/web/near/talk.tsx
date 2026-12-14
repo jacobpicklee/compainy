@@ -9,6 +9,7 @@ import { isOpen, shorten, type CompanyState } from "../lib/state.ts";
 import { count, DOING, ROLE_NAMES } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { Ago, Problem, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
+import { CleaningUp } from "./cleaning.tsx";
 import { MessageItem } from "./conversation.tsx";
 import { UpClose } from "./face.tsx";
 import { Near, PutBack } from "./near.tsx";
@@ -31,7 +32,7 @@ export function Talk({ agent, state, close }: Close & { agent: Agent }) {
     <Near kind="talk" label={`Talking to ${agent.name}`} close={close} talking>
       <div className="talker"><UpClose agent={agent} /></div>
       <div className="words" ref={words} tabIndex={-1}>
-        <PutBack close={close} />
+        <div className="rail"><PutBack close={close} /></div>
         <h2>{agent.name} <span>{role}</span></h2>
         {card ? (
           <>
@@ -74,6 +75,8 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
         <Discuss agent={agent} state={state} />
       ) : agent.role === "architect" ? (
         <Write agent={agent} state={state} first={card} close={close} />
+      ) : agent.role === "janitor" ? (
+        <CleaningUp agent={agent} state={state} />
       ) : (
         pm && <p className="help">If something should be different, tell <Link to={urls.person(pm.companyId, pm.id)} replace>{pm.name}</Link>. They pass it on.</p>
       )}

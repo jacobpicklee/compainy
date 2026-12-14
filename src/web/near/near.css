@@ -9,7 +9,6 @@
 .rail { position: absolute; z-index: 2; inset: 8px 8px 8px auto; width: 44px; pointer-events: none; }
 .put-back { position: sticky; top: 8px; display: block; pointer-events: auto; width: 44px; height: 44px; padding: 0; border: 0; background: var(--back, none); font: 30px/1 var(--nook); -webkit-font-smoothing: none; }
 .put-back:hover { background: color-mix(in srgb, currentColor 14%, var(--back, transparent)); }
-.words > .put-back { position: absolute; right: 8px; top: 8px; }
 
 .confirm { max-width: min(440px, calc(100vw - 32px)); margin: auto; padding: 24px; border: 0; background: #fffdf3; color: var(--ink); box-shadow: 0 0 0 4px var(--line); }
 .confirm[open] { display: grid; gap: 14px; }
@@ -158,12 +157,18 @@ button.frame { cursor: zoom-in; }
 /* Talking ------------------------------------------------------------------ */
 
 .talk { display: flex; align-items: end; width: 800px; margin-bottom: env(safe-area-inset-bottom); }
-.talker { flex: none; height: 276px; margin-right: -16px; z-index: 1; pointer-events: none; overflow: hidden; }
-.words { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; flex: 1; min-width: 0; padding: 22px 26px 26px 34px; background: #fffdf3; box-shadow: 0 0 0 4px var(--line); font-size: 18px; line-height: 1.45; }
+.talker { position: sticky; bottom: 0; flex: none; height: 276px; margin-right: -16px; z-index: 1; pointer-events: none; overflow: hidden; }
+.words { --back: #fffdf3; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; flex: 1; min-width: 0; padding: 22px 26px 26px 34px; background: #fffdf3; box-shadow: 0 0 0 4px var(--line); font-size: 18px; line-height: 1.45; }
 .words h2 { margin: 0 40px -4px 0; font-size: 20px; }
 .words h2 span { color: var(--soft); }
 .words .buttons:empty { display: none; }
 .last .help { white-space: nowrap; }
+
+/* The Janitor's leftovers */
+.cleaning, .leftovers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.leftovers { font-size: 16px; }
+.leftovers li { padding-left: 12px; border-left: 4px solid var(--hair); }
+.leftovers code { overflow-wrap: anywhere; font-size: 14px; }
 
 /* Lift --------------------------------------------------------------------- */
 
@@ -244,7 +249,7 @@ button.frame { cursor: zoom-in; }
   .lanes { min-height: 74vh; }
   .cork { padding: 10px; }
   .talk { display: block; width: 100%; }
-  .talker { height: 184px; margin: 40px 0 -4px 14px; }
+  .talker { position: static; height: 184px; margin: 40px 0 -4px 14px; }
   .talker .face { zoom: .6667; }
   .words { padding: 18px 18px 24px; font-size: 17px; }
   .sheet { box-shadow: 0 0 0 4px var(--line); }

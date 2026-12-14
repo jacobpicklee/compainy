@@ -68,6 +68,9 @@ export function cut(prop: Pick<OfficeProp, "palette" | "frames">): Drawing {
   return drawing;
 }
 
+/** Something to wear. It gets no line of its own, because whoever wears it has one. */
+export const worn = ({ palette, frames }: Pick<OfficeProp, "palette" | "frames">): Drawing => ({ w: frames[0]![0]!.length, h: frames[0]!.length, palette, frames, foot: { x: 0, w: 0 } });
+
 /**
  * What's in the office now, the most important first. At Christmas, a decoration with the name
  * of something that's always there is that thing dressed up, and takes its place.

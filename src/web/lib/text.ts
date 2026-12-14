@@ -33,6 +33,13 @@ export function duration(ms: number): string {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+/** As the Finder counts: 1 GB is a thousand MB. */
+export function size(bytes: number): string {
+  const mb = bytes / 1e6;
+  if (mb >= 999.5) return `${(mb / 1000).toFixed(1).replace(".0", "")} GB`;
+  return mb < 1 ? "less than 1 MB" : `${Math.round(mb)} MB`;
+}
+
 const JOBS: Record<string, string> = {
   "pm.review": "Writing the requirements",
   "pm.wrap_up": "Writing the report",
