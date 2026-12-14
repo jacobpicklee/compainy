@@ -3,7 +3,7 @@ import type { Role } from "../../shared/types.ts";
 import { arrange } from "./layout.ts";
 import { World } from "./world.ts";
 
-const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa", "reviewer", "infosec", "uiux"];
+const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa", "reviewer", "infosec", "uiux", "muse"];
 const SIZES = { wide: arrange(480, 300), tall: arrange(250, 520) };
 let now: number;
 let world: World;
@@ -25,12 +25,12 @@ beforeEach(() => open());
 describe.each(Object.entries(SIZES))("in the %s office", (_, layout) => {
   beforeEach(() => open(layout));
 
-  test("people with work sit at their own desk, and InfoSec stands by the lift", () => {
+  test("people with work sit at their own desk, InfoSec stands by the lift, and Muse sits on the beanbag", () => {
     for (const role of ROLES) world.set(role, "typing");
     pass(1);
     expect(world.people.map(({ spot, pose }) => [spot.id, pose])).toEqual([
       ["pm-seat", "typing"], ["architect-seat", "typing"], ["senior_dev-seat", "typing_back"], ["junior_dev-seat", "typing_back"], ["qa-seat", "typing"],
-      ["reviewer-seat", "typing"], ["post", "standing"], ["uiux-seat", "typing"],
+      ["reviewer-seat", "typing"], ["post", "standing"], ["uiux-seat", "typing"], ["muse-seat", "typing"],
     ]);
   });
 

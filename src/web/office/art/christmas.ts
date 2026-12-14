@@ -1,7 +1,7 @@
 // Christmas decorations, drawn for this office in the style of the other art.
 
 /** The rows of a drawing. */
-const rows = (text: string) => text.trim().split("\n").map((row) => row.trim());
+export const rows = (text: string) => text.trim().split("\n").map((row) => row.trim());
 
 export const decorations = {
   santa: {

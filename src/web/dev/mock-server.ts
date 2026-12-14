@@ -14,7 +14,7 @@ import type { OfficeTheme } from "../../shared/theme.ts";
 import { OPTIONAL_ROLES } from "../../shared/types.ts";
 import type {
   Activity, Agent, Card, CardDiff, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
-  CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Message, RequestChangesRequest, Role,
+  CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Idea, Message, PassRequest, RequestChangesRequest, Role,
   SendMessageRequest, ServerMessage, Settings, StaffRequest, Task, TellRequest, Turn, UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
 
@@ -34,6 +34,7 @@ const companies = new Map<string, Company>();
 const agents = new Map<string, Agent>();
 const cards = new Map<string, Card>();
 const tasks = new Map<string, Task>();
+const ideas = new Map<string, Idea>();
 const messages = new Map<string, Message>();
 const turns = new Map<string, Turn>();
 const events: CompanyEvent[] = [];
@@ -69,6 +70,7 @@ const TEAM: [Role, string, string, string, Agent["effort"]][] = [
   ["reviewer", "Odile", "Reads everything twice", "claude-opus-5-5", "medium"],
   ["infosec", "Bram", "Trusts nobody, politely", "claude-opus-5-5", "medium"],
   ["uiux", "Linnea", "Moves everything two pixels", "claude-opus-5-5", "medium"],
+  ["muse", "Isolde", "Always somewhere else, then back with something", "claude-opus-5-5", "medium"],
 ];
 
 function addCompany(name: string, repoPath: string, defaultBranch = "main"): Company {
@@ -137,6 +139,20 @@ function setCard(card: Card, change: Partial<Card>) {
   return card;
 }
 
+function addIdea(companyId: string, title: string, body: string, hours: number, more: Partial<Idea> = {}) {
+  const number = [...ideas.values()].filter((idea) => idea.companyId === companyId).length + 1;
+  const at = minutesAgo(hours * 60);
+  const idea: Idea = { id: crypto.randomUUID(), companyId, number, title, body, status: "open", reason: null, cardId: null, createdAt: at, updatedAt: at, ...more };
+  ideas.set(idea.id, idea);
+  emit(companyId, { type: "idea.updated", idea }, at);
+}
+
+function setIdea(idea: Idea, change: Partial<Idea>) {
+  Object.assign(idea, change, { updatedAt: Date.now() });
+  emit(idea.companyId, { type: "idea.updated", idea });
+  return idea;
+}
+
 function setTask(task: Task, change: Partial<Task>) {
   Object.assign(task, change, { updatedAt: Date.now() });
   emit(task.companyId, { type: "task.updated", task });
@@ -185,6 +201,7 @@ function startTurn(agent: Agent, card: Card | null, task: Task | null) {
     reviewer: "reviewer.review",
     infosec: "infosec.check",
     uiux: card?.column === "design" ? "uiux.mockup" : "dev.work",
+    muse: "chat",
   }[agent.role];
   addTurn(agent, card, task, job === "dev.work" && (task?.qaFailures || task?.reviewRounds) ? "dev.fix" : job);
 }
@@ -431,7 +448,7 @@ if (process.env.MOCK !== "empty") {
   const garden = addCompany("Pocket Garden", "~/code/pocket-garden");
   decorate(garden, { decorating: null, theme: guild });
   spent.set(garden.id, 3.18);
-  addCard(garden.id, "Show when a plant was last watered", "Under the plant's name, small.", { column: "done", report: REPORT, requirements: REQUIREMENTS, design: DESIGN, createdAt: minutesAgo(1500), updatedAt: minutesAgo(1300) });
+  const watered = addCard(garden.id, "Show when a plant was last watered", "Under the plant's name, small.", { column: "done", report: REPORT, requirements: REQUIREMENTS, design: DESIGN, createdAt: minutesAgo(1500), updatedAt: minutesAgo(1300) });
   const failed = addCard(garden.id, "Import plants from a spreadsheet", "People keep lists in spreadsheets. Let them drop one in.", {
     column: "pm_review", createdAt: minutesAgo(90), updatedAt: minutesAgo(40),
     needsYou: { reason: "failed", text: "Mabel couldn't finish the requirements: Claude stopped responding twice. Nothing is lost.", messageId: null },
@@ -443,8 +460,14 @@ if (process.env.MOCK !== "empty") {
   answers.set(mockup.id, () => setCard(look, { mockup: { text: MOCKUP, pictures: AGREED } }));
   addCard(garden.id, "Gentler colours in the evening", "The app is too bright at night. Make it easier on the eyes after sunset.");
   addCard(garden.id, "Let me undo deleting a plant", "I deleted my fern by accident. An undo for a few seconds would have saved it.");
+  addIdea(garden.id, "Show when a plant was last watered", "You keep the date already, but nobody can see it.", 98, { status: "card", cardId: watered.id });
+  addIdea(garden.id, "Share a garden with friends", "Give every garden a link, so that somebody can water it while you're away.\n\nPeople ask each other for this anyway.", 74, { status: "passed", reason: "I don't want accounts or links. It should stay on one device." });
+  addIdea(garden.id, "Badges for watering on time", "A small leaf for every week without a dry plant.", 73, { status: "passed" });
+  addIdea(garden.id, "Warn before a frost", "Say the evening before which plants should come inside.\n\n- The app already knows which ones are on the balcony.\n- It would be the first reason to open it in winter.", 26);
+  addIdea(garden.id, "A plant of the day", "Open with one plant that needs you today, instead of the whole list. Most days that's **all you need to see**, and the list is one tap away.", 2);
   const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
   for (const role of OPTIONAL_ROLES) agents.delete(team(tools.id, role).id);
+  addIdea(tools.id, "A dark terminal theme", "Half of the people who use it have a dark terminal, and the grey is hard to read there.", 400);
   addBigCompany();
   setTimeout(() => runInbox(garden.id), 1500 / speed);
 }
@@ -454,7 +477,8 @@ function addBigCompany() {
   const company = addCompany(BIG_NAME, BIG_PATH, "develop");
   decorate(company, { decorating: null, theme: greenhouse });
   company.settings.copyPaths = ["target"];
-  const [pm, architect, senior, junior, qa, reviewer, infosec, uiux] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent];
+  const [pm, architect, senior, junior, qa, reviewer, infosec, uiux, muse] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent];
+  letGo(muse);
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
     column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, security: SECURITY, mockup: { text: MOCKUP, pictures: AGREED }, branch: "compainy/card-1", createdAt: minutesAgo(600),
     needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
@@ -529,7 +553,7 @@ async function api(request: Request, url: URL): Promise<unknown> {
     case "GET companies/:id": {
       const company = find(companies, id, "company");
       return {
-        company, agents: of(agents, company), cards: of(cards, company), tasks: of(tasks, company), messages: of(messages, company).slice(-500),
+        company, agents: of(agents, company), cards: of(cards, company), tasks: of(tasks, company), ideas: of(ideas, company), messages: of(messages, company).slice(-500),
         turns: of(turns, company).slice(-200), todayUsd: spent.get(company.id) ?? 0, lastSeq: events.length,
       } satisfies CompanySnapshot;
     }
@@ -556,20 +580,33 @@ async function api(request: Request, url: URL): Promise<unknown> {
     }
     case "POST companies/:id/messages": {
       const company = find(companies, id, "company");
-      const pm = of(agents, company).find(({ role }) => role === "pm")!;
+      const { body: text, to } = await body<TellRequest>();
+      const agent = to ? find(agents, to, "agent") : team(company.id, "pm");
       const put = (fields: Pick<Message, "from" | "to" | "kind" | "body"> & Partial<Message>): Message => {
         const message: Message = { id: crypto.randomUUID(), companyId: company.id, cardId: null, taskId: null, bubble: null, replyTo: null, answeredAt: null, createdAt: Date.now(), ...fields };
         messages.set(message.id, message);
         emit(company.id, { type: "message.updated", message });
         return message;
       };
-      const message = put({ from: "user", to: pm.id, kind: "chat", body: (await body<TellRequest>()).body });
+      const message = put({ from: "user", to: agent.id, kind: "chat", body: text });
       setTimeout(() => {
+        if (agent.role === "muse") return void put({ from: agent.id, to: "user", kind: "answer", replyTo: message.id, body: "Oh, I like that. What if it did this by itself, the first time somebody needs it? I'll sleep on it and pin something up tomorrow.", bubble: "Hmm… what if it could fly?" });
         const card = addCard(company.id, message.body.slice(0, 60), message.body);
-        put({ from: pm.id, to: "user", kind: "answer", replyTo: message.id, body: `That's card ${card.number} now. I'll get to it next.`, bubble: "Straight onto the board!" });
+        put({ from: agent.id, to: "user", kind: "answer", replyTo: message.id, body: `That's card ${card.number} now. I'll get to it next.`, bubble: "Straight onto the board!" });
         void runInbox(company.id);
       }, 3000 / speed);
       return message;
+    }
+    case "POST ideas/:id/pass": {
+      const { reason } = await body<PassRequest>();
+      return setIdea(find(ideas, id, "idea"), { status: "passed", reason: reason ?? null });
+    }
+    case "POST ideas/:id/card": {
+      const idea = find(ideas, id, "idea");
+      const card = addCard(idea.companyId, idea.title, idea.body);
+      setIdea(idea, { status: "card", cardId: card.id });
+      void runInbox(card.companyId);
+      return card;
     }
     case "POST companies/:id/cards": {
       const company = find(companies, id, "company");

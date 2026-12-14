@@ -4,9 +4,9 @@ import type { Agent, Card } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { Link, urls } from "../lib/router.tsx";
-import { lastWords, visits } from "../lib/room.ts";
+import { lastWords, openIdeas, visits } from "../lib/room.ts";
 import { isOpen, shorten, type CompanyState } from "../lib/state.ts";
-import { DOING, ROLE_NAMES } from "../lib/text.ts";
+import { count, DOING, ROLE_NAMES } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { Ago, Problem, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
 import { MessageItem } from "./conversation.tsx";
@@ -60,14 +60,17 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
   const card = activity.cardId ? state.cards[activity.cardId] : undefined;
   const last = lastWords(agent.id, state.messages);
   const pm = Object.values(state.agents).find(({ role }) => role === "pm");
+  const ideas = agent.role === "muse" ? openIdeas(state).length : 0;
+  const discusses = agent.role === "pm" || agent.role === "muse";
   return (
     <>
       <p>
         {activity.detail ?? DOING[activity.state]}{card && <>, for <Link to={urls.card(card.companyId, card.number)}>{card.title}</Link></>}.
         {state.company!.paused && activity.state === "idle" && " Work is paused."}
       </p>
-      {last && agent.role !== "pm" && <p className="last"><q>{last.bubble ?? shorten(last.body)}</q> <span className="help">To <Who id={last.to} agents={state.agents} />, <Ago at={last.createdAt} /></span></p>}
-      {agent.role === "pm" ? (
+      {last && !discusses && <p className="last"><q>{last.bubble ?? shorten(last.body)}</q> <span className="help">To <Who id={last.to} agents={state.agents} />, <Ago at={last.createdAt} /></span></p>}
+      {ideas > 0 && <p><Link to={urls.thing(agent.companyId, "ideas")} replace>{count(ideas, "open idea")}</Link> on the board.</p>}
+      {discusses ? (
         <Discuss agent={agent} state={state} />
       ) : agent.role === "architect" ? (
         <Write agent={agent} state={state} first={card} close={close} />
@@ -81,12 +84,12 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
 /** How much of what was said before is in sight. */
 const LATEST = 12;
 
-/** Anything the owner wants to say to the PM, who can act on it. */
+/** Anything the owner wants to say to the PM, who can act on it, or to Muse, who may have an idea. */
 function Discuss({ agent, state }: { agent: Agent; state: CompanyState }) {
   const { live } = useApp();
   const [text, setText] = useDraft(`tell:${agent.id}`);
   const { busy, error, run } = useAction();
-  const said = Object.values(state.messages).filter(({ cardId }) => cardId === null).sort((a, b) => a.createdAt - b.createdAt).slice(-LATEST);
+  const said = Object.values(state.messages).filter(({ cardId, from, to }) => cardId === null && (from === agent.id || to === agent.id)).sort((a, b) => a.createdAt - b.createdAt).slice(-LATEST);
   const last = said.at(-1);
   const list = useRef<HTMLOListElement>(null);
   useLayoutEffect(() => {
@@ -101,12 +104,12 @@ function Discuss({ agent, state }: { agent: Agent; state: CompanyState }) {
         onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
-            live.put({ type: "message.updated", message: await api.tell(agent.companyId, { body: text.trim() }) });
+            live.put({ type: "message.updated", message: await api.tell(agent.companyId, { to: agent.id, body: text.trim() }) });
             setText("");
           });
         }}
       >
-        <textarea aria-label={`Message to ${agent.name}`} placeholder={last ? undefined : "Something you want, or a question about the work"} value={text} rows={2} required onChange={(event) => setText(event.target.value)} onKeyDown={sendOnEnter} />
+        <textarea aria-label={`Message to ${agent.name}`} placeholder={last ? undefined : agent.role === "muse" ? "What you'd like ideas for" : "Something you want, or a question about the work"} value={text} rows={2} required onChange={(event) => setText(event.target.value)} onKeyDown={sendOnEnter} />
         <Problem text={error} />
         <div className="buttons"><button className="ink" disabled={busy || !text.trim()}>{busy ? "Saying…" : "Say it"}</button></div>
       </form>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { agent, card, event, message, snapshot, task, turn } from "./fixtures.ts";
+import { agent, card, event, idea, message, snapshot, task, turn } from "./fixtures.ts";
 import { applyEvent, applyReply, feedFromHistory, fromSnapshot, needsOwner } from "./state.ts";
 
 const start = fromSnapshot(snapshot());
@@ -106,6 +106,13 @@ describe("applyReply", () => {
   test("never puts an older card over a newer one", () => {
     const state = applyEvent(start, event(11, { type: "card.updated", card: card({ column: "design", updatedAt: 9 }) }));
     expect(applyReply(state, { type: "card.updated", card: card({ updatedAt: 5 }) })).toBe(state);
+  });
+
+  test("an idea follows its events, and a reply never takes a decision back", () => {
+    const passed = idea({ status: "passed", updatedAt: 9 });
+    const state = applyEvent(fromSnapshot(snapshot({ ideas: [idea()] })), event(11, { type: "idea.updated", idea: passed }));
+    expect(state.ideas).toEqual({ i1: passed });
+    expect(applyReply(state, { type: "idea.updated", idea: idea({ status: "card", updatedAt: 5 }) })).toBe(state);
   });
 
   test("keeps what an agent is doing and leaves lastSeq alone", () => {

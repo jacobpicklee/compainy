@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 /** What you can look at closely in an office, besides its people, its cards and the computer. */
-const THINGS = ["board", "tray", "lift", "whiteboard", "shelf", "news"] as const;
+const THINGS = ["board", "tray", "lift", "whiteboard", "shelf", "news", "ideas"] as const;
 export type Thing = (typeof THINGS)[number];
 
 export type Route =

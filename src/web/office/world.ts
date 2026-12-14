@@ -78,7 +78,7 @@ export class World {
     for (const pet of this.pets) Object.assign(pet, { at: this.floor.somewhere(this.random()), path: [] });
   }
 
-  private workplace = ({ role }: Pick<Person, "role">): Workplace => (role === "infosec" ? this.layout.post : this.layout.desks[role]);
+  private workplace = ({ role }: Pick<Person, "role">): Workplace => (role === "infosec" ? this.layout.post : role === "muse" ? this.layout.beanbag : this.layout.desks[role]);
 
   /** Who works here now. Whatever was on its way to somebody who left is forgotten. */
   setTeam(team: Pick<Person, "id" | "role" | "state" | "asking">[]) {

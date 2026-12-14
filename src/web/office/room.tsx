@@ -34,7 +34,7 @@ export interface Saying {
   text: string;
 }
 
-export interface RoomProps extends Pick<RoomView, "lights" | "notes" | "papers" | "paperwork" | "christmas" | "theme" | "hour"> {
+export interface RoomProps extends Pick<RoomView, "lights" | "notes" | "ideas" | "papers" | "paperwork" | "christmas" | "theme" | "hour"> {
   team: Teammate[];
   /** The clock only tells the time. */
   labels: Record<Exclude<Use, "clock">, string>;
@@ -55,6 +55,7 @@ const sideOf = ({ x, w }: Box, room: number) => (x + w / 2 < room * 0.3 ? "left"
 export function Room(props: RoomProps) {
   const { team, labels, focus, christmas, theme } = props;
   const pets = petsOf(theme);
+  const hasIdeas = props.ideas !== null;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useSize(box);
@@ -127,12 +128,12 @@ export function Room(props: RoomProps) {
     if (!layout) return [];
     const { board, lift, lights, owner, things } = layout;
     const pad = (box: Box, by: number): Box => ({ x: box.x - by, y: box.y - by, w: box.w + by * 2, h: box.h + by * 2 });
-    const standing = things.flatMap(({ use, x, y, w, h }) => (use && use !== "clock" ? [[use, { x, y, w, h }] as [typeof use, Box]] : []));
+    const standing = things.flatMap(({ use, x, y, w, h }) => (use && use !== "clock" && (use !== "ideas" || hasIdeas) ? [[use, { x, y, w, h }] as [typeof use, Box]] : []));
     return [
       ["board", pad(board, 4)], ["lift", lift], ["lights", pad(lights, 3)], ...standing,
       ["papers", pad(owner.tray, 2)], ["computer", { x: owner.x, y: owner.y - 4, w: 56, h: 48 }],
     ];
-  }, [layout]);
+  }, [layout, hasIdeas]);
   /** Over its drawing, and never too small to hit. */
   const at = ({ x, y, w, h }: Box): CSSProperties => {
     const [width, height] = [Math.max(least, w * scale), Math.max(least, h * scale)];

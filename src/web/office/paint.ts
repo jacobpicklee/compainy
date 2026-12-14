@@ -3,9 +3,10 @@
 import type { OfficeTheme } from "../../shared/theme.ts";
 import type { ActivityState, Role } from "../../shared/types.ts";
 import { blank, drawn, framesOf, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
+import { furniture } from "./art/muse.ts";
 import { decoration, deskLights, dressed, isDecoration, petHat, snowOn, TWINKLE_MS, TWINKLES, wallDecorations } from "./christmas.ts";
 import { mix, shade } from "./colour.ts";
-import type { Box, Layout } from "./layout.ts";
+import type { Box, Layout, Spot } from "./layout.ts";
 import { coatOf, paintFor, petsOf, styleOf, type Style } from "./looks.ts";
 import type { Placed } from "./place.ts";
 import { cut } from "./props.ts";
@@ -28,6 +29,8 @@ export interface RoomView {
   lights: boolean;
   /** The colours of the cards in each column of the task board. */
   notes: string[][];
+  /** The colours of the open ideas. Null: there's no ideas board. */
+  ideas: string[] | null;
   /** Papers that wait on the owner's desk. */
   papers: number;
   /** How much paper each person has used today, from 0 to 3. */
@@ -81,6 +84,28 @@ function glyph(pen: Pen, rows: string[], x: number, y: number, colour: string, l
   dots(0, 0);
 }
 export const question = (pen: Pen, x: number, y: number) => glyph(pen, MARK, Math.round(x) - 3, Math.round(y), "#ffd65c", "#16121a");
+
+/** The open ideas as notes on their board, as many as it has room for. */
+function pinIdeas(pen: Pen, x: number, y: number, ideas: string[]) {
+  ideas.slice(0, 9).forEach((colour, i) => {
+    const [left, top] = [x + 3 + (i % 3) * 8, y + 11 + Math.floor(i / 3) * 8];
+    pen.fillStyle = "#00000050";
+    pen.fillRect(left + 1, top + 1, 6, 6);
+    pen.fillStyle = colour;
+    pen.fillRect(left, top, 6, 6);
+    pen.fillStyle = shade(colour, -3);
+    pen.fillRect(left + 1, top + 2, 4, 1);
+    pen.fillRect(left + 1, top + 4, 3, 1);
+  });
+}
+
+/** Seen from behind its screen. */
+export function laptop(pen: Pen, x: number, y: number, colour: string) {
+  for (const [dx, dy, w, h, fill] of [[-9, -13, 18, 12, DARK], [-8, -12, 16, 10, "#c3c9d6"], [-8, -12, 16, 1, "#eef1f7"], [-1, -8, 2, 2, colour]] as const) {
+    pen.fillStyle = fill;
+    pen.fillRect(x + dx, y + dy, w, h);
+  }
+}
 
 // ---- What stays the same ---------------------------------------------------
 
@@ -295,11 +320,13 @@ export class RoomPainter {
     }
 
     for (const { art, x, y, w, z, use } of layout.things) {
-      if (isDecoration(art)) {
-        const drawing = decoration(art);
+      if (use === "ideas" && !view.ideas) continue;
+      const drawing = isDecoration(art) ? decoration(art) : art in furniture ? cut(furniture[art as keyof typeof furniture]) : null;
+      if (drawing) {
         add(z, () => {
           shadow(pen, x + drawing.foot.x + drawing.foot.w / 2, z, Math.max(8, drawing.foot.w));
-          stamp(drawn(drawing, beat(TWINKLE_MS)), x, y);
+          stamp(drawn(drawing, beat(TWINKLE_MS)), x, y, use);
+          if (use === "ideas") pinIdeas(pen, x, y, view.ideas!);
         });
         if (art === "tree" && view.lights) lights.push({ x: x + w / 2, y: y + 34, r: 30, colour: "#ffcf7a" });
         continue;
@@ -311,15 +338,23 @@ export class RoomPainter {
       });
     }
 
+    const sitting = (role: string, seat: Spot) => world.people.find((person) => person.role === role && person.settled && person.spot === seat);
+    const screen = (sitter: Person | undefined) => (sitter && isWorking(sitter.state) && SCREEN[sitter.state]) || null;
     for (const [role, desk] of Object.entries(layout.desks)) {
-      const sitter = world.people.find((person) => person.role === role);
-      const there = sitter && sitter.settled && sitter.spot === desk.seat;
-      const colour = there && isWorking(sitter.state) ? (SCREEN[sitter.state] ?? null) : null;
+      const there = sitting(role, desk.seat);
+      const colour = screen(there);
       const placed = layout.props.find((prop) => prop.desk === role);
       const paper = view.paperwork[role as Role] ?? 0;
       // It stands on the papers if there are any.
       const onDesk = placed && (() => propAt(placed, placed.x, paper ? desk.y + (desk.facing === "south" ? 1 : 8) - placed.h : placed.y));
       this.desk(desk, colour, paper, Boolean(there), { pen, add, lights, beat, stamp, view, onDesk });
+    }
+    // Muse has a laptop on their knees instead.
+    const { at, z } = layout.beanbag.seat;
+    const glow = screen(sitting("muse", layout.beanbag.seat));
+    if (glow) {
+      add(z + 1, () => laptop(pen, at.x, at.y, glow));
+      lights.push({ x: at.x, y: at.y - 14, r: 26, colour: glow });
     }
     // The owner's.
     const { owner } = layout;
