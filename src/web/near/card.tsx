@@ -10,6 +10,7 @@ import { Ago, Confirm, Problem, Prose, sendOnEnter, useAction, useDraft, Who } f
 import { Conversation } from "./conversation.tsx";
 import { Near } from "./near.tsx";
 import { Needs } from "./needs.tsx";
+import { Pictures } from "./pictures.tsx";
 import { CodeChanges, Doc, TaskItem, WorkLog } from "./work.tsx";
 
 export function CardSheet({ card, state, close, back, done }: {
@@ -24,6 +25,7 @@ export function CardSheet({ card, state, close, back, done }: {
   const busy = Object.values(state.agents).filter((agent) => agent.activity.cardId === card.id && agent.activity.state !== "idle");
   const reviewing = card.column === "approval";
   const passed = tasks.filter((task) => task.status === "merged").length;
+  const pictures = tasks.flatMap((task) => (task.status === "merged" ? (task.pictures ?? []) : []));
   const asks = needsOwner(card) && card.needsYou!.reason !== "approval";
   const question = card.needsYou?.messageId ? state.messages[card.needsYou.messageId] : undefined;
 
@@ -41,6 +43,7 @@ export function CardSheet({ card, state, close, back, done }: {
       )}
       {card.column === "deploying" && !asks && <p className="now">You approved it, and it's going live now.</p>}
       {card.report && <><h3>The report</h3><Prose text={card.report} /></>}
+      {reviewing && pictures.length > 0 && <><h3>What it looks like</h3><Pictures pictures={pictures} /></>}
       {card.security && <><h3>Security</h3><Prose text={card.security} /></>}
       {reviewing && !card.security && teamOf(Object.values(state.agents)).some(({ role }) => role === "infosec") && (
         <p className="note-line">Security wasn't checked. That's normal for a card that only changes Markdown.</p>
@@ -54,6 +57,7 @@ export function CardSheet({ card, state, close, back, done }: {
 
       <div className="folders">
         {card.requirements && <Doc title="Requirements" closed={tasks.length > 0}><Prose text={card.requirements} /></Doc>}
+        {card.mockup && <Doc title="Mock-up" closed={tasks.length > 0}><Prose text={card.mockup.text} /><Pictures pictures={card.mockup.pictures} /></Doc>}
         {card.design && <Doc title="Design" closed={reviewing || !isUnmerged(card)}><Prose text={card.design} /></Doc>}
         {tasks.length > 0 && (
           <Doc title="Tasks" closed={!isUnmerged(card)} note={`${passed} of ${tasks.length} passed`}>

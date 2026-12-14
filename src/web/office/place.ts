@@ -134,7 +134,7 @@ export function stand(room: Room, props: OfficeProp[]): Placed[] {
 }
 
 /** Who gets something on their desk first. */
-const DESKS: DeskRole[] = ["architect", "senior_dev", "pm", "junior_dev", "qa", "reviewer"];
+const DESKS: DeskRole[] = ["architect", "senior_dev", "pm", "junior_dev", "qa", "reviewer", "uiux"];
 
 export function onDesks(desks: Layout["desks"], props: OfficeProp[]): Placed[] {
   return props.slice(0, DESKS.length).flatMap((prop, i) => {

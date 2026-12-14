@@ -43,6 +43,7 @@ export function Computer({ state, close }: Close) {
 const WORK: Record<OptionalRole, string> = {
   reviewer: "Reads the code of every task before QA tests it. This adds some time and usage to each card.",
   infosec: "Checks every finished card for security problems. This adds some time and usage to each card.",
+  uiux: "Shows you a mock-up of new screens, then builds them. They only work on cards that change what people see.",
 };
 
 /** Somebody the company can do without. `agent` is who does it now. */
@@ -53,14 +54,14 @@ function Staff({ role, company, agent }: { role: OptionalRole; company: Company;
     <section className="fields" aria-labelledby={`staff-${role}`}>
       <h3 id={`staff-${role}`}>{agent ? `${agent.name}'s job` : ROLE_NAMES[role]}</h3>
       <p>{WORK[role]}</p>
-      {agent && <p className="help" id={`let-go-${role}`}>If you let them go, any check they haven't finished is skipped.</p>}
+      {agent && <p className="help" id={`let-go-${role}`}>If you let them go, any {role === "uiux" ? "mock-up" : "check"} they haven't finished is skipped.</p>}
       <Problem text={error} />
       <div className="buttons">
         <button
           type="button" className="plain" disabled={busy} aria-describedby={agent && `let-go-${role}`}
           onClick={() => run(async () => live.put({ type: "agent.updated", agent: await api.staff(company.id, { role, hired: !agent }) }))}
         >
-          {agent ? `Let ${agent.name} go` : `Hire ${role === "reviewer" ? "a " : ""}${ROLE_NAMES[role]}`}
+          {agent ? `Let ${agent.name} go` : `Hire ${role === "infosec" ? "" : "a "}${ROLE_NAMES[role]}`}
         </button>
       </div>
     </section>

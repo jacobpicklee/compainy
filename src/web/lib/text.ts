@@ -8,6 +8,7 @@ export const ROLE_NAMES: Record<Role, string> = {
   qa: "QA",
   reviewer: "Code Reviewer",
   infosec: "InfoSec",
+  uiux: "UI/UX Engineer",
 };
 const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
 export const byRole = (a: Agent, b: Agent) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role);
@@ -33,6 +34,7 @@ export function duration(ms: number): string {
 const JOBS: Record<string, string> = {
   "pm.review": "Writing the requirements",
   "pm.wrap_up": "Writing the report",
+  "uiux.mockup": "Making a mock-up",
   "architect.design": "Planning the work",
   "architect.sign_off": "Checking the result",
   "architect.escalation": "Reworking the task",

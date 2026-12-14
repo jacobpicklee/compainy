@@ -11,7 +11,7 @@ test("reads one path per line and keeps spaces inside paths", () => {
 
 test("describes turns in plain words", () => {
   expect([4_000, 95_000, 59.6 * 60_000, 125 * 60_000].map(duration)).toEqual(["4 s", "2 min", "1 h 0 min", "2 h 5 min"]);
-  expect([jobName("dev.fix"), jobName("infosec.check"), jobName("architect.answer"), jobName("new.job")]).toEqual(["Fixing what was found", "Checking the security", "Answering a question", "new.job"]);
+  expect([jobName("dev.fix"), jobName("infosec.check"), jobName("uiux.mockup"), jobName("architect.answer"), jobName("new.job")]).toEqual(["Fixing what was found", "Checking the security", "Making a mock-up", "Answering a question", "new.job"]);
 });
 
 test("every address leads back to its screen", () => {

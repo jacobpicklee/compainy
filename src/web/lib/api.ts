@@ -31,7 +31,8 @@ async function call<T>(method: string, path: string, body?: unknown, key = acces
   } catch {
     throw new ApiError(UNREACHABLE, 0);
   }
-  const data: unknown = await response.json().catch(() => null);
+  const isPicture = response.headers.get("content-type") === "image/png";
+  const data: unknown = await (isPicture ? response.blob() : response.json()).catch(() => null);
   const error = (data as { error?: unknown } | null)?.error;
   // compAIny explains every refusal. Without that, it was Tailscale that answered, for a server it can't reach.
   if (data === null || (!response.ok && typeof error !== "string")) throw new ApiError(UNREACHABLE, 0);
@@ -57,6 +58,8 @@ export const api = {
   addresses: () => call<Addresses>("GET", "/addresses"),
   // Git may need a while for this on a large repository.
   diff: (cardId: string) => call<CardDiff>("GET", `/cards/${id(cardId)}/diff`, undefined, undefined, 0),
+  // A large one takes a while on a slow connection.
+  picture: (pictureId: string) => call<Blob>("GET", `/pictures/${id(pictureId)}`, undefined, undefined, 60_000),
 
   createCompany: (body: CreateCompanyRequest) => call<Company>("POST", "/companies", body),
   updateCompany: (companyId: string, body: UpdateCompanyRequest) => call<Company>("PATCH", `/companies/${id(companyId)}`, body),

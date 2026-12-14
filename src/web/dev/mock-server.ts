@@ -7,6 +7,7 @@
 import type { ServerWebSocket } from "bun";
 import { SOCKET_PROTOCOL } from "../../shared/auth.ts";
 import page from "../index.html";
+import { AGREED, draw, FINISHED, MOCKUP } from "./pictures.ts";
 import { greenhouse, guild, market } from "./themes.ts";
 import { BIG_ACCEPTANCE, BIG_DESIGN, BIG_NAME, BIG_PATCH, BIG_PATH, BIG_REPORT, BIG_REQUIREMENTS, BIG_TASKS, BIG_TITLE } from "./big-project.ts";
 import type { OfficeTheme } from "../../shared/theme.ts";
@@ -67,6 +68,7 @@ const TEAM: [Role, string, string, string, Agent["effort"]][] = [
   ["qa", "Juno", "Kindly suspicious", "claude-sonnet-5-5", "medium"],
   ["reviewer", "Odile", "Reads everything twice", "claude-opus-5-5", "medium"],
   ["infosec", "Bram", "Trusts nobody, politely", "claude-opus-5-5", "medium"],
+  ["uiux", "Linnea", "Moves everything two pixels", "claude-opus-5-5", "medium"],
 ];
 
 function addCompany(name: string, repoPath: string, defaultBranch = "main"): Company {
@@ -182,6 +184,7 @@ function startTurn(agent: Agent, card: Card | null, task: Task | null) {
     qa: "qa.test",
     reviewer: "reviewer.review",
     infosec: "infosec.check",
+    uiux: card?.column === "design" ? "uiux.mockup" : "dev.work",
   }[agent.role];
   addTurn(agent, card, task, job === "dev.work" && (task?.qaFailures || task?.reviewRounds) ? "dev.fix" : job);
 }
@@ -246,11 +249,12 @@ async function playCard(card: Card) {
     return task;
   };
   const first = plan(1, "Store the setting", senior, [], ["The choice survives a restart", "Old settings files still load"]);
-  const second = plan(2, "Add the switch to the settings page", junior, [first.id], ["The switch works with the keyboard", "Turning it on applies at once"]);
+  const builder = (team(card.companyId, "uiux") as Agent | undefined) ?? junior;
+  const second = plan(2, "Add the switch to the settings page", builder, [first.id], ["The switch works with the keyboard", "Turning it on applies at once"]);
   act(architect, "idle");
 
   await build(first, senior, false);
-  await build(second, junior, true);
+  await build(second, builder, true);
 
   act(architect, "reading", "Checking the combined result", card);
   await wait(card, 4);
@@ -294,7 +298,7 @@ async function playCard(card: Card) {
       act(dev, "running", "Running bun test", card, task);
       await wait(card, 3);
       const reviewer = team(card.companyId, "reviewer") as Agent | undefined;
-      setTask(task, { status: reviewer ? "review" : "qa", summary: !again ? "Done, with a test for each criterion." : "The switch now takes focus and answers to Space." });
+      setTask(task, { status: reviewer ? "review" : "qa", summary: !again ? "Done, with a test for each criterion." : "The switch now takes focus and answers to Space.", pictures: dev.role === "uiux" ? FINISHED : [] });
       say(card, { from: dev.id, to: (reviewer ?? qa).id, taskId: task.id, kind: "handoff", body: task.summary!, bubble: !again ? "Works on my machine!" : "Okay, *now* it works." });
       act(dev, "idle");
       if (reviewer) {
@@ -433,6 +437,10 @@ if (process.env.MOCK !== "empty") {
     needsYou: { reason: "failed", text: "Mabel couldn't finish the requirements: Claude stopped responding twice. Nothing is lost.", messageId: null },
   });
   say(failed, { from: "user", to: team(garden.id, "pm").id, kind: "chat", body: "CSV is enough, no need for Excel files.", createdAt: minutesAgo(80) });
+  const look = addCard(garden.id, "A page for each plant", "Everything about one plant in one place, with a photo.", { column: "design", requirements: REQUIREMENTS, createdAt: minutesAgo(70) });
+  const mockup = say(look, { from: team(garden.id, "uiux").id, to: "user", kind: "question", body: MOCKUP, pictures: AGREED, bubble: "I drew you something!", createdAt: minutesAgo(20) });
+  setCard(look, { needsYou: { reason: "question", text: "Linnea shows you a mock-up. Is this what you had in mind?", messageId: mockup.id } });
+  answers.set(mockup.id, () => setCard(look, { mockup: { text: MOCKUP, pictures: AGREED } }));
   addCard(garden.id, "Gentler colours in the evening", "The app is too bright at night. Make it easier on the eyes after sunset.");
   addCard(garden.id, "Let me undo deleting a plant", "I deleted my fern by accident. An undo for a few seconds would have saved it.");
   const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
@@ -446,26 +454,27 @@ function addBigCompany() {
   const company = addCompany(BIG_NAME, BIG_PATH, "develop");
   decorate(company, { decorating: null, theme: greenhouse });
   company.settings.copyPaths = ["target"];
-  const [pm, architect, senior, junior, qa, reviewer, infosec] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent];
+  const [pm, architect, senior, junior, qa, reviewer, infosec, uiux] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent];
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
-    column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, security: SECURITY, branch: "compainy/card-1", createdAt: minutesAgo(600),
+    column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, security: SECURITY, mockup: { text: MOCKUP, pictures: AGREED }, branch: "compainy/card-1", createdAt: minutesAgo(600),
     needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
   });
   const done = (agent: Agent, task: Task | null, job: string, start: number, minutes: number, usd: number, more: Partial<Turn> = {}) =>
     addTurn(agent, card, task, job, { startedAt: minutesAgo(start), endedAt: minutesAgo(start - minutes), outcome: "completed", usage: usage(usd), ...more });
   done(pm, null, "pm.review", 595, 6, 0.41);
   say(card, { from: pm.id, to: architect.id, kind: "handoff", body: BIG_REQUIREMENTS, bubble: "It's a long one. Tea first.", createdAt: minutesAgo(589) });
+  done(uiux, null, "uiux.mockup", 592, 3, 0.52);
   done(architect, null, "architect.design", 588, 14, 2.87);
   say(card, { from: architect.id, to: pm.id, kind: "handoff", body: BIG_DESIGN, createdAt: minutesAgo(574) });
   BIG_TASKS.forEach((title, i) => {
-    const dev = i % 3 === 2 ? junior : senior;
+    const dev = i === 5 ? uiux : i % 3 === 2 ? junior : senior;
     const start = 570 - i * 60;
     const report = `**Passed.**\n\n${BIG_ACCEPTANCE.map((line) => `- [x] ${line}`).join("\n")}`;
     const task: Task = {
       id: crypto.randomUUID(), companyId: company.id, cardId: card.id, number: i + 1, title, acceptance: BIG_ACCEPTANCE, dependsOn: [], assigneeId: dev.id,
       description: "Follow the design. Keep the public functions working for existing callers, and don't add a dependency without asking.\n\nStart with `crates/lanternfish_stream/src/streaming/tile_streamer.rs`.",
       status: "merged", branch: `compainy/card-1-task-${i + 1}`, qaFailures: i === 3 ? 1 : 0, escalations: 0,
-      summary: "Done as designed. `cargo test --workspace --all-features` passes locally.", qaReport: report, review: "**Approved.** It follows the design and adds nothing to it.", reviewRounds: i === 5 ? 1 : 0, createdAt: minutesAgo(574), updatedAt: minutesAgo(start - 50),
+      summary: "Done as designed. `cargo test --workspace --all-features` passes locally.", qaReport: report, review: "**Approved.** It follows the design and adds nothing to it.", reviewRounds: i === 5 ? 1 : 0, pictures: i === 5 ? FINISHED : [], createdAt: minutesAgo(574), updatedAt: minutesAgo(start - 50),
     };
     tasks.set(task.id, task);
     emit(company.id, { type: "task.updated", task });
@@ -658,6 +667,10 @@ const server = Bun.serve<{ companyId: string | null }>({
         console.error(error);
         return Response.json({ error: "The mock server broke. See its log." }, { status: 500 });
       }
+    },
+    "/api/pictures/:id": (request: Bun.BunRequest<"/api/pictures/:id">) => {
+      const file = draw(request.params.id);
+      return file ? new Response(file, { headers: { "content-type": "image/png" } }) : Response.json({ error: "That picture doesn't exist." }, { status: 404 });
     },
     "/ws": (request: Request, server: Bun.Server<{ companyId: string | null }>) => (server.upgrade(request, { data: { companyId: null }, headers: { "sec-websocket-protocol": SOCKET_PROTOCOL } }) ? undefined : new Response("Expected a WebSocket", { status: 400 })),
     "/*": page,

@@ -6,6 +6,7 @@ import { parseDiff, type DiffFile } from "../lib/diff.ts";
 import type { CompanyState } from "../lib/state.ts";
 import { count, duration, jobName, OUTCOMES } from "../lib/text.ts";
 import { Ago, money, Problem, Prose, TASK_STATUS, useNow, Who } from "../ui.tsx";
+import { Pictures } from "./pictures.tsx";
 
 /** A section that starts open or closed, then stays how the owner left it. */
 export function Doc({ title, note, closed = false, children, onOpen }: { title: string; note?: string; closed?: boolean; children: ReactNode; onOpen?: () => void }) {
@@ -51,6 +52,7 @@ export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Tas
             </>
           )}
           {task.summary && <><h5>What was done</h5><Prose text={task.summary} /></>}
+          <Pictures pictures={task.pictures} />
           {task.review && <><h5>Code review</h5><Prose text={task.review} /></>}
           {task.qaReport && <><h5>QA result</h5><Prose text={task.qaReport} /></>}
         </div>
