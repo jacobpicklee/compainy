@@ -63,7 +63,7 @@
 .ideas { width: 1120px; }
 .ideas > .head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px clamp(8px, 2cqw, 14px); min-height: 44px; }
 .ideas > .head h2 { margin: 0 clamp(0px, 1.5cqw, 14px) 0 0; }
-.ideas > .head button { padding: 7px 12px 5px; border: 0; background: #00000030; font: 20px/1 var(--nook); -webkit-font-smoothing: none; }
+.ideas > .head [aria-pressed] { padding: 7px 12px 5px; border: 0; background: #00000030; font: 20px/1 var(--nook); -webkit-font-smoothing: none; }
 .ideas > .head [aria-pressed=false]:hover { background: #00000050; }
 .ideas > .head [aria-pressed=true] { background: #f4ead0; color: var(--ink); box-shadow: 0 3px #00000030; }
 .ideas > .foot { font-size: 14px; }
