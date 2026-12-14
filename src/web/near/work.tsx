@@ -9,10 +9,10 @@ import { Ago, money, Problem, Prose, TASK_STATUS, useNow, Who } from "../ui.tsx"
 import { Pictures } from "./pictures.tsx";
 
 /** A section that starts open or closed, then stays how the owner left it. */
-export function Doc({ title, note, closed = false, children, onOpen }: { title: string; note?: string; closed?: boolean; children: ReactNode; onOpen?: () => void }) {
+export function Doc({ title, note, closed = false, children }: { title: string; note?: string; closed?: boolean; children: ReactNode }) {
   const [open] = useState(!closed);
   return (
-    <details className="doc" open={open} onToggle={(event) => event.currentTarget.open && onOpen?.()}>
+    <details className="doc" open={open}>
       <summary><h3>{title}</h3>{note && <span className="help">{note}</span>}</summary>
       {children}
     </details>
@@ -61,16 +61,13 @@ export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Tas
   );
 }
 
-export function CodeChanges({ card, version }: { card: Card; version: number }) {
-  const startOpen = card.column === "approval";
-  const [wanted, setWanted] = useState(startOpen);
+/** Asked for again when `version` changes. */
+export function CodeChanges({ card, version }: { card: Card; version: string }) {
   const [diff, setDiff] = useState<CardDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
-  const hasBranch = card.branch !== null;
 
   useEffect(() => {
-    if (!wanted || !hasBranch) return;
     let current = true;
     setError(null);
     api.diff(card.id).then(
@@ -78,29 +75,21 @@ export function CodeChanges({ card, version }: { card: Card; version: number }) 
       (problem: Error) => current && setError(problem.message),
     );
     return () => void (current = false);
-  }, [card.id, hasBranch, version, wanted, tries]);
+  }, [card.id, version, tries]);
 
   const files = useMemo(() => (diff ? parseDiff(diff.patch) : []), [diff]);
-  // A large change starts as a list of files, so the rest of the page stays within reach.
+  if (error) return <><Problem text={error} /><div className="buttons"><button type="button" className="plain" onClick={() => setTries(tries + 1)}>Try again</button></div></>;
+  if (!diff) return <p className="help" role="status">Loading the changes…</p>;
+  if (files.length === 0) return <p className="help">Nothing merged into this card's branch yet. Work shows up here once a task passes QA.</p>;
+  // A large change starts as a list of files, so that each is within reach.
   const small = files.reduce((sum, file) => sum + file.lines.length, 0) <= OPEN_LINES;
   const total = (key: "added" | "removed") => files.reduce((sum, file) => sum + file[key], 0);
   return (
-    <Doc title="Code changes" closed={!startOpen} onOpen={() => setWanted(true)} note={files.length ? `${count(files.length, "file")}, +${total("added")} −${total("removed")}` : undefined}>
-      {!hasBranch ? (
-        <p className="help">No code yet.</p>
-      ) : error ? (
-        <><Problem text={error} /><button type="button" className="plain" onClick={() => setTries(tries + 1)}>Try again</button></>
-      ) : !diff ? (
-        <p className="help" role="status">Loading the changes…</p>
-      ) : files.length === 0 ? (
-        <p className="help">Nothing merged into this card's branch yet. Work shows up here once a task passes QA.</p>
-      ) : (
-        <>
-          {files.map((file, index) => <FileDiff key={`${index} ${file.name}`} file={file} startOpen={small} />)}
-          {diff.truncated && <p className="help">This is only the first part. See the branch <code>{card.branch}</code> in your repository for all of it.</p>}
-        </>
-      )}
-    </Doc>
+    <>
+      <p className="help">{count(files.length, "file")}, +{total("added")} −{total("removed")}</p>
+      <div>{files.map((file, index) => <FileDiff key={`${index} ${file.name}`} file={file} startOpen={small} />)}</div>
+      {diff.truncated && <p className="help">This is only the first part. See the branch <code>{card.branch}</code> in your repository for all of it.</p>}
+    </>
   );
 }
 
@@ -135,23 +124,17 @@ const FileDiff = memo(function FileDiff({ file, startOpen }: { file: DiffFile; s
 
 export function WorkLog({ card, turns, tasks, state }: { card: Card; turns: Turn[]; tasks: Task[]; state: CompanyState }) {
   const missing = state.turnsSince !== null && card.createdAt < state.turnsSince;
-  const total = `about ${money(usedBy(turns))}`;
   return (
-    <Doc title="Work log" closed note={turns.length ? `${count(turns.length, "turn")}, ${total}` : undefined}>
-      {turns.length === 0 ? (
-        <p className="help">{missing ? "The turns for this card are too old to show." : "Nobody has worked on this yet."}</p>
-      ) : (
-        <>
-          <p className="help">
-            Amounts are estimates at API prices, not a bill. This ran on your Claude plan.
-            {missing && " Older turns aren't shown, so this card used more than the total above."}
-          </p>
-          <ol className="turns">
-            {turns.map((turn) => <TurnItem key={turn.id} turn={turn} task={tasks.find((task) => task.id === turn.taskId)} state={state} />)}
-          </ol>
-        </>
-      )}
-    </Doc>
+    <>
+      <p>{count(turns.length, "turn")}, about {money(usedBy(turns))}</p>
+      <p className="help">
+        Amounts are estimates at API prices, not a bill. This ran on your Claude plan.
+        {missing && " Older turns aren't shown, so this card used more than the total above."}
+      </p>
+      <ol className="turns">
+        {turns.map((turn) => <TurnItem key={turn.id} turn={turn} task={tasks.find((task) => task.id === turn.taskId)} state={state} />)}
+      </ol>
+    </>
   );
 }
 
