@@ -77,12 +77,18 @@ looks like a backup, a database or a file with secrets always stays. This uses n
 
 ## On Discord
 
-Every company can have a category on your own Discord server, with a channel called `pm` where
-its Project Manager answers you. Ask for something and they add a card; ask how it's going and
-they tell you. A card that needs you gets a thread with the question, or with buttons to approve it.
-Mock-ups and pictures of the finished work are shown there too. If the company has a Muse, they have
-a channel called `muse`, where you talk about ideas, and make one a card or pass on it with a button.
-What the Coach says and suggests every week is in `pm`, with the same buttons.
+Every company can have a category on your own Discord server, where everybody who has something to
+say to you has a channel of their own:
+
+- `pm`: the Project Manager. Ask for something and they add a card; ask how it's going and they tell
+  you. A finished card gets a thread here, with pictures and buttons to approve it.
+- `muse`: Muse. Talk about ideas, and make one a card or pass on it with a button.
+- `design`: the mock-ups and questions of the UI/UX Engineer.
+- `coach`: what the Coach says and suggests every week, with the same buttons as Muse's ideas.
+- `architect`, `qa`, `security` and so on appear when that person first has a question for you.
+
+A question is asked in a thread about its card, and you answer it there. To talk about anything
+else, write to the Project Manager or Muse. The others don't chat, and will tell you so.
 
 ```sh
 bun run discord
