@@ -433,9 +433,9 @@ function drawFronts(pen: Pen, box: Box, { name, theme }: Storey, christmas: bool
   });
 }
 
-/** The middle of one of a floor's five windows. */
-/** One for everybody. */
+/** How many windows a floor has: one for everybody. */
 const windowsOf = (storey: Storey | undefined) => Math.max(5, storey?.people.length ?? 0);
+/** The middle of one of a floor's windows. */
 const middleOf = (box: Box, i: number, storey: Storey | undefined) => Math.round(box.x + (box.w / windowsOf(storey)) * (i + 0.5));
 const lampsOf = ({ w, building }: Pick<Street, "w" | "building">) =>
   building.x > 30 ? [building.x - 18, building.x + building.w + 18].concat(w > 560 ? [building.x - 110, building.x + building.w + 110] : []) : [];
