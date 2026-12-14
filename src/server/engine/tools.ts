@@ -2,7 +2,8 @@
 // the stored state, records the outcome on the job, and the engine takes it from
 // there when the turn ends. Errors are written for the agent to act on.
 import { z } from "zod";
-import type { Message, Task } from "../../shared/types.ts";
+import type { Message, Picture, Task } from "../../shared/types.ts";
+import { keepPictures, MAX_MB, PICTURES_FOLDER, readPictures } from "../pictures.ts";
 import type { OfficeTool } from "../runner/types.ts";
 import type { Job, JobKind, JobResult } from "../store.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
@@ -15,18 +16,26 @@ const STOP = "Stop here. Nothing you write now is read, so answer only \"Done\".
 const text = (max: number) => z.string().trim().min(1).max(max);
 const bubble = text(300).describe("One short in-character line for the office, up to 100 characters.");
 
-const taskInput = z.object({
+const DEVELOPERS = { senior: "senior_dev", junior: "junior_dev", uiux: "uiux" } as const;
+type Developer = keyof typeof DEVELOPERS;
+
+const taskInput = (assignee: z.ZodType<Developer>) => z.object({
   title: text(200),
   description: text(20_000).describe("What to build, with everything the developer needs to know."),
   acceptance: z.array(text(2000)).min(1).max(20).describe("Criteria that QA can check, one per item."),
-  assignee: z.enum(["senior", "junior"]),
+  assignee,
   dependsOn: z
     .array(z.number().int().positive())
     .max(50)
     .default([])
     .describe("Numbers of the tasks that must be merged first."),
 });
-type TaskInput = z.infer<typeof taskInput>;
+type TaskInput = z.infer<ReturnType<typeof taskInput>>;
+
+const pictureInput = z.object({
+  file: text(200).describe(`The file's name in \`${PICTURES_FOLDER}\`, like "phone.png". At most ${MAX_MB} MB.`),
+  caption: text(200).describe("What it shows, in a few words."),
+});
 
 const findingInput = z.object({
   where: text(500).describe("File and line, or the name of what it is about."),
@@ -44,6 +53,7 @@ const holeInput = z.object({
 const JOB_TOOLS: Record<JobKind, string[]> = {
   "pm.review": ["submit_requirements", "ask_owner"],
   "pm.wrap_up": ["submit_report", "ask_owner"],
+  "uiux.mockup": ["submit_mockup", "finish_mockup", "ask_owner"],
   "architect.design": ["submit_design", "ask_pm", "ask_owner"],
   "architect.sign_off": ["sign_off", "ask_pm", "ask_owner"],
   "architect.escalation": ["revise_task", "ask_pm", "ask_owner"],
@@ -63,6 +73,15 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
   const pm = engine.byRole(start.companyId, "pm");
   const architect = engine.byRole(start.companyId, "architect");
   const qa = engine.byRole(start.companyId, "qa");
+  const uiux = engine.hired(start.companyId, "uiux");
+  const assignee: z.ZodType<Developer> = z.enum(uiux ? ["senior", "junior", "uiux"] : ["senior", "junior"]);
+
+  const developer = (wanted: Developer) => {
+    const role = DEVELOPERS[wanted];
+    const agent = role === "uiux" ? engine.hired(start.companyId, role) : engine.byRole(start.companyId, role);
+    if (!agent) throw new Error("The UI/UX Engineer doesn't work here any more. Give their tasks to the other developers.");
+    return agent;
+  };
 
   /** Refuses calls that are late, or come after the one that ended the job. */
   const liveJob = (): Job => {
@@ -83,8 +102,8 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
     setTimeout(() => run.abort.abort(), engine.graceMs).unref();
   };
 
-  const say = (to: string, kind: Message["kind"], body: string, line: string, taskId = start.taskId) => {
-    const message = newMessage({ companyId: start.companyId, cardId: start.cardId, taskId, from: me.id, to, kind, body, bubble: line });
+  const say = (to: string, kind: Message["kind"], body: string, line: string, extra: Partial<Message> = {}) => {
+    const message = newMessage({ companyId: start.companyId, cardId: start.cardId, taskId: start.taskId, from: me.id, to, kind, body, bubble: line, ...extra });
     store.putMessage(message);
     return message;
   };
@@ -115,8 +134,8 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
     (input: I) =>
       store.tx(() => handler(input, liveJob()));
 
-  const ask = (to: string, body: string, line: string) => {
-    const question = say(to, "question", body, line);
+  const ask = (to: string, body: string, line: string, pictures?: Picture[]) => {
+    const question = say(to, "question", body, line, { pictures });
     record({ type: "asked", messageId: question.id }, { waitingOn: question.id });
     if (to === "user") engine.refreshNeedsYou(start.cardId);
     else engine.enqueue({ kind: "answer", agentId: to, cardId: start.cardId, taskId: start.taskId, data: { messageId: question.id } });
@@ -140,7 +159,6 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
             : `Task ${number} ("${input.title}") depends on task ${wanted}, which doesn't exist. Your new tasks are numbered ${first} to ${last}, in the order you list them.`,
         );
       });
-      const assignee = engine.byRole(start.companyId, input.assignee === "senior" ? "senior_dev" : "junior_dev");
       const task: Task = {
         id: crypto.randomUUID(),
         companyId: start.companyId,
@@ -149,7 +167,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         title: input.title,
         description: input.description,
         acceptance: input.acceptance,
-        assigneeId: assignee.id,
+        assigneeId: developer(input.assignee).id,
         dependsOn,
         status: "todo",
         branch: null,
@@ -168,20 +186,61 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
 
   const handOver = (tasks: Task[], line: string) => {
     tasks.forEach((task, i) =>
-      say(task.assigneeId, "handoff", `**Task ${task.number}: ${task.title}**\n\n${task.description}`, i === 0 ? line : `Task ${task.number} is for you.`, task.id),
+      say(task.assigneeId, "handoff", `**Task ${task.number}: ${task.title}**\n\n${task.description}`, i === 0 ? line : `Task ${task.number} is for you.`, { taskId: task.id }),
     );
   };
 
   const all: OfficeTool[] = [
     tool(
       "submit_requirements",
-      "Hands the requirements to the Architect. Ends the job.",
-      { requirements: text(60_000).describe("Markdown."), bubble },
+      "Stores the requirements and hands them on. Ends the job.",
+      {
+        requirements: text(60_000).describe("Markdown."),
+        ...(uiux && { mockup: z.boolean().default(false).describe("Whether the owner should see a mock-up first. Only for a new screen or a big change to a layout.") }),
+        bubble,
+      },
       inTx((input) => {
         store.updateCard(start.cardId, { requirements: input.requirements });
-        say(architect.id, "handoff", input.requirements, input.bubble);
+        const mockup = input.mockup === true;
+        const next = (mockup && uiux) || architect;
+        say(next.id, "handoff", input.requirements, input.bubble);
+        record({ type: "submitted", mockup });
+        return `The requirements are with ${next.name}. ${STOP}`;
+      }),
+    ),
+
+    tool(
+      "submit_mockup",
+      "Shows the owner a mock-up and asks what they think. Ends your turn; you carry on when they answer, which can take days.",
+      {
+        text: text(20_000).describe("Markdown. What is shown, what you decided and why, and what the owner should decide."),
+        pictures: z.array(pictureInput).min(1).max(6),
+        bubble,
+      },
+      async (input) => {
+        liveJob();
+        const worktree = engine.cardPath(card());
+        const pictures = await keepPictures(engine.home, worktree, await readPictures(worktree, input.pictures));
+        return store.tx(() => {
+          liveJob();
+          return ask("user", input.text, input.bubble, pictures);
+        });
+      },
+    ),
+
+    tool(
+      "finish_mockup",
+      "Hands what the owner agreed to on to the Architect, with the pictures you last showed. Ends the job.",
+      { agreed: text(20_000).describe("Markdown. What was agreed, with the owner's remarks worked in."), bubble },
+      inTx((input) => {
+        const asked = store.cardMessages(start.cardId).filter(({ from, to, kind }) => from === me.id && to === "user" && kind === "question");
+        // Without a browser there are no pictures, and the owner's answer to a question has to do.
+        if (!asked.at(-1)?.answeredAt) throw new Error("The owner hasn't agreed to anything yet. Show them a mock-up with submit_mockup first.");
+        const pictures = asked.findLast((message) => message.pictures)?.pictures ?? [];
+        store.updateCard(start.cardId, { mockup: { text: input.agreed, pictures } });
+        say(architect.id, "handoff", input.agreed, input.bubble);
         record({ type: "submitted" });
-        return `The requirements are with the Architect. ${STOP}`;
+        return `The mock-up is with the Architect. ${STOP}`;
       }),
     ),
 
@@ -190,7 +249,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
       "Stores the design and gives the tasks to the developers. Ends the job.",
       {
         design: text(80_000).describe("Markdown. Developers and QA read it along with their task."),
-        tasks: z.array(taskInput).min(1).max(8).describe("In an order in which they can be built."),
+        tasks: z.array(taskInput(assignee)).min(1).max(8).describe("In an order in which they can be built."),
         bubble,
       },
       inTx((input) => {
@@ -208,7 +267,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
       {
         approved: z.boolean(),
         notes: text(20_000).describe("Markdown. What you checked, and what is missing if anything."),
-        tasks: z.array(taskInput).max(8).default([]).describe("Only when approved is false."),
+        tasks: z.array(taskInput(assignee)).max(8).default([]).describe("Only when approved is false."),
         bubble,
       },
       inTx((input) => {
@@ -238,14 +297,12 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         title: text(200).optional().describe("Leave out to keep the current title."),
         description: text(20_000).describe("The whole new description."),
         acceptance: z.array(text(2000)).min(1).max(20).describe("All acceptance criteria."),
-        assignee: z.enum(["senior", "junior"]).optional().describe("Leave out to keep the current developer."),
+        assignee: assignee.optional().describe("Leave out to keep the current developer."),
         bubble,
       },
       inTx((input) => {
         const task = store.task(start.taskId!)!;
-        const assigneeId = input.assignee
-          ? engine.byRole(start.companyId, input.assignee === "senior" ? "senior_dev" : "junior_dev").id
-          : task.assigneeId;
+        const assigneeId = input.assignee ? developer(input.assignee).id : task.assigneeId;
         store.updateTask(task.id, {
           title: input.title ?? task.title,
           description: input.description,
@@ -263,27 +320,35 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
     tool(
       "submit_work",
       "Commits your working folder and hands the task in to be checked. Ends the job.",
-      { summary: text(20_000).describe("Markdown. What changed, how you checked it, what whoever checks it should know."), bubble },
+      {
+        summary: text(20_000).describe("Markdown. What changed, how you checked it, what whoever checks it should know."),
+        pictures: z.array(pictureInput).max(4).default([]).describe("The result, if the task changes what people see."),
+        bubble,
+      },
       (input) =>
         engine.repo(start.companyId).lock(async () => {
           liveJob();
           const task = store.task(start.taskId!)!;
           const repo = engine.repo(start.companyId);
+          const worktree = engine.taskPath(card(), task);
+          const shown = await readPictures(worktree, input.pictures);
           const since =
             store.get<string>(`handed-in:${task.id}`) ?? (await repo.mergeBase(await repo.tip(card().branch!), await repo.tip(task.branch!)));
           const commit = await repo.commitAll(
-            engine.taskPath(card(), task),
+            worktree,
             `${task.title}\n\nCard ${card().number}, task ${task.number}.`,
             `${me.name} (compAIny)`,
             { since },
           );
+          const kept = await keepPictures(engine.home, worktree, shown);
+          const pictures = kept.length ? kept : undefined;
           const needed = await needsReview(engine, task);
           return store.tx(() => {
             liveJob();
             store.set(`handed-in:${task.id}`, commit);
-            store.updateTask(task.id, { summary: input.summary });
+            store.updateTask(task.id, { summary: input.summary, pictures });
             const next = (needed && engine.hired(start.companyId, "reviewer")) || qa;
-            say(next.id, "handoff", input.summary, input.bubble);
+            say(next.id, "handoff", input.summary, input.bubble, { pictures });
             record({ type: "submitted" });
             return `Your work is committed and on its way to ${next.name}. ${STOP}`;
           });

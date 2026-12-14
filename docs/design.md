@@ -2,8 +2,8 @@
 
 A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager, an Architect, two developers and
-a QA tester turn them into merged code. A Code Reviewer and InfoSec check it, if the
-company has them. The website is a pixel-art office building where you see them at work.
+a QA tester turn them into merged code. If the company has them, a UI/UX Engineer takes care
+of what people see, and a Code Reviewer and InfoSec check the work. The website is a pixel-art office building where you see them at work.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -30,6 +30,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
 | Dependencies | `src/server/engine/dependencies.ts` | Finds known vulnerabilities that a card's lockfiles add |
 | Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
+| Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
@@ -37,7 +38,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Website | `src/web/` | React. The drawing is in `office/`, what you hold close in `near/`, and everything without a page in `lib/` |
 
 Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
-`worktrees/<company id>/…`, the access key in `key`, the running server's port in
+`worktrees/<company id>/…`, the team's pictures in `pictures/`, the access key in `key`, the running server's port in
 `running.json`, the Discord bot's token in `discord.json`, and the public databases of known
 vulnerabilities in `vulnerabilities/`.
 
@@ -49,6 +50,7 @@ vulnerabilities in `vulnerabilities/`.
 | Architect | Opus 5.5, high | read | `submit_design`, `revise_task`, `settle_review`, `sign_off`, `ask_pm`, `ask_owner`, `reply` |
 | Senior Developer | Opus 5.5, high | code | `submit_work`, `ask_architect` |
 | Junior Developer | Sonnet 5.5, low | code | `submit_work`, `ask_architect` |
+| UI/UX Engineer (optional) | Opus 5.5, medium | code | `submit_mockup`, `finish_mockup`, `submit_work`, `ask_architect`, `ask_owner` |
 | Code Reviewer (optional) | Opus 5.5, medium | read | `submit_review` |
 | QA | Sonnet 5.5, medium | test | `submit_qa` |
 | InfoSec (optional) | Opus 5.5, high | test | `submit_security`, `ask_owner` |
@@ -57,11 +59,12 @@ New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
 that job.
 
-**Hiring.** The owner can let the Code Reviewer and InfoSec go, and hire them, at any time.
+**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer and InfoSec go, and hire them, at any time.
 Companies from before these roles existed start without them. Whoever is let go is only marked
 `away`, because old cards name them, and it's the same person who comes back. They get no jobs and
 no prompt names them as a colleague. A job they haven't finished is stopped, and the card goes on
-as if that step didn't exist, so this is also the way past a check that keeps failing.
+as if that step didn't exist, so this is also the way past a check that keeps failing. The UI/UX Engineer can't go while
+they have unfinished tasks.
 
 **The designer** isn't on the team. It makes the theme of the company's office (Opus 5.5,
 medium, read access, only the tool `submit_theme`): colours, the view, pets and a few pixel
@@ -75,6 +78,7 @@ like. A theme with mistakes goes back to it with the drawing and the row to fix.
 |---|---|---|
 | Inbox | none | The PM is free; cards start in order |
 | PM Review | `pm.review` | PM calls `submit_requirements`, or asks the owner |
+| Design | `uiux.mockup` | The owner agrees to a mock-up. Only if the PM asked for one |
 | Design | `architect.design` | Architect calls `submit_design` with a design and 1 to 8 tasks |
 | In Progress | `dev.work`, `dev.fix` | The developer hands the task in |
 | In Progress | `reviewer.review` | The Code Reviewer approves it, or sends it back |
@@ -86,6 +90,15 @@ like. A theme with mistakes goes back to it with the drawing and the row to fix.
 | Deploying | none | The company's deploy command has put it live. Only in companies that have one |
 | Done | none | The card's branch is merged into the default branch, and live if there is a deploy command |
 
+- **A mock-up** is for a new screen or a big change to a layout. The PM decides that in
+  `submit_requirements`, if somebody has the job. `submit_mockup` is a question to the owner
+  with pictures, so it can wait like any other. With the answer they show another one or call
+  `finish_mockup`, which stores what was agreed in `card.mockup`. It's refused without an answer
+  from the owner. Without a browser, they describe it in words with `ask_owner`. The agreed mock-up
+  goes to the Architect, to whoever builds the UI/UX Engineer's tasks and to QA for those tasks,
+  and its text to the PM for the report. Changes the owner asks for later need no new one.
+- **The UI/UX Engineer's tasks** are whatever changes what people see or how they use it. The
+  Architect gives them out like any other (`assignee: "uiux"`), and they go through review and QA.
 - **The code review and the security check** are left out when nobody has that job, or when
   only Markdown files change.
 - **The Code Reviewer** compares the work with what was asked, and sends back what isn't
@@ -159,6 +172,21 @@ Without a deploy command, the PM's report says that approving doesn't put the wo
   the tool tells the developer to decide, or the Architect to ask the owner.
 - Every message takes a `bubble`: one short in-character line for the office.
 
+## Pictures
+
+Agents show the owner pictures: mock-ups, and the finished work of a task (`pictures` in
+`submit_work`, which replaces those of the hand-in before).
+
+- **Agents make PNGs with commands** in the folder `compainy-pictures` at the top of their working
+  folder, and name them in the tool call. The server copies them to `pictures/<id>.png` in the data
+  folder and removes the folder. No commit ever includes that folder.
+- **The server runs outside the sandbox,** so it takes only a plain file name in that folder, opens it
+  without following any symlink, and checks that it's a PNG of at most 5 MB, 10,000 pixels on a side
+  and 40 million in all.
+- **Agents can't read the data folder.** Whoever needs the agreed mock-up finds a copy in
+  `compainy-pictures` when their job starts.
+- **`GET /api/pictures/:id`** serves them, with the key. Nothing deletes them yet.
+
 ## Jobs
 
 A `jobs` table holds queued, running, waiting (for an answer), done, failed and
@@ -189,7 +217,8 @@ can retry. **After a restart**, running jobs go back in the queue and resume the
 session if they have one.
 
 **Sessions.** The PM, the Architect and InfoSec keep one session per card. The
-developers, the Code Reviewer and QA keep one per task. Agents share knowledge through
+developers, the Code Reviewer and QA keep one per task. The UI/UX Engineer has one for the
+mock-up and one per task. Agents share knowledge through
 stored documents and the repo, never through each other's transcripts.
 
 **The designer's turn** isn't a job, because it has no card (`engine/designer.ts`). Its
@@ -233,6 +262,9 @@ companies go on working.
 - **What the owner writes** in a channel goes to the PM. In a card's thread it answers the
   open question, or goes to the PM if there is none. The bot reads nobody else, and the
   channels are made private.
+- **Pictures** are attached to the post they belong to, at most 10 in one: a mock-up, which has a
+  button that answers "Looks good.", and the finished work of all tasks when a card waits for
+  approval. If they can't be read or sent, the text goes out without them.
 - **Nothing is missed or said twice.** The bot reads the event log from where it was, so news
   waits until Discord can be reached. After every reconnect it asks for messages that came in
   between. What it has shown for each card is stored.
@@ -250,8 +282,9 @@ companies go on working.
   likely secrets, or files over 5 MB.
 - QA tests in the task's worktree. Anything QA changed in tracked or new files is
   thrown away afterwards.
-- InfoSec works in the card's worktree, where the PM's docs are committed from later. So it is
-  put back to the last commit before the check and after it, also when the check was cut short.
+- InfoSec, and the UI/UX Engineer for a mock-up, work in the card's worktree, where the PM's docs
+  are committed from later. So it is put back to the last commit before their job and after it, also
+  when the job was cut short or skipped.
 - On a pass, the server merges the task branch into the card branch. A conflict goes
   back to the developer as a fix: the server merges the card branch into the task
   branch, leaves the conflict markers, and the developer resolves them.

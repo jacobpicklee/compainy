@@ -8,6 +8,7 @@ import { makeRepo, ownerGit, tempFolder, until, World } from "./engine/testing.t
 import { EXAMPLE_THEME } from "./example-theme.ts";
 import { startServer } from "./http.ts";
 import { ensureKey, findRunning } from "./key.ts";
+import { png } from "./png.ts";
 
 setDefaultTimeout(60_000);
 
@@ -153,6 +154,23 @@ test("somebody can be hired and let go, but only for a role the company can do w
   expect(await (await post(path, { role: "reviewer", hired: true })).json()).toMatchObject({ role: "reviewer", away: false });
   expect((await post(path, { role: "qa", hired: false })).status).toBe(400);
   expect((await post("/api/companies/nope/staff", { role: "reviewer", hired: true })).status).toBe(404);
+});
+
+test("a picture is served to whoever has the key, and nothing else is", async () => {
+  const bytes = png({ width: 2, height: 1, pixels: new Uint8Array(8) }, 1);
+  const id = crypto.randomUUID();
+  await Bun.write(join(world.home, "pictures", `${id}.png`), bytes);
+  await Bun.write(join(world.home, "pictures", "other.png"), bytes);
+  const response = await get(`/api/pictures/${id}`);
+  expect(response.status).toBe(200);
+  expect(Object.fromEntries(response.headers)).toMatchObject({ "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": expect.stringMatching(/^private, max-age=\d{7,}/) });
+  expect(bytes.equals(new Uint8Array(await response.arrayBuffer()))).toBe(true);
+
+  expect((await fetch(`${base}/api/pictures/${id}`)).status).toBe(401);
+  for (const strange of [crypto.randomUUID(), "other", `${id}.png`, id.toUpperCase(), "..%2Fcompainy.db", `..%2Fpictures%2F${id}`, `${id}%00`]) {
+    const refused = await get(`/api/pictures/${strange}`);
+    expect([strange, refused.status, await refused.json()]).toEqual([strange, 404, { error: "That picture doesn't exist." }]);
+  }
 });
 
 test("a theme can be put up, taken down and designed, and a wrong one is explained", async () => {

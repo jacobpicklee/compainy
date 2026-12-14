@@ -9,6 +9,8 @@
 //   [fail-review]      the Code Reviewer sends each task back once
 //   [fail-review-forever]  the Code Reviewer never approves: the Architect settles it
 //   [insecure]         InfoSec finds something once
+//   [mockup]           the PM wants a mock-up, and the UI/UX Engineer gets a task. They show
+//                      another one until the owner's answer starts with "Looks good"
 //   [add-task]         the Architect adds a task at sign-off
 //   [limit]            the PM's first turn hits a plan limit that resets after 10 seconds
 //   [card]             said to the PM: they add a card
@@ -23,6 +25,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ActivityState } from "../../shared/types.ts";
 import { EXAMPLE_THEME } from "../example-theme.ts";
+import { PICTURES_FOLDER } from "../pictures.ts";
+import { png } from "../png.ts";
 import type { AgentRunner, RunRequest, RunResult } from "./types.ts";
 
 export interface FakeOptions {
@@ -79,6 +83,21 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Draws something like a page, and returns what a tool needs to show it. */
+async function drawPage(cwd: string, name: string, width: number, height: number) {
+  const pixels = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const isText = y % 4 === 1 && x > 1 && x < width - 2 - (y % 3) * 3;
+      pixels.set(y < 4 ? [70, 90, 160, 255] : isText ? [150, 150, 160, 255] : [245, 245, 240, 255], (y * width + x) * 4);
+    }
+  }
+  await mkdir(join(cwd, PICTURES_FOLDER), { recursive: true });
+  await writeFile(join(cwd, PICTURES_FOLDER, `${name}.png`), png({ width, height, pixels }, 10));
+  return { file: `${name}.png`, caption: `The page on a ${name}` };
+}
+const drawPages = async (cwd: string) => [await drawPage(cwd, "phone", 24, 48), await drawPage(cwd, "desktop", 72, 45)];
+
 async function play(request: RunRequest, step: (state: ActivityState, detail?: string | null) => Promise<void>) {
   const { prompt, cwd } = request;
   const has = (trigger: string) => prompt.includes(`[${trigger}]`);
@@ -103,7 +122,22 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
     }
     return call("submit_requirements", {
       requirements: `**Goal:** ${title}\n\n- It works as described on the card\n- It is covered by a check\n\n**Out of scope:** anything else`,
+      mockup: has("mockup"),
       bubble: "Requirements, fresh from the oven.",
+    });
+  }
+
+  if (tool("submit_mockup")) {
+    await step("typing", "Drawing the page");
+    // Like QA, they leave things behind that the server must not keep.
+    await writeFile(join(cwd, "mockup-scratch.html"), "The UI/UX Engineer was here\n");
+    if (/ answered(?: your question)?:\s+looks good/i.test(prompt)) {
+      return call("finish_mockup", { agreed: "One page with a bar at the top and the text below it.", bubble: "The boss likes it!" });
+    }
+    return call("submit_mockup", {
+      text: `This is how **${title}** could look: a bar at the top, and the text below it.\n\nIs that what you had in mind?`,
+      pictures: await drawPages(cwd),
+      bubble: "Ta-da! What do you think?",
     });
   }
 
@@ -118,7 +152,7 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
           title: "Add the page text",
           description: "Add the text in its own file.",
           acceptance: ["The text exists"],
-          assignee: "junior",
+          assignee: has("mockup") && prompt.includes('"uiux"') ? "uiux" : "junior",
           dependsOn: has("conflict") ? [] : [first],
         },
       ],
@@ -173,7 +207,8 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
       if (has("hang")) while (true) await step("typing", `Still editing ${name}`).then(() => pause(50, request.signal));
     }
     await step("running", "Running the tests");
-    return call("submit_work", { summary: "Wrote the file and checked it.", bubble: "Done and dusted!" });
+    const pictures = request.role === "uiux" ? await drawPages(cwd) : [];
+    return call("submit_work", { summary: "Wrote the file and checked it.", pictures, bubble: "Done and dusted!" });
   }
 
   if (tool("submit_review")) {

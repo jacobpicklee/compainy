@@ -48,7 +48,7 @@ test("a designer reads the project in a folder of its own and hands in a theme",
 
   // Its usage counts, though it has no card and isn't on the team.
   expect(turns()).toMatchObject([{ job: "decorate", cardId: null, outcome: "completed" }]);
-  expect(world.engine.snapshot(world.company.id)).toMatchObject({ todayUsd: 0.01, agents: { length: 7 } });
+  expect(world.engine.snapshot(world.company.id)).toMatchObject({ todayUsd: 0.01, agents: { length: 8 } });
   expect(existsSync(folder())).toBe(false);
   expect((await ownerGit(world.repo, "worktree", "list")).split("\n")).toHaveLength(1);
   const states = world.store.events(world.company.id, 0, 1000).flatMap(({ body }) => (body.type === "company.updated" ? [body.company.decorating?.state] : []));

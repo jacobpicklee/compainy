@@ -3,9 +3,9 @@
 
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
-export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec";
+export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux";
 /** Roles a company can do without. The others are needed to finish a card. */
-export const OPTIONAL_ROLES = ["reviewer", "infosec"] as const satisfies readonly Role[];
+export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux"] as const satisfies readonly Role[];
 export type OptionalRole = (typeof OPTIONAL_ROLES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -102,6 +102,15 @@ export type Column =
   | "done"
   | "cancelled"; // not shown on the board by default
 
+/** A PNG that somebody on the team shows the owner. The file is at GET /api/pictures/:id. */
+export interface Picture {
+  id: string;
+  /** What it shows, in a few words. */
+  caption: string;
+  width: number;
+  height: number;
+}
+
 export interface NeedsYou {
   reason: "question" | "approval" | "failed" | "stuck";
   text: string;
@@ -121,6 +130,8 @@ export interface Card {
   needsYou: NeedsYou | null;
   /** Markdown written by the PM. */
   requirements: string | null;
+  /** What the owner agreed the screens should look like. Null or missing: there was no mock-up. */
+  mockup?: { text: string; pictures: Picture[] } | null;
   /** Markdown written by the Architect. */
   design: string | null;
   /** Markdown progress report written by the PM when the work is finished. */
@@ -162,6 +173,8 @@ export interface Task {
   escalations: number;
   /** The developer's latest hand-in summary. */
   summary: string | null;
+  /** The finished work, from the latest hand-in. */
+  pictures?: Picture[];
   /** QA's latest report. */
   qaReport: string | null;
   /** The Code Reviewer's latest report, Markdown. */
@@ -194,6 +207,8 @@ export interface Message {
   body: string;
   /** One short in-character line for the speech bubble. */
   bubble: string | null;
+  /** A question with pictures is a mock-up that waits for the owner's OK. */
+  pictures?: Picture[];
   replyTo: string | null;
   /** Set on questions once answered. */
   answeredAt: number | null;
@@ -402,6 +417,7 @@ export interface Addresses {
 //   POST /api/cards/:id/retry             -> Card   run the failed job, or the deploy, again
 //   POST /api/cards/:id/cancel            -> Card
 //   GET  /api/companies/:id/events?after=<seq>&limit=<n> -> CompanyEvent[]
+//   GET  /api/pictures/:id                -> a PNG
 
 // ---- WebSocket /ws --------------------------------------------------------
 

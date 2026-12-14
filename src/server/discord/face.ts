@@ -1,10 +1,10 @@
 // A picture of somebody from the team, for their messages on Discord. The office's art is
 // drawn on canvases, which only browsers have, so this brings the few parts of one it uses.
-import { deflateSync } from "node:zlib";
 import type { Agent, Company } from "../../shared/types.ts";
 import { drawOn, person, PORTRAIT } from "../../web/office/art/art.ts";
 import { dressed } from "../../web/office/christmas.ts";
 import { lookOf, styleOf } from "../../web/office/looks.ts";
+import { png } from "../png.ts";
 
 class Raster {
   private size = [0, 0] as [number, number];
@@ -55,28 +55,6 @@ class Raster {
   getImageData() {
     return { data: this.pixels.slice() };
   }
-}
-
-function png({ width, height, pixels }: Raster, scale: number): Buffer {
-  const [w, h] = [width * scale, height * scale];
-  const rows = Buffer.alloc(h * (1 + w * 4));
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const from = (Math.floor(y / scale) * width + Math.floor(x / scale)) * 4;
-      rows.set(pixels.subarray(from, from + 4), y * (1 + w * 4) + 1 + x * 4);
-    }
-  const chunk = (type: string, data: Buffer) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const around = Buffer.alloc(8);
-    around.writeUInt32BE(data.length, 0);
-    around.writeUInt32BE(Bun.hash.crc32(body), 4);
-    return Buffer.concat([around.subarray(0, 4), body, around.subarray(4)]);
-  };
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(w, 0);
-  header.writeUInt32BE(h, 4);
-  header.set([8, 6], 8); // 8 bits for each of red, green, blue and opacity
-  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
 
 /** Wide enough that Discord's round frame doesn't cut off a hat. */

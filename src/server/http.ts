@@ -8,6 +8,7 @@ import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatu
 import type { Engine } from "./engine/index.ts";
 import { messageOf, Refusal } from "./errors.ts";
 import { hasKey } from "./key.ts";
+import { pictureFile } from "./pictures.ts";
 import type { ServeAddresses } from "./tailscale.ts";
 import { parseTheme } from "./theme.ts";
 
@@ -109,7 +110,8 @@ export function startServer({ engine, port, key, website, addresses, development
       if (refused) return refused;
       server.timeout(request, 0); // Approving or cancelling may wait for git on a large repository.
       try {
-        return Response.json(await handler(request));
+        const result = await handler(request);
+        return result instanceof Response ? result : Response.json(result);
       } catch (error) {
         if (error instanceof Refusal) return fail(error.message, error.status);
         console.error(`${request.method} ${new URL(request.url).pathname} failed:`, error);
@@ -179,6 +181,14 @@ export function startServer({ engine, port, key, website, addresses, development
     "/api/cards/:id/retry": { POST: route<"/api/cards/:id/retry">((request) => engine.retry(request.params.id)) },
     "/api/cards/:id/cancel": { POST: route<"/api/cards/:id/cancel">((request) => engine.cancel(request.params.id)) },
     "/api/cards/:id/diff": { GET: route<"/api/cards/:id/diff">((request) => engine.diff(request.params.id)) },
+    "/api/pictures/:id": {
+      GET: route<"/api/pictures/:id">(async (request) => {
+        const file = pictureFile(engine.home, request.params.id);
+        if (!file || !(await file.exists())) throw new Refusal("That picture doesn't exist.", 404);
+        // The file behind an id never changes.
+        return new Response(file, { headers: { "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "private, max-age=31536000, immutable" } });
+      }),
+    },
     "/api/*": route(() => {
       throw new Refusal("There is nothing at this address.", 404);
     }),

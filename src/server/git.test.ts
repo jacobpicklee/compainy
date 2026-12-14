@@ -39,6 +39,16 @@ test("commits without an identity, past hooks and commit signing", async () => {
   expect(existsSync(join(root, "hook-ran"))).toBe(false);
 });
 
+test("the folder for pictures is never committed, however it is spelled, and doesn't count as a change", async () => {
+  await mkdir(join(tree, "Compainy-Pictures"));
+  await writeFile(join(tree, "Compainy-Pictures/a.png"), "x");
+  await expect(commit(await repo.tip("compainy/card-1"))).rejects.toThrow("Nothing has changed");
+  await mkdir(join(tree, "web/compainy-pictures"), { recursive: true });
+  await writeFile(join(tree, "web/compainy-pictures/code.ts"), "x");
+  const files = await repo.changedFiles("main", await commit());
+  expect(files).toEqual(["web/compainy-pictures/code.ts"]);
+});
+
 test("refuses what shouldn't be committed, and accepts it once ignored", async () => {
   await expect(commit(await repo.tip("compainy/card-1"))).rejects.toThrow("Nothing has changed");
   const bad: [string, string, string][] = [

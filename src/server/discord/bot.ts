@@ -2,10 +2,11 @@
 // and a thread for each card that needs the owner. Discord only passes things on. What happened
 // comes from the event log, so what was missed while the line was down is told later, and
 // what the owner wrote meanwhile is asked for.
-import type { Agent, Card, Company, CompanyEvent, Message } from "../../shared/types.ts";
+import type { Agent, Card, Company, CompanyEvent, Message, Picture } from "../../shared/types.ts";
 import { isChristmas } from "../../shared/theme.ts";
 import { type Engine, WORK_IS_FINISHED } from "../engine/index.ts";
 import { messageOf } from "../errors.ts";
+import { pictureFile } from "../pictures.ts";
 import { compareIds, refusal, type Discord, type Hook, type Interaction, type Post, type Said } from "./api.ts";
 import { faceOf } from "./face.ts";
 import { MAX_MESSAGE, pieces } from "./text.ts";
@@ -54,10 +55,14 @@ const seenKey = (channel: string) => `discord:seen:${channel}`;
 /** Messages to the PM that came from Discord and have no answer yet, with where they were written. */
 const WAITING = "discord:waiting:";
 
+const PICTURES_ELSEWHERE = "-# The pictures are on the website.";
+
 const RETRY_MS = 30_000;
 /** Discord shows that somebody is typing for ten seconds. */
 const TYPING_MS = 8000;
 const MAX_ATTACHMENT = 200_000;
+/** The most that Discord takes in one message. */
+const MAX_PICTURES = 10;
 
 const plain = (title: string) => title.replace(/[\\*_~`|<>]/g, "\\$&");
 const nameOfCard = (card: Card) => `card ${card.number}, **${plain(card.title)}**`;
@@ -125,8 +130,11 @@ export class Bot {
   async pressed(interaction: Interaction, by: string, message: string, button: string) {
     await this.act(interaction, by, button, async (card, what) => {
       const thread = this.store.get<Thread>(threadKey(card.id));
-      if (!card.needsYou || thread?.buttons?.message !== message) throw new Error("This has been dealt with already.");
+      // Without the second check, a button could answer a question that isn't on Discord yet.
+      if (thread?.buttons?.message !== message || thread.shown !== needKey(card)) throw new Error("This has been dealt with already.");
+      const question = openQuestion(this.engine, card);
       if (what === "approve") await this.engine.approve(card.id);
+      else if (what === "looks-good" && question) this.engine.sendMessage(card.id, { to: question.from, body: "Looks good.", replyTo: question.id });
       else this.engine.retry(card.id);
     });
   }
@@ -374,7 +382,7 @@ export class Bot {
     if (need?.reason === "stuck" && !need.messageId) return this.tellBudget(company, pm, need.text);
 
     let thread = this.threadOf(company, cardId);
-    const key = need && `${need.reason}:${need.messageId ?? Bun.hash(`${need.text}${card.report}`)}`;
+    const key = need && needKey(card);
     const change = (patch: Partial<Thread>) => store.set(threadKey(cardId), (thread = { ...thread!, ...patch }));
 
     if (thread && thread.shown !== key && thread.buttons) {
@@ -403,22 +411,29 @@ export class Bot {
           store.set(seenKey(id), id);
         });
       }
+      const isMockup = !!question?.pictures?.length;
       const text = question
-        ? `${question.body}\n\n-# Answer here in the thread.`
+        ? `${question.body}\n\n-# ${isMockup ? "Press the button if you like it, or write here what should change." : "Answer here in the thread."}`
         : need.reason === "approval"
           ? [card.report, need.text === WORK_IS_FINISHED && card.report ? null : need.text].filter(Boolean).join("\n\n")
           : need.text;
       const buttons: Post["buttons"] = question
-        ? undefined
+        ? isMockup
+          ? [{ id: `looks-good:${card.id}`, label: "Looks good", look: "good" }]
+          : undefined
         : need.reason === "approval"
           ? [{ id: `approve:${card.id}`, label: company.settings.deployCommand ? "Approve and deploy" : "Approve", look: "good" }, { id: `changes:${card.id}`, label: "Request changes", look: "plain" }]
           : [{ id: `retry:${card.id}`, label: "Try again", look: "plain" }];
-      const parts = pieces(text, MAX_MESSAGE - 50);
+      const pictures = await this.load(question ? question.pictures : need.reason === "approval" ? store.tasks(cardId).flatMap((task) => task.pictures ?? []) : []);
+      const parts: Pick<Post, "content" | "pictures">[] = pieces(text, MAX_MESSAGE - 100).map((content) => ({ content }));
+      // The last part has the buttons, so nothing may come after it.
+      while (pictures.length > MAX_PICTURES) parts.splice(-1, 0, { content: "", pictures: pictures.splice(0, MAX_PICTURES) });
+      parts.at(-1)!.pictures = pictures;
       for (const [i, part] of parts.entries()) {
         const isLast = i === parts.length - 1;
         // Somebody who hasn't written in a thread isn't told about it, so later news calls them by name.
         const mention = isLast && !isNew ? this.owner : undefined;
-        const message = await this.postAs(company, from, { content: mention ? `${part}\n\n<@${mention}>` : part, thread: thread!.id, mention, buttons: isLast ? buttons : undefined });
+        const message = await this.postAs(company, from, { ...part, content: mention ? `${part.content}\n\n<@${mention}>` : part.content, thread: thread!.id, mention, buttons: isLast ? buttons : undefined });
         if (isLast) change({ shown: key, closed: false, buttons: buttons ? { agentId: from.id, message } : null });
       }
       return;
@@ -454,14 +469,36 @@ export class Bot {
   private async postAs(company: Company, agent: Agent, post: Post): Promise<string> {
     const hook = await this.hookOf(company, agent);
     try {
-      return await this.discord.post(hook, post);
+      return await this.send(hook, post);
     } catch (error) {
       // 10015: somebody removed it on Discord.
       if (refusal(error)?.code !== 10015) throw error;
       const { [agent.id]: _, ...hooks } = this.officeOf(company.id)!.hooks;
       this.change(company.id, { hooks });
-      return this.discord.post(await this.hookOf(company, agent), post);
+      return this.send(await this.hookOf(company, agent), post);
     }
+  }
+
+  /** The text goes out even if its pictures can't. */
+  private async send(hook: Hook, post: Post): Promise<string> {
+    try {
+      return await this.discord.post(hook, post);
+    } catch (error) {
+      if (!post.pictures?.length || refusal(error)?.gone) throw error;
+      const message = await this.discord.post(hook, { ...post, pictures: [], content: `${post.content}\n${PICTURES_ELSEWHERE}` });
+      this.warn("couldn't send pictures", error);
+      return message;
+    }
+  }
+
+  private async load(pictures: Picture[] = []): Promise<NonNullable<Post["pictures"]>> {
+    const loaded = await Promise.all(
+      pictures.map(async ({ id, caption }) => {
+        const bytes = await pictureFile(this.engine.home, id)?.bytes().catch((error) => this.warn("couldn't read a picture", error));
+        return bytes ? [{ bytes, caption }] : [];
+      }),
+    );
+    return loaded.flat();
   }
 
   private async hookOf(company: Company, agent: Agent): Promise<Hook> {
@@ -533,6 +570,11 @@ export class Bot {
   private warn(what: string, error: unknown) {
     if (!this.stopped) console.warn(`Discord: ${what}: ${messageOf(error)}`);
   }
+}
+
+/** Tells apart what a card has needed over time. Null when it needs nothing. */
+function needKey({ needsYou, report }: Card): string | null {
+  return needsYou && `${needsYou.reason}:${needsYou.messageId ?? Bun.hash(`${needsYou.text}${report}`)}`;
 }
 
 function openQuestion({ store }: Engine, { needsYou }: Card): Message | null {

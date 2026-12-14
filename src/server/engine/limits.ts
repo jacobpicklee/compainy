@@ -10,6 +10,7 @@ const MINUTE = 60_000;
 export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; maxUsd: number }> = {
   "pm.review": { access: "read", maxTurns: 150, maxUsd: 5 },
   "pm.wrap_up": { access: "docs", maxTurns: 150, maxUsd: 5 },
+  "uiux.mockup": { access: "code", maxTurns: 500, maxUsd: 20 },
   "architect.design": { access: "read", maxTurns: 300, maxUsd: 15 },
   "architect.sign_off": { access: "read", maxTurns: 200, maxUsd: 10 },
   "architect.escalation": { access: "read", maxTurns: 200, maxUsd: 10 },
