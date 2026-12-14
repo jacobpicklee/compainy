@@ -6,8 +6,8 @@ import type { Message, Task } from "../../shared/types.ts";
 import type { OfficeTool } from "../runner/types.ts";
 import type { Job, JobKind, JobResult } from "../store.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
-import { MAX_QUESTIONS, MAX_SIGN_OFF_ROUNDS } from "./limits.ts";
-
+import { MAX_QUESTIONS, MAX_SECURITY_ROUNDS, MAX_SIGN_OFF_ROUNDS } from "./limits.ts";
+import { needsReview } from "./workflow.ts";
 
 /** Nobody sees what an agent writes after its last tool call, so a summary there is wasted. */
 const STOP = "Stop here. Nothing you write now is read, so answer only \"Done\".";
@@ -28,15 +28,31 @@ const taskInput = z.object({
 });
 type TaskInput = z.infer<typeof taskInput>;
 
+const findingInput = z.object({
+  where: text(500).describe("File and line, or the name of what it is about."),
+  problem: text(4000),
+  instead: text(4000).describe("The smaller alternative, concretely."),
+});
+
+const holeInput = z.object({
+  title: text(200),
+  where: text(500).describe("File and line."),
+  attack: text(8000).describe("Who could do it, step by step, and what they gain."),
+  fix: text(4000).describe("What has to change."),
+});
+
 const JOB_TOOLS: Record<JobKind, string[]> = {
   "pm.review": ["submit_requirements", "ask_owner"],
   "pm.wrap_up": ["submit_report", "ask_owner"],
   "architect.design": ["submit_design", "ask_pm", "ask_owner"],
   "architect.sign_off": ["sign_off", "ask_pm", "ask_owner"],
   "architect.escalation": ["revise_task", "ask_pm", "ask_owner"],
+  "architect.settle": ["settle_review"],
   "dev.work": ["submit_work", "ask_architect"],
   "dev.fix": ["submit_work", "ask_architect"],
+  "reviewer.review": ["submit_review"],
   "qa.test": ["submit_qa"],
+  "infosec.check": ["submit_security", "ask_owner"],
   answer: ["reply", "ask_owner"],
 };
 
@@ -236,6 +252,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
           acceptance: input.acceptance,
           assigneeId,
           qaFailures: 0,
+          reviewRounds: 0,
         });
         say(assigneeId, "handoff", input.description, input.bubble);
         record({ type: "submitted" });
@@ -245,8 +262,8 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
 
     tool(
       "submit_work",
-      "Commits your working folder and sends the task to QA. Ends the job.",
-      { summary: text(20_000).describe("Markdown. What changed, how you checked it, what QA should know."), bubble },
+      "Commits your working folder and hands the task in to be checked. Ends the job.",
+      { summary: text(20_000).describe("Markdown. What changed, how you checked it, what whoever checks it should know."), bubble },
       (input) =>
         engine.repo(start.companyId).lock(async () => {
           liveJob();
@@ -260,15 +277,80 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
             `${me.name} (compAIny)`,
             { since },
           );
+          const needed = await needsReview(engine, task);
           return store.tx(() => {
             liveJob();
             store.set(`handed-in:${task.id}`, commit);
             store.updateTask(task.id, { summary: input.summary });
-            say(qa.id, "handoff", input.summary, input.bubble);
+            const next = (needed && engine.hired(start.companyId, "reviewer")) || qa;
+            say(next.id, "handoff", input.summary, input.bubble);
             record({ type: "submitted" });
-            return `Your work is committed and on its way to QA. ${STOP}`;
+            return `Your work is committed and on its way to ${next.name}. ${STOP}`;
           });
         }),
+    ),
+
+    tool(
+      "submit_review",
+      "Records your review. Approving sends the task to QA; otherwise it goes back to the developer with your findings. Ends the job.",
+      {
+        approved: z.boolean(),
+        findings: z.array(findingInput).max(30).default([]).describe("Only when approved is false. Everything that has to change."),
+        notes: text(10_000).optional().describe("Markdown. Anything else worth knowing."),
+        bubble,
+      },
+      inTx((input) => {
+        if (input.approved && input.findings.length) throw new Error("You approved the work and listed findings. Either approve it without findings, or set approved to false.");
+        if (!input.approved && !input.findings.length) throw new Error("Add at least one finding that says what has to change, or set approved to true.");
+        const findings = input.findings.map(({ where, problem, instead }, i) => `### ${i + 1}. ${where}\n\n${problem}\n\n**Instead:** ${instead}`);
+        const review = [input.approved ? "**Approved.**" : "**Sent back.**", ...findings, input.notes && `### Notes\n\n${input.notes}`].filter(Boolean).join("\n\n");
+        const task = store.updateTask(start.taskId!, { review });
+        say(task.assigneeId, "report", review, input.bubble);
+        record({ type: "review", approved: input.approved });
+        return `Your review is recorded. ${STOP}`;
+      }),
+    ),
+
+    tool(
+      "settle_review",
+      "Decides what happens to the work after the Code Reviewer kept sending it back. Ends the job.",
+      { changes: text(20_000).optional().describe("Markdown. What exactly the developer has to change. Leave out if the work can go to QA as it is."), bubble },
+      inTx((input) => {
+        const changes = input.changes ?? null;
+        say(store.task(start.taskId!)!.assigneeId, "handoff", changes ?? "The work stays as it is and goes to QA.", input.bubble);
+        record({ type: "settled", changes });
+        return `Your decision is recorded. ${STOP}`;
+      }),
+    ),
+
+    tool(
+      "submit_security",
+      "Records your verdict. Without blocking findings the card goes on; otherwise they become a task for the Senior Developer. Ends the job.",
+      {
+        blocking: z.array(holeInput).max(10).default([]).describe("Only what you can show an attack for, in what this card changes."),
+        notes: text(20_000).describe("Markdown. What you checked, and lesser findings."),
+        bubble,
+      },
+      inTx(({ blocking, notes, bubble: line }) => {
+        const holes = blocking.map(({ title, where, attack, fix }, i) => `### ${i + 1}. ${title}\n\n**Where:** ${where}\n\n**Attack:** ${attack}\n\n**Fix:** ${fix}`).join("\n\n");
+        if (blocking.length) {
+          const rounds = store.get<number>(`security-rounds:${start.cardId}`) ?? 0;
+          if (rounds >= MAX_SECURITY_ROUNDS) {
+            throw new Error(`You have sent this card back ${rounds} times. Use ask_owner to explain what is still wrong and ask how to go on.`);
+          }
+          store.set(`security-rounds:${start.cardId}`, rounds + 1);
+          engine.addServerTask(start.cardId, {
+            title: "Close the security holes",
+            description: `InfoSec found ways to misuse what this card changes. Close them at the cause, and look for the same mistake elsewhere in the card's changes.\n\n${holes}`,
+            acceptance: [...blocking.map(({ title }) => `The attack in "${title}" no longer works`), "Everything else the card asks for still works"],
+          });
+        }
+        const security = [blocking.length ? "**Has to be fixed.**" : "**Nothing blocking found.**", holes, `### Notes\n\n${notes}`].filter(Boolean).join("\n\n");
+        store.updateCard(start.cardId, { security });
+        say(pm.id, "report", security, line);
+        record({ type: "submitted" });
+        return `Your verdict is recorded. ${STOP}`;
+      }),
     ),
 
     tool(

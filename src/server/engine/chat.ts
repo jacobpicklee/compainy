@@ -220,11 +220,11 @@ function chatTools(engine: Engine, run: Run, company: Company, pm: Agent, messag
   return [
     tool("read_card", "Shows everything about one card: what was asked, requirements, design, tasks, report and messages.", { card: number }, ({ card }) => {
       const found = cardBy(card);
-      const tasks = store.tasks(found.id).map((task) => `### Task ${task.number}: ${task.title} (${task.status.replace("_", " ")})\n\n${cap(task.summary ?? task.description, 3000)}${task.qaReport ? `\n\nQA: ${cap(task.qaReport, 2000)}` : ""}`);
+      const tasks = store.tasks(found.id).map((task) => `### Task ${task.number}: ${task.title} (${task.status.replace("_", " ")})\n\n${cap(task.summary ?? task.description, 3000)}${task.review ? `\n\nCode Reviewer: ${cap(task.review, 2000)}` : ""}${task.qaReport ? `\n\nQA: ${cap(task.qaReport, 2000)}` : ""}`);
       const names = new Map(store.agents(company.id).map(({ id, name }) => [id, name]));
       const said = store.cardMessages(found.id).slice(-12).map((message) => `${message.from === "user" ? "The owner" : (names.get(message.from) ?? "The server")} (${message.kind}): ${cap(message.body, 1500)}`);
       const parts: [string, string | null][] = [
-        ["What was asked", found.body], ["Requirements", found.requirements], ["Design", found.design], ["Tasks", tasks.join("\n\n")], ["Report", found.report],
+        ["What was asked", found.body], ["Requirements", found.requirements], ["Design", found.design], ["Tasks", tasks.join("\n\n")], ["InfoSec's verdict", found.security ?? null], ["Report", found.report],
         ["Waiting for the owner", found.needsYou && found.needsYou.text], ["Latest messages", said.join("\n\n")],
       ];
       return [`# Card ${found.number}: ${found.title}`, `In ${found.column.replace("_", " ")}.`, ...parts.flatMap(([title, body]) => (body ? [`## ${title}\n\n${cap(body, 12_000)}`] : []))].join("\n\n");

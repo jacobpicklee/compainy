@@ -20,9 +20,12 @@ export type JobKind =
   | "architect.design"
   | "architect.sign_off"
   | "architect.escalation"
+  | "architect.settle"
   | "dev.work"
   | "dev.fix"
+  | "reviewer.review"
   | "qa.test"
+  | "infosec.check"
   | "answer";
 
 export type JobState = "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
@@ -37,7 +40,12 @@ export type Nudge =
 export type JobResult =
   | { type: "asked"; messageId: string }
   | { type: "submitted" }
-  | { type: "qa"; passed: boolean };
+  | { type: "qa"; passed: boolean }
+  | { type: "review"; approved: boolean }
+  /** The Architect's word on a review. Without changes, the work goes on as it is. */
+  | { type: "settled"; changes: string | null }
+  /** Whoever had the job doesn't work here any more. Only its last step is left. */
+  | { type: "skipped" };
 
 export interface Job {
   id: string;
@@ -56,6 +64,10 @@ export interface Job {
     mergeFrom?: "card" | "default";
     /** dev.fix: the Architect rewrote the task. */
     revised?: boolean;
+    /** dev.fix: the Code Reviewer sent it back. */
+    review?: boolean;
+    /** dev.fix: what the Architect wants changed after the Code Reviewer kept sending it back. */
+    settled?: string;
     /** architect.escalation: the owner has to answer first. */
     stuck?: boolean;
   };

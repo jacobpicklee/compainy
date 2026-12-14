@@ -1,12 +1,14 @@
 import type { Agent, Effort, Role } from "../../shared/types.ts";
 
-const ROLES: { role: Role; model: string; effort: Effort }[] = [
-  { role: "pm", model: "claude-sonnet-5-5", effort: "medium" },
-  { role: "architect", model: "claude-opus-5-5", effort: "high" },
-  { role: "senior_dev", model: "claude-opus-5-5", effort: "high" },
-  { role: "junior_dev", model: "claude-sonnet-5-5", effort: "low" },
-  { role: "qa", model: "claude-sonnet-5-5", effort: "medium" },
-];
+const DEFAULTS: Record<Role, { model: string; effort: Effort }> = {
+  pm: { model: "claude-sonnet-5-5", effort: "medium" },
+  architect: { model: "claude-opus-5-5", effort: "high" },
+  senior_dev: { model: "claude-opus-5-5", effort: "high" },
+  junior_dev: { model: "claude-sonnet-5-5", effort: "low" },
+  qa: { model: "claude-sonnet-5-5", effort: "medium" },
+  reviewer: { model: "claude-opus-5-5", effort: "medium" },
+  infosec: { model: "claude-opus-5-5", effort: "high" },
+};
 
 const NAMES = [
   "Ada", "Bruno", "Chidi", "Dara", "Emi", "Farid", "Greta", "Hugo", "Iris", "Jun",
@@ -27,23 +29,29 @@ const PERSONALITIES = [
   "formal, with flashes of mischief",
 ];
 
-function pick<T>(from: T[], count: number): T[] {
-  const left = [...from];
-  return Array.from({ length: count }, () => left.splice(Math.floor(Math.random() * left.length), 1)[0]!);
+/** One that isn't taken yet, if there is any. */
+function pick(from: string[], taken: string[]): string {
+  const free = from.filter((item) => !taken.includes(item));
+  const choice = free.length ? free : from;
+  return choice[Math.floor(Math.random() * choice.length)]!;
 }
 
-export function newTeam(companyId: string): Agent[] {
-  const names = pick(NAMES, ROLES.length);
-  const personalities = pick(PERSONALITIES, ROLES.length);
-  return ROLES.map(({ role, model, effort }, i) => ({
+/** Somebody new, who isn't like the others in the team. */
+export function newAgent(companyId: string, role: Role, team: Agent[]): Agent {
+  return {
     id: crypto.randomUUID(),
     companyId,
     role,
-    name: names[i]!,
-    personality: personalities[i]!,
-    model,
-    effort,
+    name: pick(NAMES, team.map(({ name }) => name)),
+    personality: pick(PERSONALITIES, team.map(({ personality }) => personality)),
+    ...DEFAULTS[role],
     spriteSeed: Math.floor(Math.random() * 2 ** 31),
     activity: { state: "idle", detail: null, cardId: null, taskId: null, since: Date.now() },
-  }));
+  };
+}
+
+export function newTeam(companyId: string): Agent[] {
+  const team: Agent[] = [];
+  for (const role of Object.keys(DEFAULTS) as Role[]) team.push(newAgent(companyId, role, team));
+  return team;
 }

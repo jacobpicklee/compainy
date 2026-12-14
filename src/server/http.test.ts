@@ -147,6 +147,14 @@ test("bad requests get an explanation", async () => {
   }
 });
 
+test("somebody can be hired and let go, but only for a role the company can do without", async () => {
+  const path = `/api/companies/${world.company.id}/staff`;
+  expect(await (await post(path, { role: "reviewer", hired: false })).json()).toMatchObject({ role: "reviewer", away: true });
+  expect(await (await post(path, { role: "reviewer", hired: true })).json()).toMatchObject({ role: "reviewer", away: false });
+  expect((await post(path, { role: "qa", hired: false })).status).toBe(400);
+  expect((await post("/api/companies/nope/staff", { role: "reviewer", hired: true })).status).toBe(404);
+});
+
 test("a theme can be put up, taken down and designed, and a wrong one is explained", async () => {
   const path = `/api/companies/${world.company.id}`;
   const patch = (body: unknown) => fetch(base + path, { method: "PATCH", body: JSON.stringify(body), headers: signedIn });
@@ -269,7 +277,7 @@ test("the real server finishes a card correctly while being killed again and aga
   const send = (path: string, body: unknown) => fetch(api + path, { method: "POST", body: JSON.stringify(body), headers: headers() });
   try {
     const { id } = (await (await send("/companies", { name: "K", repoPath: repo })).json()) as { id: string };
-    const card = (await (await send(`/companies/${id}/cards`, { title: "Thing [conflict] [fail-qa]", body: "" })).json()) as Card;
+    const card = (await (await send(`/companies/${id}/cards`, { title: "Thing [conflict] [fail-qa] [fail-review] [insecure]", body: "" })).json()) as Card;
     const look = async () => (await (await fetch(`${api}/companies/${id}`, { headers: headers() })).json()) as CompanySnapshot;
 
     let kills = 0;
@@ -287,10 +295,10 @@ test("the real server finishes a card correctly while being killed again and aga
     }
     expect(snapshot.cards[0]!.column).toBe("approval");
     expect(kills).toBeGreaterThan(8);
-    expect(snapshot.tasks.map((task) => [task.number, task.status, task.qaFailures])).toEqual([[1, "merged", 1], [2, "merged", 1]]);
+    expect(snapshot.tasks.map((task) => [task.number, task.status, task.qaFailures])).toEqual([[1, "merged", 1], [2, "merged", 1], [3, "merged", 1]]);
     // One message per step: nothing was done twice.
     const toPm = snapshot.messages.filter((message) => message.kind === "report" && message.to === snapshot.agents[0]!.id);
-    expect(toPm).toHaveLength(1);
+    expect(toPm).toHaveLength(4); // the Architect and InfoSec, twice each
     expect(snapshot.messages.filter((message) => message.to === "user")).toHaveLength(1);
 
     child.kill("SIGKILL");

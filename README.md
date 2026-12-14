@@ -4,7 +4,8 @@
 
 Run small companies of Claude agents from a local website. You put cards on a
 board; a Project Manager, an Architect, two developers and a QA tester turn them
-into code for you to approve.
+into code for you to approve. A Code Reviewer keeps that code small, and InfoSec looks
+for ways to misuse it. A company can do without these two.
 
 The website is an office building. Every floor is a company, and you watch its people
 at work. Click on things to use them: the board has the cards, your computer the
@@ -28,6 +29,11 @@ delete that file and start again.
 
 Agents use your Claude plan's limits. `bun run dev:fake` runs the whole workflow
 with pretend agents and uses nothing.
+
+With [osv-scanner](https://google.github.io/osv-scanner/) installed (`brew install osv-scanner`),
+InfoSec also hears about known vulnerabilities in packages that a card adds. The scan runs on
+your Mac and sends nothing about your project anywhere. It downloads public databases to
+`~/.compainy/vulnerabilities`, up to a few hundred MB.
 
 ## On your phone or another computer
 
