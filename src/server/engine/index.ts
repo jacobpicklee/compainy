@@ -15,6 +15,7 @@ import type {
   CreateCompanyRequest,
   DecorateRequest,
   EngineStatus,
+  Idea,
   Message,
   NeedsYou,
   SendMessageRequest,
@@ -30,11 +31,13 @@ import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
 import { layOutPictures } from "../pictures.ts";
 import type { Access, AgentRunner, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
 import type { Job, Store } from "../store.ts";
-import { chatDue, recoverChat, say, startChat } from "./chat.ts";
+import { ASIDE_FOLDERS } from "./aside.ts";
+import { chatDue, say, startChat } from "./chat.ts";
 import { scanDependencies } from "./dependencies.ts";
 import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
 import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
+import { dismissMuse, museDue, startMuse } from "./muse.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
 import { checkPaths } from "./settings.ts";
 import { newAgent, newTeam } from "./team.ts";
@@ -80,7 +83,12 @@ export interface EngineOptions {
   silenceMs?: number;
   /** Send a designer to new companies. Default true. */
   decorateNew?: boolean;
+  /** What time it is for things that happen once a day. */
+  now?: () => number;
 }
+
+/** What differs from turn to turn. The rest comes from the settings. */
+export type TurnRequest = Pick<RunRequest, "role" | "model" | "effort" | "systemPrompt" | "prompt" | "cwd" | "resumeSessionId" | "tools" | "onSession" | "onActivity">;
 
 /** How a turn went that never got going. */
 export const failedTurn = (error: unknown): RunResult => ({
@@ -115,6 +123,7 @@ export class Engine {
   readonly graceMs: number;
   private silenceMs: number;
   private decorateNew: boolean;
+  readonly now: () => number;
 
   private repos = new Map<string, Repo>();
   private background = new Set<Promise<void>>();
@@ -136,6 +145,7 @@ export class Engine {
     this.graceMs = options.graceMs ?? GRACE_MS;
     this.silenceMs = options.silenceMs ?? SILENCE_MS;
     this.decorateNew = options.decorateNew ?? true;
+    this.now = options.now ?? Date.now;
   }
 
   // ---- Starting and stopping
@@ -154,9 +164,8 @@ export class Engine {
       for (const company of store.companies()) for (const agent of store.agents(company.id)) this.rest(agent.id);
     });
     for (const company of store.companies()) {
-      await this.clearStaleLocks(company);
-      await recoverDesigner(this, company);
-      await this.recoverChat(company);
+      await this.clearUp(company);
+      recoverDesigner(this, company);
     }
     this.started = true;
     store.onCommit((events) => {
@@ -166,7 +175,8 @@ export class Engine {
     this.poke();
   }
 
-  private async clearStaleLocks(company: Company) {
+  /** What the last process had no time to put away. */
+  private async clearUp(company: Company) {
     try {
       const repo = this.repo(company.id);
       for (const path of this.store.keys("ready:")) {
@@ -175,17 +185,10 @@ export class Engine {
       for (const { branch } of [...this.store.cards(company.id), ...this.store.companyTasks(company.id)]) {
         if (branch) await repo.clearStaleBranchLock(branch);
       }
+      for (const name of ASIDE_FOLDERS) await repo.removeWorktree(join(repo.worktreeRoot, name));
       this.inBackground(repo.emptyTrash());
     } catch (error) {
       console.warn(`Couldn't check ${company.repoPath}:`, messageOf(error));
-    }
-  }
-
-  private async recoverChat(company: Company) {
-    try {
-      await recoverChat(this, company.id);
-    } catch (error) {
-      console.warn(`Couldn't tidy up in ${company.repoPath}:`, messageOf(error));
     }
   }
 
@@ -234,6 +237,7 @@ export class Engine {
       agents: store.agents(companyId),
       cards: store.cards(companyId),
       tasks: store.companyTasks(companyId),
+      ideas: store.ideas(companyId),
       messages: store.recentMessages(companyId, 500),
       turns: store.recentTurns(companyId, 200),
       todayUsd: this.todayUsd(companyId),
@@ -251,6 +255,15 @@ export class Engine {
     const card = this.store.card(id);
     if (!card) throw new Refusal("That card doesn't exist.", 404);
     return card;
+  }
+
+  /** An idea that isn't on the board yet. */
+  private idea(id: string): Idea {
+    const idea = this.store.idea(id);
+    if (!idea) throw new Refusal("That idea doesn't exist.", 404);
+    const card = idea.cardId && this.card(idea.cardId);
+    if (card) throw new Refusal(`Idea ${idea.number} is on the board already, as card ${card.number}.`);
+    return idea;
   }
 
   async diff(cardId: string): Promise<CardDiff> {
@@ -350,6 +363,7 @@ export class Engine {
           this.refreshNeedsYou(job.cardId);
         }
       }
+      if (role === "muse") dismissMuse(this, agent);
       if (!this.isBusy(agent.id)) this.rest(agent.id);
       return store.agent(agent.id)!;
     });
@@ -387,6 +401,26 @@ export class Engine {
     });
   }
 
+  /** Puts an idea on the board, also one that the owner had passed on. */
+  makeCard(ideaId: string, changes: Partial<CreateCardRequest> = {}): Card {
+    return this.store.tx(() => {
+      const idea = this.idea(ideaId);
+      const card = this.createCard(idea.companyId, { title: changes.title ?? idea.title, body: changes.body ?? idea.body });
+      this.store.putIdea({ ...idea, status: "card", reason: null, cardId: card.id, updatedAt: Date.now() });
+      return card;
+    });
+  }
+
+  passOnIdea(ideaId: string, reason?: string): Idea {
+    return this.store.tx(() => {
+      const idea = this.idea(ideaId);
+      if (idea.status === "passed") throw new Refusal(`Idea ${idea.number} was passed on already.`);
+      const next: Idea = { ...idea, status: "passed", reason: reason || null, updatedAt: Date.now() };
+      this.store.putIdea(next);
+      return next;
+    });
+  }
+
   sendMessage(cardId: string, input: SendMessageRequest): Message {
     return this.store.tx(() => {
       const card = this.card(cardId);
@@ -410,7 +444,7 @@ export class Engine {
         throw new Refusal("You can write to the Project Manager or the Architect. They pass things on.", 400);
       }
       // The PM can do something about it, whatever it is.
-      if (agent.role === "pm") return say(this, card.companyId, cardId, input.body);
+      if (agent.role === "pm") return say(this, agent, cardId, input.body);
       const message = newMessage({ ...fields, to: agent.id, kind: "chat" });
       this.store.putMessage(message);
       this.enqueue({ kind: "answer", agentId: agent.id, cardId, data: { messageId: message.id } });
@@ -418,12 +452,23 @@ export class Engine {
     });
   }
 
-  /** Says something to the PM that isn't about a card. */
-  tell(companyId: string, body: string): Message {
-    return say(this, companyId, null, body);
+  /** Says something to the PM, or to Muse, that isn't about a card. */
+  tell(companyId: string, body: string, to?: string): Message {
+    this.company(companyId);
+    const agent = this.talkers(companyId).find(({ id, role }) => (to ? id === to : role === "pm"));
+    if (!agent) {
+      const isMuse = this.store.agent(to!)?.role === "muse";
+      throw new Refusal(isMuse ? "Nobody has the job of Muse here any more. You can hire them again on the website." : "You can write to the Project Manager or to Muse. They pass things on.", 400);
+    }
+    return say(this, agent, null, body);
   }
 
-  /** Why the PM can't answer the owner now, or null. */
+  /** Who talks with the owner about anything. */
+  private talkers(companyId: string): Agent[] {
+    return this.store.agents(companyId).filter(({ role, away }) => role === "pm" || (role === "muse" && !away));
+  }
+
+  /** Why nobody can answer the owner now, or null. */
   silence(companyId: string): string | null {
     const company = this.company(companyId);
     const pause = this.usagePause();
@@ -648,10 +693,14 @@ export class Engine {
   }
 
   status(): EngineStatus {
+    const companies = this.store.companies();
     return {
       fake: this.fake,
       runningTurns: [...this.running.values()].filter((run) => run.turnId).length + this.deploys.size,
-      queuedJobs: this.store.jobs("queued").length + this.store.companies().filter((company) => company.decorating?.state === "queued").length,
+      queuedJobs:
+        this.store.jobs("queued").length +
+        companies.filter((company) => company.decorating?.state === "queued").length +
+        companies.filter((company) => (museDue(this, company) ?? Infinity) <= Date.now()).length,
       settings: this.settings(),
       usagePause: this.usagePause(),
       planUsage: Object.fromEntries(
@@ -888,9 +937,11 @@ export class Engine {
       const overBudget = this.isOverBudget(company);
       if (overBudget) wake.push(new Date().setHours(24, 0, 0, 0));
       this.showBudgetHold(company, overBudget);
-      const due = overBudget || pause ? null : chatDue(this, company.id);
-      if (due !== null && due > now) wake.push(due);
-      else if (due !== null) startChat(this, company);
+      for (const agent of overBudget || pause ? [] : this.talkers(company.id)) {
+        const due = chatDue(this, agent);
+        if (due !== null && due > now) wake.push(due);
+        else if (due !== null) startChat(this, company, agent);
+      }
       if (company.paused || overBudget || pause) continue;
       mayStart.add(company.id);
       this.startNextCard(company);
@@ -922,6 +973,12 @@ export class Engine {
       if (due === null || this.isOverBudget(company)) continue;
       if (due > now) wake.push(due);
       else startDesigner(this, company);
+    }
+    for (const company of store.companies()) {
+      const due = mayStart.has(company.id) ? museDue(this, company) : null;
+      if (due === null) continue;
+      if (due > now) wake.push(due);
+      else if (this.turnsRunning() < maxConcurrentTurns) startMuse(this, company);
     }
 
     this.cleanUp();
@@ -1087,7 +1144,7 @@ export class Engine {
     run: Run,
     company: Company,
     limits: { access: Access; maxTurns: number; maxUsd: number },
-    request: Pick<RunRequest, "role" | "model" | "effort" | "systemPrompt" | "prompt" | "cwd" | "resumeSessionId" | "tools" | "onSession" | "onActivity">,
+    request: TurnRequest,
   ): Promise<RunResult> {
     const { maxConcurrentTurns, turnMemoryGb } = this.settings();
     const left = company.settings.dailyBudgetUsd - this.todayUsd(company.id);
@@ -1379,7 +1436,7 @@ export class Engine {
   }
 
   /** The repository's CLAUDE.md and AGENTS.md. Often one is a copy of the other, or a link to it. */
-  private async repoInstructions(cwd: string): Promise<PromptContext["repoInstructions"]> {
+  async repoInstructions(cwd: string): Promise<PromptContext["repoInstructions"]> {
     const found: PromptContext["repoInstructions"] = [];
     for (const name of ["CLAUDE.md", "AGENTS.md"]) {
       // An agent could have made it a link to something outside the repository.

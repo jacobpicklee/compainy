@@ -62,7 +62,8 @@ export interface Discord {
   updateHook(hook: Hook, name: string, face: Buffer): Promise<void>;
   /** Posts as whoever the hook belongs to. Returns the message's id. */
   post(hook: Hook, post: Post): Promise<string>;
-  removeButtons(hook: Hook, message: string, thread: string): Promise<void>;
+  /** With `content`, the text changes too. */
+  removeButtons(hook: Hook, message: string, thread?: string, content?: string): Promise<void>;
   /** Posts as the bot itself. */
   say(channel: string, content: string): Promise<void>;
   startThread(channel: string, message: string, name: string): Promise<string>;
@@ -75,8 +76,8 @@ export interface Discord {
   acknowledge(interaction: Interaction): Promise<void>;
   /** Tells only the one who pressed, after `acknowledge`. */
   whisper(interaction: Interaction, content: string): Promise<void>;
-  /** Asks for a text. It comes back with `id`. */
-  ask(interaction: Interaction, id: string, title: string, label: string): Promise<void>;
+  /** Asks for a text, with a label of at most 45 characters. It comes back with `id`. */
+  ask(interaction: Interaction, id: string, title: string, label: string, required: boolean): Promise<void>;
 }
 
 /** Why Discord refused, or null when it wasn't Discord, such as a lost connection. */
@@ -142,8 +143,12 @@ export async function openDiscord(token: string, guildId: string): Promise<Disco
       const query = new URLSearchParams({ wait: "true", ...(thread && { thread_id: thread }) });
       return ((await rest.post(Routes.webhook(hook.id, hook.token), { body, files, query, auth: false })) as APIMessage).id;
     },
-    removeButtons: async (hook, message, thread) =>
-      void (await rest.patch(Routes.webhookMessage(hook.id, hook.token, message), { body: { components: [] }, query: new URLSearchParams({ thread_id: thread }), auth: false })),
+    removeButtons: async (hook, message, thread, content) =>
+      void (await rest.patch(Routes.webhookMessage(hook.id, hook.token, message), {
+        body: { components: [], content, allowed_mentions: NO_MENTIONS },
+        query: new URLSearchParams(thread && { thread_id: thread }),
+        auth: false,
+      })),
     say: async (id, content) => void (await rest.post(Routes.channelMessages(id), { body: { content, flags: MessageFlags.SuppressEmbeds, allowed_mentions: NO_MENTIONS } })),
     startThread: async (id, message, name) =>
       ((await rest.post(Routes.threads(id, message), { body: { name: name.slice(0, 100), auto_archive_duration: ThreadAutoArchiveDuration.OneWeek } })) as APIChannel).id,
@@ -155,7 +160,7 @@ export async function openDiscord(token: string, guildId: string): Promise<Disco
     // 6: nothing changes on the screen. 9: a window with a text box.
     acknowledge: async ({ id, token }) => void (await rest.post(Routes.interactionCallback(id, token), { body: { type: 6 }, auth: false })),
     whisper: async ({ token }, content) => void (await rest.post(Routes.webhook(app.id, token), { body: { content, flags: MessageFlags.Ephemeral, allowed_mentions: NO_MENTIONS }, auth: false })),
-    ask: async (interaction, id, title, label) =>
+    ask: async (interaction, id, title, label, required) =>
       void (await rest.post(Routes.interactionCallback(interaction.id, interaction.token), {
         auth: false,
         body: {
@@ -163,7 +168,7 @@ export async function openDiscord(token: string, guildId: string): Promise<Disco
           data: {
             custom_id: id,
             title: title.slice(0, 45),
-            components: [{ type: ComponentType.ActionRow, components: [{ type: ComponentType.TextInput, custom_id: "text", label, style: TextInputStyle.Paragraph, required: true, max_length: 4000 }] }],
+            components: [{ type: ComponentType.ActionRow, components: [{ type: ComponentType.TextInput, custom_id: "text", label, style: TextInputStyle.Paragraph, required, max_length: 4000 }] }],
           },
         },
       })),

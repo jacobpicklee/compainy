@@ -3,7 +3,7 @@
 A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager, an Architect, two developers and
 a QA tester turn them into merged code. If the company has them, a UI/UX Engineer takes care
-of what people see, and a Code Reviewer and InfoSec check the work. The website is a pixel-art office building where you see them at work.
+of what people see, a Code Reviewer and InfoSec check the work, and Muse suggests what to do next. The website is a pixel-art office building where you see them at work.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -31,6 +31,8 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Dependencies | `src/server/engine/dependencies.ts` | Finds known vulnerabilities that a card's lockfiles add |
 | Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
+| Once a day | `src/server/engine/daily.ts` | When something that happens daily is due |
+| Turns without a card | `src/server/engine/aside.ts`, `errand.ts` | Talking, the designer and Muse's ideas |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
@@ -54,12 +56,13 @@ vulnerabilities in `vulnerabilities/`.
 | Code Reviewer (optional) | Opus 5.5, medium | read | `submit_review` |
 | QA | Sonnet 5.5, medium | test | `submit_qa` |
 | InfoSec (optional) | Opus 5.5, high | test | `submit_security`, `ask_owner` |
+| Muse (optional) | Opus 5.5, medium | read | `suggest_ideas`, `make_card`, `pass_on_idea`, `reply` |
 
 New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
 that job.
 
-**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer and InfoSec go, and hire them, at any time.
+**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer, InfoSec and Muse go, and hire them, at any time.
 Companies from before these roles existed start without them. Whoever is let go is only marked
 `away`, because old cards name them, and it's the same person who comes back. They get no jobs and
 no prompt names them as a colleague. A job they haven't finished is stopped, and the card goes on
@@ -71,6 +74,16 @@ medium, read access, only the tool `submit_theme`): colours, the view, pets and 
 drawings from the project's world, plus some for Christmas. It comes once by itself when a
 company is created on a repo with files, and again when the owner asks, with a wish if they
 like. A theme with mistakes goes back to it with the drawing and the row to fix.
+
+**Muse** suggests what the project could have next (`engine/muse.ts`). They have no part in the cards,
+so their colleagues aren't told about them.
+
+- **Once a day,** from 9:00, one turn reads the project and hands in up to three ideas, or none if
+  nothing is good enough. It knows the earlier ideas, what became of them and why. It's skipped
+  when 9 ideas are still open.
+- **Only the owner decides** about an idea: on the website, on Discord, or by telling Muse. It becomes
+  a card with its title and text, or they pass on it. One they passed on can still become a card.
+- **Letting them go** stops their turns. Their ideas stay and can still be decided.
 
 ## How a card moves
 
@@ -160,13 +173,17 @@ Without a deploy command, the PM's report says that approving doesn't put the wo
   The Architect may ask the owner first.
 - **The owner can write to the Architect** on any card at any time. That is also an
   `answer` job.
-- **The owner can talk with the PM** about a card or about anything (`engine/chat.ts`), and
+- **The owner can talk with the PM** (and with Muse, see below) about a card or about anything (`engine/chat.ts`), and
   the PM can act on it: add a card, pass on an answer, send a finished card back, retry or cancel.
   Approving stays with the owner. This isn't a job. It runs beside the PM's work, takes no
   place among the `maxConcurrentTurns`, and goes on while the company is paused, because the
   owner is waiting. The daily budget and a usage pause do hold it back. Every answer is a
   new session that gets the state of the board and what was last said. What was already done
   is stored with the unanswered messages, so a turn that is cut off doesn't do it twice.
+- **Talking with Muse** is the same with other tools, and only about ideas. Each of the two has their
+  own queue, so one doesn't wait for the other. Muse makes a card or passes on an idea only when the
+  owner says so, and leaves the work itself to the PM. The PM knows only which ideas are open.
+  Messages that Muse hasn't answered when they are let go get an answer from the server.
 - A question to the owner sets the card's `needsYou`. It clears when answered.
 - At most 5 questions per task between a developer and the Architect. After that
   the tool tells the developer to decide, or the Architect to ask the owner.
@@ -229,6 +246,13 @@ It works in a detached worktree that is removed afterwards. Its turns are stored
 other, with `designer` as the agent, so they count towards today's usage. After two failed
 turns `company.decorating` says why, and the old theme stays.
 
+**Muse's daily turn** works like the designer's (`engine/errand.ts` is shared), but it waits for a
+paused company too. The second try is for the same day only, and a failure is just a line in the log.
+
+**Once a day.** The store has the day on which something last happened, marked when it starts.
+`dailyDue` compares that with today in the Mac's time zone. So a Mac that was asleep or off at the hour
+catches up the same day, missed days aren't made up for, and changing the clock does no harm.
+
 ## The office
 
 - **The address says where you are.** `/` is the street, `/companies/<id>` an office, and
@@ -256,12 +280,14 @@ An extra that starts only if `discord.json` is there. Whatever goes wrong with i
 companies go on working.
 
 - **A category per company, a thread per card that needs the owner.** The category has the
-  company's name, and in it the PM has the channel `pm`. Everybody posts through a
+  company's name, and in it the PM has the channel `pm`. A hired Muse has `muse`, which stays when they go. Everybody posts through a
   webhook of their own, with their name and face (`face.ts` draws it from the office's art).
   Only what needs the owner, or is finished, is posted.
-- **What the owner writes** in a channel goes to the PM. In a card's thread it answers the
+- **What the owner writes** in `pm` goes to the PM, and in `muse` to Muse. In a card's thread it answers the
   open question, or goes to the PM if there is none. The bot reads nobody else, and the
   channels are made private.
+- **Each idea is a post** in `muse`, with buttons to make it a card or pass on it, which asks why. Once it's
+  decided, anywhere, the post loses them and says what became of it.
 - **Pictures** are attached to the post they belong to, at most 10 in one: a mock-up, which has a
   button that answers "Looks good.", and the finished work of all tasks when a card waits for
   approval. If they can't be read or sent, the text goes out without them.

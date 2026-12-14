@@ -25,6 +25,9 @@ const OFFICE_LINES: Record<string, string> = {
   submit_report: "Handing in the report",
   revise_task: "Rewriting a task",
   sign_off: "Signing off",
+  suggest_ideas: "Suggesting ideas",
+  make_card: "Putting an idea on the board",
+  pass_on_idea: "Putting an idea aside",
 };
 
 export function describeTool(cwd: string, tool: string, input: Record<string, unknown>): ActivityLine {

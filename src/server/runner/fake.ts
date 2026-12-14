@@ -13,7 +13,10 @@
 //                      another one until the owner's answer starts with "Looks good"
 //   [add-task]         the Architect adds a task at sign-off
 //   [limit]            the PM's first turn hits a plan limit that resets after 10 seconds
-//   [card]             said to the PM: they add a card
+//   [card]             said to the PM: they add a card. Said to Muse: idea 1, or the one that is
+//                      named ("idea 3"), becomes one
+//   [pass]             said to Muse: they pass on that idea
+//   [ideas]            said to Muse: they suggest more
 //   [conflict]         both developers change the same line, so the second merge conflicts
 //   [silent]           developers end their turns without handing anything in
 //   [error]            developers' turns crash. In a wish for the office, the designer's do
@@ -257,6 +260,22 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
     const before = await readFile(join(cwd, "FAKE-NOTES.md"), "utf8").catch(() => "# Notes\n");
     if (!before.includes(`- ${title}\n`)) await writeFile(join(cwd, "FAKE-NOTES.md"), `${before}- ${title}\n`);
     return call("submit_report", { report: `**${title}** is ready.\n\nLook in \`fake-work/\` to see it.`, bubble: "Drumroll, please." });
+  }
+
+  if (tool("suggest_ideas")) {
+    await step("reading", "Reading README.md");
+    const ideas = [
+      { title: "A postcard from yesterday", body: "A small card greets people with the nicest thing that happened the day before. It fits because they come back every day. They'd see it slide in, once, with a stamp on it." },
+      { title: "Night mode after sunset", body: "The colours turn warm and dark when the sun sets where you are. People use it in the evening. They'd see lamps come on one by one." },
+    ];
+    if (!tool("reply")) return call("suggest_ideas", { ideas, bubble: "I had the strangest dream!" });
+    // Only what was said just now, because the prompt also has what was said before.
+    const said = prompt.split("\n\n## ")[0]!;
+    const idea = Number(said.match(/idea (\d+)/i)?.[1] ?? 1);
+    if (said.includes("[ideas]")) await call("suggest_ideas", { ideas: ideas.slice(0, 1), bubble: "Ooh, how about this?" });
+    if (said.includes("[card]")) await call("make_card", { idea });
+    if (said.includes("[pass]")) await call("pass_on_idea", { idea, reason: "It isn't for us." });
+    return call("reply", { message: "Imagine it with a little music.", bubble: "Oh, the possibilities!" });
   }
 
   if (tool("reply")) {
