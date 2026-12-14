@@ -3,9 +3,9 @@
 
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
-export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux";
+export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux" | "muse";
 /** Roles a company can do without. The others are needed to finish a card. */
-export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux"] as const satisfies readonly Role[];
+export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux", "muse"] as const satisfies readonly Role[];
 export type OptionalRole = (typeof OPTIONAL_ROLES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -141,6 +141,24 @@ export interface Card {
   branch: string | null;
   /** The server has put it live. Otherwise done means merged. */
   deployed?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Something that Muse thinks the project could have. Only the owner makes it a card. */
+export interface Idea {
+  id: string;
+  companyId: string;
+  /** 1, 2, 3… within the company. */
+  number: number;
+  title: string;
+  /** Markdown: what it is, and why it would be good. */
+  body: string;
+  status: "open" | "card" | "passed";
+  /** Why the owner passed on it, if they said. */
+  reason: string | null;
+  /** The card it became. */
+  cardId: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -283,6 +301,7 @@ export type EventBody =
   | { type: "agent.updated"; agent: Agent }
   | { type: "agent.activity"; agentId: string; activity: Activity }
   | { type: "card.updated"; card: Card }
+  | { type: "idea.updated"; idea: Idea }
   | { type: "task.updated"; task: Task }
   | { type: "message.updated"; message: Message }
   | { type: "turn.updated"; turn: Turn }
@@ -323,6 +342,8 @@ export interface CompanySnapshot {
   agents: Agent[];
   cards: Card[];
   tasks: Task[];
+  /** Every open one, and the newest 50 that were decided. Oldest first. */
+  ideas: Idea[];
   /** The newest 500, oldest first. */
   messages: Message[];
   /** The newest 200, oldest first. */
@@ -379,9 +400,11 @@ export interface CreateCardRequest {
   body: string;
 }
 
-/** POST /api/companies/:id/messages -> Message. Says something to the Project Manager that isn't about one card. */
+/** POST /api/companies/:id/messages -> Message. Says something that isn't about one card. */
 export interface TellRequest {
   body: string;
+  /** The agent id of the PM or Muse. Default: the PM. */
+  to?: string;
 }
 
 /** POST /api/cards/:id/messages -> Message. `to` is an agent id. */
@@ -395,6 +418,11 @@ export interface SendMessageRequest {
 /** POST /api/cards/:id/request-changes -> Card */
 export interface RequestChangesRequest {
   body: string;
+}
+
+/** POST /api/ideas/:id/pass -> Idea */
+export interface PassRequest {
+  reason?: string;
 }
 
 /** GET /api/cards/:id/diff */
@@ -416,6 +444,7 @@ export interface Addresses {
 //   POST /api/cards/:id/approve           -> Card   merge the branch, and deploy it if there is a deploy command
 //   POST /api/cards/:id/retry             -> Card   run the failed job, or the deploy, again
 //   POST /api/cards/:id/cancel            -> Card
+//   POST /api/ideas/:id/card              -> Card   puts the idea on the board
 //   GET  /api/companies/:id/events?after=<seq>&limit=<n> -> CompanyEvent[]
 //   GET  /api/pictures/:id                -> a PNG
 

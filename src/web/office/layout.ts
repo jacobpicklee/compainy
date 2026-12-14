@@ -34,15 +34,15 @@ export interface Thing extends Box {
   /** Something to click on. */
   use?: Use;
 }
-export type Use = "board" | "lift" | "papers" | "computer" | "whiteboard" | "shelf" | "news" | "lights" | "clock";
+export type Use = "board" | "lift" | "papers" | "computer" | "whiteboard" | "shelf" | "news" | "lights" | "clock" | "ideas";
 
 /** Where somebody works, and where a colleague stands to talk. */
 export interface Workplace {
   seat: Spot;
   visit: Spot;
 }
-/** InfoSec keeps watch by the lift instead. */
-export type DeskRole = Exclude<Role, "infosec">;
+/** InfoSec keeps watch by the lift instead, and Muse has a beanbag. */
+export type DeskRole = Exclude<Role, "infosec" | "muse">;
 export interface Desk extends Point, Workplace {
   /** Towards the viewer, or with the back to them and the screen in sight. */
   facing: "south" | "north";
@@ -59,6 +59,8 @@ export interface Layout {
   desks: Record<DeskRole, Desk>;
   /** InfoSec's, next to the lift. */
   post: Workplace;
+  /** Muse's, next to the ideas board. */
+  beanbag: Workplace;
   /** The owner's own desk, the tray next to it, and where people wait for them. */
   owner: Point & { tray: Box; visits: Spot[] };
   /** Where the Architect stands to think. */
@@ -96,14 +98,15 @@ function desk(id: string, x: number, y: number, facing: Desk["facing"]): Desk {
 const post = (w: number, floor: number): Workplace => ({ seat: stand("post", w - 14, floor + 10), visit: stand("post-visit", w - 44, floor + 12) });
 
 /** Everywhere people go. */
-export const spotsOf = ({ desks, post, owner, whiteboard, breaks }: Pick<Layout, "desks" | "post" | "owner" | "whiteboard" | "breaks">): Spot[] => [
-  ...[...Object.values(desks), post].flatMap(({ seat, visit }) => [seat, visit]), ...owner.visits, whiteboard, ...breaks,
+export const spotsOf = ({ desks, post, beanbag, owner, whiteboard, breaks }: Pick<Layout, "desks" | "post" | "beanbag" | "owner" | "whiteboard" | "breaks">): Spot[] => [
+  ...[...Object.values(desks), post, beanbag].flatMap(({ seat, visit }) => [seat, visit]), ...owner.visits, whiteboard, ...breaks,
 ];
 
 const SIZES = {
   pantry: [128, 40], pantry_small: [80, 32], water_cooler: [16, 36], bookshelf: [32, 48], whiteboard: [56, 44],
   meeting_sofa: [80, 28], meeting_sofa_north: [80, 28], meeting_table: [44, 20], plant: [24, 28], plant_tall: [24, 40], plant_flower: [24, 24],
   tree: [39, 64], presents: [37, 19], cane: [13, 30], fish_tank: [56, 44], coat_rack: [20, 48], printer: [28, 32], vending_machine: [28, 52], floor_lamp: [16, 48],
+  beanbag: [40, 26], easel: [28, 45],
 } as const;
 
 /** Furniture so far, and the floor it takes up. */
@@ -129,6 +132,16 @@ function lounge({ put, rugs }: Room, x: number, y: number, second: boolean): Spo
   put("meeting_sofa_north", x, y + 102, 16);
   const north = (n: number, dx: number): Spot => ({ id: `couch-${n}`, walk: { x: x + dx, y: y + 78 }, at: { x: x + dx, y: y + 92 }, z: y + 101, pose: "back_couch" });
   return [south(1, 20), south(2, 59), north(3, 22), north(4, 58)];
+}
+
+/** Muse's beanbag, and behind it the board with their ideas. */
+function beanbag({ put }: Room, x: number, base: number): Workplace {
+  put("easel", x + 14, base - 58, 8, "ideas");
+  put("beanbag", x, base);
+  return {
+    seat: { id: "muse-seat", walk: { x: x + 20, y: base + 4 }, at: { x: x + 20, y: base }, z: base + 1, pose: "seated" },
+    visit: stand("muse-visit", x + 54, base),
+  };
 }
 
 function owner(x: number, y: number): Layout["owner"] {
@@ -169,7 +182,7 @@ function finish(it: Room, { fillers, tree, view, walls, ...plan }: Plan, { theme
   const blocked = [...Object.values(desks).map(deskFloor), deskFloor({ ...owner, facing: "north" }), { x: tray.x, y: tray.y + 12, w: tray.w, h: tray.h - 12 }];
   if (christmas) {
     it.put("tree", ...tree, 8);
-    it.put("presents", tree[0] < 20 ? tree[0] + 22 : tree[0] - 30, tree[1] + 4, 6);
+    it.put("presents", tree[0] + (tree[0] < 20 ? 22 : -30), tree[1] + (tree[0] < 20 ? 4 : 0), 6);
   }
   if (!theme) {
     for (const filler of fillers) it.put(...filler);
@@ -264,13 +277,13 @@ function wide(w: number, h: number, style: Style): Layout {
   const yours = owner(Math.min(inFront(2) - 12, w - 100), front + 10);
   rugs.push({ x: yours.x - 46, y: yours.y + 20, w: 112, h: Math.min(48, h - yours.y - 22) });
   const fillers: Filler[] = [["plant_flower", 2, floor + 42, 8]];
-  if (!style.christmas) fillers.push(["printer", 92, h - 12, 10]);
+  if (!style.christmas && inFront(0) > 200) fillers.push(["printer", 136, h - 12, 10]);
   if (column(3) + 58 < w - 28) fillers.push(["plant_tall", w - 28, floor + 52, 8]);
   if (pitch > 130) fillers.push(["fish_tank", column(1) + 72, back + 34, 14]);
 
   return finish(it, {
-    w, h, floor, lift, lights, board, desks, owner: yours, fillers,
-    tree: [88, h - 10],
+    w, h, floor, lift, lights, board, desks, owner: yours, fillers, beanbag: beanbag(it, 90, h - 8),
+    tree: [w - 39, h - 2],
     view: { from: 10, to: lift.x - 16, windows: true },
     walls: [{ from: 6, to: board.x - 6, windows: true }, { from: board.x + board.w + 6, to: lift.x - 14, windows: true }, { from: lift.x - 8, to: w - 36, windows: false }],
     whiteboard: stand("whiteboard", lift.x - 88, floor + 22, "walking_back"),
@@ -316,7 +329,7 @@ function tall(w: number, h: number, style: Style): Layout {
   put("whiteboard", w - 58, h - 10, 10, "whiteboard");
 
   return finish(it, {
-    w, h, floor, lift, lights, board, desks, owner: yours,
+    w, h, floor, lift, lights, board, desks, owner: yours, beanbag: beanbag(it, column(0) + 53, third + 92),
     fillers: style.christmas ? [] : [["plant_tall", 2, h - 8, 8]],
     tree: [0, h - 8],
     view: { from: 8, to: lift.x - 14, windows: true },

@@ -7,8 +7,8 @@ import { BOARD, isUnmerged, needsOwner, shorten, type CompanyState } from "./sta
 import { DOING, ROLE_NAMES, teamOf } from "./text.ts";
 
 const NOTES = ["#f6d55c", "#f2a0b5", "#9fd0ea", "#b5d98a", "#f5b87f", "#cbb5ea"];
-/** A card keeps its colour wherever it hangs. */
-export const colourOf = (card: Pick<Card, "number">) => NOTES[card.number % NOTES.length]!;
+/** A card or an idea keeps its colour wherever it hangs. */
+export const colourOf = ({ number }: Pick<Card, "number">) => NOTES[number % NOTES.length]!;
 
 const byNumber = (a: Card, b: Card) => a.number - b.number;
 const newestFirst = (a: Card, b: Card) => b.updatedAt - a.updatedAt;
@@ -16,6 +16,9 @@ const newestFirst = (a: Card, b: Card) => b.updatedAt - a.updatedAt;
 /** The cards in one column of the board, in the order they hang there. */
 export const cardsIn = (state: Pick<CompanyState, "cards">, column: Card["column"]) =>
   Object.values(state.cards).filter((card) => card.column === column).sort(column === "done" || column === "cancelled" ? newestFirst : byNumber);
+
+/** Ideas to decide about, the newest first. */
+export const openIdeas = ({ ideas }: Pick<CompanyState, "ideas">) => Object.values(ideas).filter(({ status }) => status === "open").sort((a, b) => b.number - a.number);
 
 // ---- Who comes to the owner ------------------------------------------------
 
@@ -67,6 +70,8 @@ export interface RoomState {
   team: Teammate[];
   /** The colours of the cards in each column. */
   notes: string[][];
+  /** The colours of the open ideas, or null when there's no board for them. */
+  ideas: string[] | null;
   /** How many cards wait for approval. */
   papers: number;
   paperwork: Partial<Record<Role, number>>;
@@ -74,13 +79,15 @@ export interface RoomState {
 
 export function roomOf(state: CompanyState, now: number): RoomState {
   const asking = visits(state);
+  const team = teamOf(Object.values(state.agents));
   return {
-    team: teamOf(Object.values(state.agents)).map((agent) => ({
+    team: team.map((agent) => ({
       id: agent.id, role: agent.role, name: agent.name, look: lookOf(agent), state: agent.activity.state, asking: agent.id in asking,
       about: `${agent.name}, ${ROLE_NAMES[agent.role]}. ${agent.id in asking ? "Waiting for you at your desk" : doing(agent, state.cards)}`,
     })),
     // The wall has room for the usual columns, so what is being deployed hangs with what was just approved.
     notes: BOARD.map((column) => [...cardsIn(state, column), ...(column === "approval" ? cardsIn(state, "deploying") : [])].map(colourOf)),
+    ideas: team.some(({ role }) => role === "muse") || Object.keys(state.ideas).length ? openIdeas(state).map(colourOf) : null,
     papers: cardsIn(state, "approval").filter(isWaiting).length,
     paperwork: paperwork(state, now),
   };

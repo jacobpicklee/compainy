@@ -9,3 +9,7 @@ test("people keep the look they have", () => {
     ["side_part", "#523210", "#e3ad84"], ["crop", "#2b2730", "#8a5a3c"],
   ]);
 });
+
+test("Muse's hair is nobody else's", () => {
+  expect(lookOf({ role: "muse", spriteSeed: 8 }).paint.H).toBe("#e58fc0");
+});

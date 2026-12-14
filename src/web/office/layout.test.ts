@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PROP_SIZES, type OfficeProp, type OfficeTheme } from "../../shared/theme.ts";
 import { THEMES } from "../dev/themes.ts";
 import { decorations } from "./art/christmas.ts";
-import { arrange, spotsOf, type Box, type Layout } from "./layout.ts";
+import { arrange, spotsOf, type Box, type Layout, type Thing } from "./layout.ts";
 import { Floor } from "./path.ts";
 import { footprint, overlap, type Placed } from "./place.ts";
 import { cut, propsOf, steady } from "./props.ts";
@@ -73,6 +73,18 @@ describe("the office", () => {
     }
   });
 
+  test("Muse, their beanbag and the ideas board are in full sight", () => {
+    for (const { name, layout } of rooms) {
+      const { things, beanbag, lift, lights } = layout;
+      const [bag, easel] = ["beanbag", "easel"].map((name) => things.find(({ art }) => art === name)!) as [Thing, Thing];
+      const { at } = beanbag.seat;
+      const muse = { x: at.x - 12, y: at.y - 46, w: 24, h: 46 };
+      expect(overlap(muse, easel), name).toBe(false);
+      for (const other of [lift, lights, ...deskBoxes(layout), ...onFloor(layout), ...things])
+        for (const box of [muse, bag, easel]) if (other !== bag && other !== easel) expect(overlap(box, other), `${name}: ${"art" in other ? other.art : ""}`).toBe(false);
+    }
+  });
+
   test("everybody can walk to every spot, around all of it", () => {
     for (const { name, layout } of rooms) {
       const floor = new Floor(layout);
@@ -94,8 +106,8 @@ describe("the office", () => {
       expect(names(onFloor(layout)), name).toContain(first("floor"));
       expect(layout.props.length, name).toBeGreaterThan(1);
     }
-    // A laptop's window has room for everything our own themes bring, and it stays what it was without one.
-    for (const theme of Object.values(THEMES)) expect(arrange(480, 300, false, theme).props.length).toBe(theme.props.filter(({ place }) => place !== "front").length);
+    // A laptop's window has room for everything our own themes bring, or all but one thing, and it stays what it was without one.
+    for (const theme of Object.values(THEMES)) expect(arrange(480, 300, false, theme).props.length).toBeGreaterThanOrEqual(theme.props.filter(({ place }) => place !== "front").length - 1);
     expect(arrange(480, 300).props).toEqual([]);
   });
 

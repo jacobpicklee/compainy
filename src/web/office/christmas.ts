@@ -20,6 +20,7 @@ const garment = (name: Decoration, dye?: string): Drawing => {
 };
 
 const santa = garment("santa"), elf = garment("elf");
+const nightcap = { ...santa, palette: { ...santa.palette, a: "#cdbdf5", b: "#9f86dc", c: "#6f58b0" } };
 const OUTFITS: Record<Role, Outfit> = {
   pm: { name: "santa", hat: santa },
   architect: { name: "red scarf", scarf: garment("scarf", "#d8402f") },
@@ -29,6 +30,7 @@ const OUTFITS: Record<Role, Outfit> = {
   reviewer: { name: "elf and scarf", hat: elf, scarf: garment("scarf", "#e0a12c") },
   infosec: { name: "green scarf", scarf: garment("scarf", "#3f8f45") },
   uiux: { name: "santa and blue scarf", hat: santa, scarf: garment("scarf", "#3f74b8") },
+  muse: { name: "nightcap and pink scarf", hat: nightcap, scarf: garment("scarf", "#e58fc0") },
 };
 
 const festive = new WeakMap<Look, Look>();

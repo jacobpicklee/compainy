@@ -11,7 +11,7 @@ test("reads one path per line and keeps spaces inside paths", () => {
 
 test("describes turns in plain words", () => {
   expect([4_000, 95_000, 59.6 * 60_000, 125 * 60_000].map(duration)).toEqual(["4 s", "2 min", "1 h 0 min", "2 h 5 min"]);
-  expect([jobName("dev.fix"), jobName("infosec.check"), jobName("uiux.mockup"), jobName("architect.answer"), jobName("new.job")]).toEqual(["Fixing what was found", "Checking the security", "Making a mock-up", "Answering a question", "new.job"]);
+  expect([jobName("dev.fix"), jobName("infosec.check"), jobName("uiux.mockup"), jobName("ideas"), jobName("architect.answer"), jobName("new.job")]).toEqual(["Fixing what was found", "Checking the security", "Making a mock-up", "Coming up with ideas", "Answering a question", "new.job"]);
 });
 
 test("every address leads back to its screen", () => {
@@ -22,6 +22,7 @@ test("every address leads back to its screen", () => {
   expect(parsePath(urls.card("co", 12))).toEqual({ page: "card", companyId: "co", number: 12 });
   expect(parsePath("/new")).toEqual({ page: "new-company" });
   expect(parsePath(urls.thing("co", "tray"))).toEqual({ page: "thing", companyId: "co", thing: "tray" });
+  expect(parsePath(urls.thing("co", "ideas"))).toEqual({ page: "thing", companyId: "co", thing: "ideas" });
   expect(parsePath(urls.person("co", "a/1"))).toEqual({ page: "person", companyId: "co", agentId: "a/1" });
   for (const path of ["/nope", "/new/one", "/companies/co/people", "/companies/co/cellar", "/companies", "/companies/co/cards/x", "/companies/co/cards/1/2", "/companies/%zz"])
     expect(parsePath(path)).toEqual({ page: "missing" });
