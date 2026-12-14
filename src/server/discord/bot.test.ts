@@ -65,7 +65,12 @@ class Pretend implements Discord {
     this.posts.push({ ...post, id, as: known.name, channel });
     return id;
   }
-  removeButtons = async (_: Hook, message: string) => void (this.posts.find(({ id }) => id === message)!.buttons = undefined);
+  async removeButtons(_: Hook, message: string, _thread?: string, content?: string) {
+    this.reach();
+    const post = this.posts.find(({ id }) => id === message)!;
+    post.buttons = undefined;
+    if (content) post.content = content;
+  }
   say = async (channel: string, content: string) => (this.reach(channel), void this.posts.push({ id: this.id(), as: "bot", channel, content }));
   startThread = async (parent: string, _: string, name: string) => (this.reach(parent), this.place({ name, parent, isThread: true }));
   archive = async (thread: string) => void (this.places.find(({ id }) => id === thread)!.archived = true);
@@ -90,8 +95,10 @@ afterEach(async () => {
   await bot.stop();
   await world.destroy();
 });
-async function create() {
+/** Most tests do without Muse and their channel. */
+async function create({ muse = false } = {}) {
   world = await World.create();
+  if (!muse) world.engine.staff(world.company.id, { role: "muse", hired: false });
   discord = new Pretend();
   connect();
   await bot.idle();
@@ -136,7 +143,7 @@ test("every company gets a channel, and what the owner writes there is answered 
   expect(discord.posts.filter(({ content }) => content.includes("simplest version"))).toEqual([]);
 
   await second();
-  expect(tree()).toEqual(["Testers", "Testers/pm", "Café Two", "Café Two/pm"]);
+  expect(tree()).toEqual(["Testers", "Testers/pm", "Café Two", "Café Two/pm", "Café Two/muse"]);
 });
 
 test("companies from when all shared a category each get their own, and keep their channel", async () => {
@@ -171,7 +178,7 @@ test("companies from when all shared a category each get their own, and keep the
   await until("both have moved", () => pms().length === 2);
   await bot.idle();
   expect(pms()).toEqual(channels);
-  expect(tree().sort()).toEqual(["Café Two", "Café Two/pm", "Testers", "Testers/pm"]);
+  expect(tree().sort()).toEqual(["Café Two", "Café Two/muse", "Café Two/pm", "Testers", "Testers/pm"]);
   expect(discord.places.find(({ name }) => name === "Testers")).toBe(shared);
   expect(discord.posts).toHaveLength(before);
   expect(store.get("discord:category")).toBeNull();
@@ -412,4 +419,119 @@ test("more pictures than fit in one message are spread, with the buttons last", 
   expect(posts.map((post) => post.pictures!.length)).toEqual([10, 2]);
   expect(posts.at(-1)).toBe(done);
   expect(done.content).toContain("It works.");
+});
+
+// ---- Muse ----------------------------------------------------------------------
+
+const museChannel = () => until("Muse has a channel", () => discord.places.find(({ name }) => name === "muse")?.id);
+const staff = (hired: boolean) => world.engine.staff(world.company.id, { role: "muse", hired });
+/** Muse's turn for today. */
+const inspire = () => {
+  world.now = new Date(world.now).setHours(9);
+  world.engine.poke();
+  return until("there are ideas", () => world.store.ideas(world.company.id).length === 2 && world.store.ideas(world.company.id));
+};
+const ideaPosts = () => discord.posts.filter(({ content }) => content.startsWith("**Idea"));
+
+test("Muse gets a channel when they are hired, answers there, and it stays when they go", async () => {
+  await create();
+  expect(tree()).toEqual(["Testers", "Testers/pm"]);
+  const { name } = staff(true);
+  const place = await museChannel();
+  expect(await posted(`I'm ${name}, the Muse`)).toMatchObject({ as: name, channel: place });
+  expect(tree()).toEqual(["Testers", "Testers/pm", "Testers/muse"]);
+
+  // Each of them answers in their own channel, also when both are asked at once.
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => (release = resolve));
+  world.script = (request) => (request.role === "pm" ? hold.then(() => ({ ...ok(), finalText: "From the PM" })) : undefined);
+  write(channel(), "How is it going?");
+  write(place, "What else? [ideas]");
+  expect(await posted("a little music")).toMatchObject({ as: name, channel: place, thread: undefined });
+  expect(ideaPosts()).toMatchObject([{ as: name, channel: place, buttons: { length: 2 } }]);
+  release();
+  expect(await posted("From the PM")).toMatchObject({ as: world.agent("pm").name, channel: channel() });
+
+  await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 0 } });
+  write(place, "Hello?");
+  expect((await posted("is used up")).content).toContain(`${name} will answer`);
+  staff(false);
+  expect(await posted("couldn't answer")).toMatchObject({ as: "bot", channel: place });
+  expect(world.store.keys("discord:waiting:")).toEqual([]);
+  const before = discord.posts.length;
+  write(place, "Anybody?");
+  expect(await posted("Nobody has the job of Muse")).toMatchObject({ channel: place });
+  staff(true);
+  await bot.idle();
+  expect(discord.posts).toHaveLength(before + 1);
+  expect(await museChannel()).toBe(place);
+});
+
+test("ideas have buttons until they are decided, here or elsewhere", async () => {
+  await create({ muse: true });
+  const [first, second] = await inspire();
+  await world.engine.updateCompany(world.company.id, { paused: true });
+  const [one, two] = await until("both are posted", () => ideaPosts().length === 2 && ideaPosts());
+  expect(one).toMatchObject({ channel: await museChannel(), buttons: [{ label: "Make it a card" }, { label: "Pass" }] });
+  expect(one!.mention).toBeUndefined();
+  expect(one!.content).toStartWith("**Idea 1: A postcard from yesterday**\n\nA small card");
+
+  await bot.pressed(press, "666", one!.id, `make-card:${first!.id}`);
+  expect(discord.whispers.at(-1)).toContain("Only the owner");
+  await bot.pressed(press, OWNER, one!.id, `make-card:${first!.id}`);
+  await until("it says so", () => one!.content.endsWith("\n\n-# On the board as card 1."));
+  expect(one!.buttons).toBeUndefined();
+
+  await bot.pressed(press, OWNER, two!.id, `pass:${second!.id}`);
+  expect(discord.asked).toEqual([`send-pass:${second!.id}`]);
+  await bot.submitted(press, OWNER, `send-pass:${second!.id}`, "");
+  await until("it says so", () => two!.content.endsWith("\n\n-# Passed."));
+  expect(world.store.idea(second!.id)).toMatchObject({ status: "passed", reason: null });
+
+  // Old buttons, and a window that was still open.
+  for (const button of [`make-card:${second!.id}`, `pass:${second!.id}`, `make-card:${first!.id}`]) {
+    discord.whispers = [];
+    await bot.pressed(press, OWNER, two!.id, button);
+    expect(discord.whispers).toEqual(["This has been dealt with already."]);
+  }
+  await bot.submitted(press, OWNER, `send-pass:${second!.id}`, "Late");
+  expect(discord.whispers.at(-1)).toContain("already");
+
+  world.engine.makeCard(second!.id);
+  await until("the post has the news", () => two!.content.endsWith("-# On the board as card 2."));
+  expect(two!.content).not.toContain("Passed.");
+  expect(ideaPosts()).toHaveLength(2);
+});
+
+test("ideas and decisions from while the line was down are told later, once, and so are those in a new channel", async () => {
+  await create({ muse: true });
+  const place = await museChannel();
+  discord.offline = true;
+  const [first, second] = await inspire();
+  discord.write(place, "Are you there?");
+  discord.offline = false;
+  await posted("a little music");
+  const [one, two] = await until("both are posted", () => ideaPosts().length === 2 && ideaPosts());
+  discord.offline = true;
+  world.engine.passOnIdea(first!.id, "No");
+  await Bun.sleep(50);
+  expect(one!.buttons).toHaveLength(2);
+  discord.offline = false;
+  await until("it says so", () => one!.content.endsWith("-# Passed."));
+  await bot.stop();
+  await world.restart();
+  connect();
+  await bot.idle();
+  expect(ideaPosts()).toHaveLength(2);
+
+  // Without the old channel, what is still open moves to the new one.
+  discord.places = discord.places.filter(({ id }) => id !== place);
+  discord.hooks.clear();
+  bot.ready();
+  await bot.idle();
+  expect(ideaPosts()).toHaveLength(3);
+  expect(ideaPosts()[2]).toMatchObject({ channel: await museChannel(), buttons: { length: 2 } });
+  world.engine.makeCard(second!.id);
+  await until("the new post says so", () => ideaPosts()[2]!.content.includes("On the board"));
+  expect(two!.buttons).toHaveLength(2);
 });

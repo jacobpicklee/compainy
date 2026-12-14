@@ -66,6 +66,8 @@ export class World {
   requests: RunRequest[] = [];
   /** Takes over turns it returns something for. The fake plays the rest. */
   script: Script = () => undefined;
+  /** The clock for what happens once a day. It stands still before any of that, until a test sets it. */
+  now = new Date().setHours(0, 0, 0, 0);
   private fake = createFakeRunner({ delayMs: 0 });
 
   private constructor(
@@ -91,7 +93,7 @@ export class World {
       },
     };
     this.store = new Store(this.home);
-    this.engine = new Engine({ store: this.store, runner, home: this.home, retryDelayMs: 0, decorateNew: false, ...this.options });
+    this.engine = new Engine({ store: this.store, runner, home: this.home, retryDelayMs: 0, decorateNew: false, now: () => this.now, ...this.options });
     await this.engine.start();
   }
 

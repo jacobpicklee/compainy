@@ -1,8 +1,8 @@
 // The companies on Discord: a category for each, with a channel where its Project Manager answers,
-// and a thread for each card that needs the owner. Discord only passes things on. What happened
-// comes from the event log, so what was missed while the line was down is told later, and
-// what the owner wrote meanwhile is asked for.
-import type { Agent, Card, Company, CompanyEvent, Message, Picture } from "../../shared/types.ts";
+// one where Muse does and shows their ideas, and a thread for each card that needs the owner.
+// Discord only passes things on. What happened comes from the event log, so what was missed while
+// the line was down is told later, and what the owner wrote meanwhile is asked for.
+import type { Agent, Card, Company, CompanyEvent, Idea, Message, Picture } from "../../shared/types.ts";
 import { isChristmas } from "../../shared/theme.ts";
 import { type Engine, WORK_IS_FINISHED } from "../engine/index.ts";
 import { messageOf } from "../errors.ts";
@@ -17,14 +17,18 @@ interface Category {
   name: string;
 }
 
-/** The channel of a company's PM. */
-interface Office {
+/** A channel where somebody talks with the owner. */
+interface Room {
   channel: string;
   /** Where it was put. Missing in those from when all companies shared one category. */
   category?: string;
   topic: string;
   /** One for each person who has spoken, so that everybody has their own name and face. `look` tells when they have changed. */
   hooks: Record<string, Hook & { look: string }>;
+}
+
+/** The PM's, where the rest of the team posts too. */
+interface Office extends Room {
   /** The last event that has been told. */
   seq: number;
   /** The day on which the owner last heard that the budget is used up. */
@@ -43,19 +47,33 @@ interface Thread {
   merged?: boolean;
 }
 
+/** An idea's post in Muse's channel. */
+interface IdeaPost {
+  channel: string;
+  message: string;
+  /** What it says became of the idea, or null while it has its buttons. */
+  said: string | null;
+}
+
 /** The category that all companies once shared, until a company takes it over. */
 const SHARED_CATEGORY = "discord:category";
 const categoryKey = (companyId: string) => `discord:category:${companyId}`;
 const officeKey = (companyId: string) => `discord:office:${companyId}`;
+const museKey = (companyId: string) => `discord:muse:${companyId}`;
+/** Muse has a channel to themselves. */
+const roomKey = ({ companyId, role }: Agent) => (role === "muse" ? museKey : officeKey)(companyId);
+const ideaKey = (ideaId: string) => `discord:idea:${ideaId}`;
 const threadKey = (cardId: string) => `discord:thread:${cardId}`;
 /** Which card a thread is about. */
 const placeKey = (thread: string) => `discord:place:${thread}`;
 /** The last message that was read in a channel or thread. */
 const seenKey = (channel: string) => `discord:seen:${channel}`;
-/** Messages to the PM that came from Discord and have no answer yet, with where they were written. */
+/** Messages to the PM or Muse that came from Discord and have no answer yet, with where they were written. */
 const WAITING = "discord:waiting:";
 
 const PICTURES_ELSEWHERE = "-# The pictures are on the website.";
+
+const DEALT_WITH = "This has been dealt with already.";
 
 const RETRY_MS = 30_000;
 /** Discord shows that somebody is typing for ten seconds. */
@@ -128,10 +146,18 @@ export class Bot {
 
   /** A button was pressed. */
   async pressed(interaction: Interaction, by: string, message: string, button: string) {
-    await this.act(interaction, by, button, async (card, what) => {
+    await this.act(interaction, by, button, async (what, id) => {
+      const idea = this.store.idea(id);
+      if (idea) {
+        // One that was passed on could still become a card, but not with an old button.
+        if (what !== "make-card" || idea.status !== "open") throw new Error(DEALT_WITH);
+        return void this.engine.makeCard(id);
+      }
+      const card = this.engine.card(id);
+      if (what === "changes") throw new Error(DEALT_WITH);
       const thread = this.store.get<Thread>(threadKey(card.id));
       // Without the second check, a button could answer a question that isn't on Discord yet.
-      if (thread?.buttons?.message !== message || thread.shown !== needKey(card)) throw new Error("This has been dealt with already.");
+      if (thread?.buttons?.message !== message || thread.shown !== needKey(card)) throw new Error(DEALT_WITH);
       const question = openQuestion(this.engine, card);
       if (what === "approve") await this.engine.approve(card.id);
       else if (what === "looks-good" && question) this.engine.sendMessage(card.id, { to: question.from, body: "Looks good.", replyTo: question.id });
@@ -139,30 +165,31 @@ export class Bot {
     });
   }
 
-  /** The window that asks for changes was sent. */
+  /** A window that asks for a text was sent. */
   async submitted(interaction: Interaction, by: string, window: string, text: string) {
-    await this.act(interaction, by, window, async (card) => {
-      this.engine.requestChanges(card.id, text.trim());
-      const thread = this.store.get<Thread>(threadKey(card.id));
+    await this.act(interaction, by, window, async (what, id) => {
+      if (what === "send-pass") return void this.engine.passOnIdea(id, text.trim());
+      this.engine.requestChanges(id, text.trim());
+      const thread = this.store.get<Thread>(threadKey(id));
       // What is typed in a window isn't seen in the thread by itself.
       if (thread) for (const piece of pieces(text.trim().replace(/^/gm, "> "), MAX_MESSAGE - 100)) await this.discord.say(thread.id, `You asked for changes:\n${piece}`);
     });
   }
 
-  private async act(interaction: Interaction, by: string, id: string, work: (card: Card, what: string) => Promise<void>) {
+  private async act(interaction: Interaction, by: string, pressed: string, work: (what: string, id: string) => Promise<void>) {
     try {
-      const [what = "", cardId = ""] = id.split(":");
-      const card = this.store.card(cardId);
-      // The window has to be the first answer, and Discord waits only three seconds for it.
-      if (what === "changes" && card?.column === "approval" && by === this.owner) {
-        return await this.discord.ask(interaction, `send-changes:${cardId}`, `Changes to card ${card.number}`, "What should change?");
+      const [what = "", id = ""] = pressed.split(":");
+      if (by === this.owner) {
+        // A window has to be the first answer, and Discord waits only three seconds for it.
+        const card = what === "changes" && this.store.card(id);
+        if (card && card.column === "approval") return await this.discord.ask(interaction, `send-changes:${id}`, `Changes to card ${card.number}`, "What should change?", true);
+        const idea = what === "pass" && this.store.idea(id);
+        if (idea && idea.status === "open") return await this.discord.ask(interaction, `send-pass:${id}`, `Pass on idea ${idea.number}`, "Why not? It helps me come up with better ones", false);
       }
       await this.discord.acknowledge(interaction);
       try {
         if (by !== this.owner) throw new Error("Only the owner of this server can do that.");
-        if (!card) throw new Error("That card doesn't exist any more.");
-        if (what === "changes") throw new Error("This has been dealt with already.");
-        await work(card, what);
+        await work(what, id);
       } catch (error) {
         await this.discord.whisper(interaction, messageOf(error).slice(0, MAX_MESSAGE));
       }
@@ -177,12 +204,14 @@ export class Bot {
     const seen = store.get<string>(seenKey(said.channel));
     if (seen && compareIds(said.id, seen) <= 0) return;
     const cardId = store.get<string>(placeKey(said.channel));
-    const company = cardId ? engine.company(engine.card(cardId).companyId) : store.companies().find(({ id }) => this.officeOf(id)?.channel === said.channel);
+    const company = cardId ? engine.company(engine.card(cardId).companyId) : store.companies().find(({ id }) => this.channelsOf(id).includes(said.channel));
     if (!company) return;
+    const to = engine.byRole(company.id, said.channel === this.store.get<Room>(museKey(company.id))?.channel ? "muse" : "pm");
 
     const { text, unread } = await this.read(said);
     let problem = unread.length ? `I can only pass on text, so ${unread.join(", ")} didn't get through.` : null;
     let answered = false;
+    let asked = false;
     store.tx(() => {
       store.set(seenKey(said.channel), said.id);
       if (!text) return;
@@ -193,17 +222,18 @@ export class Bot {
           answered = true;
           return;
         }
-        const message = cardId ? engine.sendMessage(cardId, { to: engine.byRole(company.id, "pm").id, body: text }) : engine.tell(company.id, text);
+        const message = cardId ? engine.sendMessage(cardId, { to: to.id, body: text }) : engine.tell(company.id, text, to.id);
         store.set(`${WAITING}${message.id}`, said.channel);
+        asked = true;
       } catch (error) {
         problem = messageOf(error);
       }
     });
     if (problem) await this.discord.say(said.channel, problem);
     if (answered) await this.discord.react(said.channel, said.id, "✅");
-    else if (text) {
+    if (asked) {
       const why = engine.silence(company.id);
-      if (why) await this.discord.say(said.channel, `${why} ${engine.byRole(company.id, "pm").name} will answer once work goes on.`);
+      if (why) await this.discord.say(said.channel, `${why} ${to.name} will answer once work goes on.`);
       else this.showTyping();
     }
   }
@@ -224,7 +254,7 @@ export class Bot {
   private async catchUp() {
     const { store } = this;
     const threads = (await this.discord.threads()).filter((id) => store.get(placeKey(id)));
-    const channels = store.companies().flatMap(({ id }) => this.officeOf(id)?.channel ?? []);
+    const channels = store.companies().flatMap(({ id }) => this.channelsOf(id));
     for (const channel of [...channels, ...threads]) {
       for (;;) {
         const messages = await this.discord.messagesAfter(channel, store.get<string>(seenKey(channel)) ?? channel);
@@ -266,7 +296,7 @@ export class Bot {
       for (;;) {
         const events = this.store.events(company.id, this.officeOf(company.id)!.seq, 500);
         for (const event of events) {
-          if (event.body.type !== "message.updated" && event.body.type !== "card.updated") continue;
+          if (!["message.updated", "card.updated", "idea.updated"].includes(event.body.type)) continue;
           await this.tell(company, event);
           this.change(company.id, { seq: event.seq });
         }
@@ -280,6 +310,7 @@ export class Bot {
     const tellOnce = async () => {
       if (body.type === "message.updated") await this.passOn(company, body.message);
       if (body.type === "card.updated") await this.showCard(company, body.card.id);
+      if (body.type === "idea.updated") await this.showIdea(company, body.idea.id);
     };
     try {
       try {
@@ -320,28 +351,42 @@ export class Bot {
     return category.id;
   }
 
-  /** The channel of a company's PM, made when it has none. */
+  /** The channels of a company, made when they are missing. Muse's stays when they go. */
   private async openOffice(company: Company) {
-    const { store } = this;
-    const pm = this.engine.byRole(company.id, "pm");
+    const { store, engine } = this;
+    const pm = engine.byRole(company.id, "pm");
+    const muse = engine.hired(company.id, "muse");
+    const name = plain(company.name);
     const category = await this.openCategory(company);
-    const topic = `Talk to ${pm.name}, the Project Manager of ${company.name}.`.slice(0, 1000);
-    const office = this.officeOf(company.id);
-    if (office) {
-      if (office.category === category && office.topic === topic) return;
-      await this.discord.updateChannel(office.channel, category, "pm", topic).catch((error) => this.leaveIt("couldn't change a channel", error));
-      this.change(company.id, { category, topic });
-      return;
+    const topic = `Talk to ${pm.name}, the Project Manager of ${company.name}.`;
+    if (await this.openRoom(company, pm, category, "pm", topic, `Hi! I'm ${pm.name}, the Project Manager of ${name}. Tell me what you'd like built, or ask me how things are going. When a card needs you, I'll open a thread for it here.`)) {
+      for (const card of store.cards(company.id)) if (card.needsYou) await this.showCard(company, card.id);
     }
-    const channel = await this.discord.createChannel(category, "pm", topic);
+    if (muse && (await this.openRoom(company, muse, category, "muse", `Talk to ${muse.name}, the Muse of ${company.name}, about ideas.`, `Hi! I'm ${muse.name}, the Muse of ${name}. Once a day I'll show you ideas for what it could have next. Make one a card, pass on it, or talk about it with me here.`))) {
+      for (const idea of store.ideas(company.id, 0)) await this.showIdea(company, idea.id);
+    }
+  }
+
+  /** The channel where somebody talks with the owner. Returns whether it's new. */
+  private async openRoom(company: Company, agent: Agent, category: string, name: string, about: string, hello: string): Promise<boolean> {
+    const { store } = this;
+    const key = roomKey(agent);
+    const topic = about.slice(0, 1000);
+    const room = store.get<Room>(key);
+    if (room) {
+      if (room.category === category && room.topic === topic) return false;
+      await this.discord.updateChannel(room.channel, category, name, topic).catch((error) => this.leaveIt("couldn't change a channel", error));
+      store.set(key, { ...room, category, topic });
+      return false;
+    }
+    const channel = await this.discord.createChannel(category, name, topic);
     store.tx(() => {
-      store.set(officeKey(company.id), { channel, category, topic, hooks: {}, seq: store.lastSeq() } satisfies Office);
+      const made: Room = { channel, category, topic, hooks: {} };
+      store.set(key, name === "pm" ? ({ ...made, seq: store.lastSeq() } satisfies Office) : made);
       store.set(seenKey(channel), channel);
     });
-    await this.postAs(company, pm, {
-      content: `Hi! I'm ${pm.name}, the Project Manager of ${plain(company.name)}. Tell me what you'd like built, or ask me how things are going. When a card needs you, I'll open a thread for it here.`,
-    });
-    for (const card of store.cards(company.id)) if (card.needsYou) await this.showCard(company, card.id);
+    await this.postAs(company, agent, { content: hello });
+    return true;
   }
 
   /** An answer to something that was written on Discord goes back there. */
@@ -353,14 +398,14 @@ export class Bot {
     // One answer may be for several messages.
     const waiting = store.keys(WAITING).filter((id) => {
       const other = store.message(id);
-      return other && other.companyId === asked.companyId && other.cardId === asked.cardId && other.createdAt <= asked.createdAt;
+      return other && other.to === asked.to && other.cardId === asked.cardId && other.createdAt <= asked.createdAt;
     });
     if (!waiting.length) return;
     const channel = store.get<string>(`${WAITING}${waiting[0]}`)!;
     const done = () => store.tx(() => waiting.forEach((id) => store.set(`${WAITING}${id}`, null)));
     try {
       const agent = store.agent(message.from);
-      const thread = channel === this.officeOf(company.id)!.channel ? undefined : channel;
+      const thread = asked.cardId ? channel : undefined;
       for (const content of pieces(message.body)) {
         if (agent) await this.postAs(company, agent, { content, thread });
         else await this.discord.say(channel, content);
@@ -457,6 +502,31 @@ export class Bot {
     }
   }
 
+  /** Posts an idea that is open, and says on the post what became of it once the owner has decided. */
+  private async showIdea(company: Company, ideaId: string) {
+    const { store } = this;
+    const idea = store.idea(ideaId)!;
+    const muse = store.agents(company.id).find(({ role }) => role === "muse");
+    const room = store.get<Room>(museKey(company.id));
+    if (!muse || !room) return;
+    const post = store.get<IdeaPost>(ideaKey(ideaId));
+    const isPosted = post?.channel === room.channel;
+    // Ideas are short enough for one message.
+    const content = pieces(`**Idea ${idea.number}: ${plain(idea.title)}**\n\n${idea.body}`, MAX_MESSAGE - 100)[0]!;
+    if (idea.status === "open") {
+      if (isPosted) return;
+      const buttons: Post["buttons"] = [{ id: `make-card:${ideaId}`, label: "Make it a card", look: "good" }, { id: `pass:${ideaId}`, label: "Pass", look: "plain" }];
+      const message = await this.postAs(company, muse, { content, buttons });
+      store.set(ideaKey(ideaId), { channel: room.channel, message, said: null } satisfies IdeaPost);
+      return;
+    }
+    const said = becameOf(idea, idea.cardId ? store.card(idea.cardId) : null);
+    const hook = room.hooks[muse.id];
+    if (!isPosted || post.said === said || !hook) return;
+    await this.discord.removeButtons(hook, post.message, undefined, `${content}\n\n-# ${said}`);
+    store.set(ideaKey(ideaId), { ...post, said });
+  }
+
   /** It holds back the whole company, so it's for the channel, and once a day is enough. */
   private async tellBudget(company: Company, pm: Agent, text: string) {
     const today = new Date().toDateString();
@@ -473,8 +543,9 @@ export class Bot {
     } catch (error) {
       // 10015: somebody removed it on Discord.
       if (refusal(error)?.code !== 10015) throw error;
-      const { [agent.id]: _, ...hooks } = this.officeOf(company.id)!.hooks;
-      this.change(company.id, { hooks });
+      const room = this.store.get<Room>(roomKey(agent))!;
+      const { [agent.id]: _, ...hooks } = room.hooks;
+      this.store.set(roomKey(agent), { ...room, hooks });
       return this.send(await this.hookOf(company, agent), post);
     }
   }
@@ -504,14 +575,14 @@ export class Bot {
   private async hookOf(company: Company, agent: Agent): Promise<Hook> {
     const face = faceOf(agent, company, isChristmas(this.engine.settings().christmas ?? "auto", new Date()));
     const look = `${agent.name} ${Bun.hash(face)}`;
-    const { channel, hooks } = this.officeOf(company.id)!;
+    const { channel, hooks } = this.store.get<Room>(roomKey(agent))!;
     const known = hooks[agent.id];
     if (known?.look === look) return known;
     const hook = known ?? (await this.discord.createHook(channel, agent.name, face));
     // Looking a little out of date is better than saying nothing.
     if (known) await this.discord.updateHook(known, agent.name, face).catch((error) => this.warn("couldn't change a face", error));
     const next = { id: hook.id, token: hook.token, look };
-    this.change(company.id, { hooks: { ...hooks, [agent.id]: next } });
+    this.store.set(roomKey(agent), { ...this.store.get<Room>(roomKey(agent))!, hooks: { ...hooks, [agent.id]: next } });
     return next;
   }
 
@@ -522,6 +593,9 @@ export class Bot {
   }
   private officeOf(companyId: string): Office | null {
     return this.store.get<Office>(officeKey(companyId));
+  }
+  private channelsOf(companyId: string): string[] {
+    return [officeKey, museKey].flatMap((key) => this.store.get<Room>(key(companyId))?.channel ?? []);
   }
   private change(companyId: string, patch: Partial<Office>) {
     this.store.set(officeKey(companyId), { ...this.officeOf(companyId)!, ...patch });
@@ -541,8 +615,10 @@ export class Bot {
     for (const { id } of store.companies()) {
       const category = store.get<Category>(categoryKey(id));
       if (category && !there.has(category.id)) store.set(categoryKey(id), null);
-      const office = this.officeOf(id);
-      if (office && !there.has(office.channel)) store.set(officeKey(id), null);
+      for (const key of [officeKey(id), museKey(id)]) {
+        const room = store.get<Room>(key);
+        if (room && !there.has(room.channel)) store.set(key, null);
+      }
     }
   }
 
@@ -576,6 +652,8 @@ export class Bot {
 function needKey({ needsYou, report }: Card): string | null {
   return needsYou && `${needsYou.reason}:${needsYou.messageId ?? Bun.hash(`${needsYou.text}${report}`)}`;
 }
+
+const becameOf = ({ status }: Idea, card: Card | null) => (status === "card" && card ? `On the board as card ${card.number}.` : "Passed.");
 
 function openQuestion({ store }: Engine, { needsYou }: Card): Message | null {
   return needsYou?.messageId ? store.message(needsYou.messageId) : null;

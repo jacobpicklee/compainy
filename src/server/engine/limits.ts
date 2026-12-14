@@ -26,6 +26,15 @@ export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; max
 /** The designer reads a little and draws a lot. */
 export const DESIGN_LIMITS = { access: "read", maxTurns: 80, maxUsd: 5 } as const;
 
+/** Muse reads the project to think of something new. */
+export const IDEAS_LIMITS = { access: "read", maxTurns: 150, maxUsd: 5 } as const;
+/** When Muse's daily turn may start, on this Mac's clock. */
+export const IDEAS_HOUR = 9;
+/** Ideas that Muse may suggest at once. */
+export const MAX_IDEAS = 3;
+/** With this many undecided ideas, the owner needs no more. */
+export const MAX_OPEN_IDEAS = 9;
+
 /** Answering the owner, who is waiting. */
 export const CHAT_LIMITS = { access: "read", maxTurns: 60, maxUsd: 3 } as const;
 

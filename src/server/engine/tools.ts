@@ -11,10 +11,10 @@ import { MAX_QUESTIONS, MAX_SECURITY_ROUNDS, MAX_SIGN_OFF_ROUNDS } from "./limit
 import { needsReview } from "./workflow.ts";
 
 /** Nobody sees what an agent writes after its last tool call, so a summary there is wasted. */
-const STOP = "Stop here. Nothing you write now is read, so answer only \"Done\".";
+export const STOP = "Stop here. Nothing you write now is read, so answer only \"Done\".";
 
-const text = (max: number) => z.string().trim().min(1).max(max);
-const bubble = text(300).describe("One short in-character line for the office, up to 100 characters.");
+export const text = (max: number) => z.string().trim().min(1).max(max);
+export const bubble = text(300).describe("One short in-character line for the office, up to 100 characters.");
 
 const DEVELOPERS = { senior: "senior_dev", junior: "junior_dev", uiux: "uiux" } as const;
 type Developer = keyof typeof DEVELOPERS;
@@ -66,6 +66,37 @@ const JOB_TOOLS: Record<JobKind, string[]> = {
   answer: ["reply", "ask_owner"],
 };
 
+/** Makes tools for one turn. `check` can refuse a call before anything is done. */
+export const toolMaker =
+  (run: Run, check: () => void = () => {}) =>
+  <S extends z.ZodRawShape>(
+    name: string,
+    description: string,
+    input: S,
+    handler: (input: z.infer<z.ZodObject<S>>) => string | Promise<string>,
+  ): OfficeTool => {
+    const schema = z.object(input);
+    return {
+      name,
+      description,
+      input,
+      handler: async (raw) => {
+        run.lastSign = Date.now();
+        check();
+        const parsed = schema.safeParse(raw);
+        if (!parsed.success) throw new Error(`${name} wasn't called correctly. ${z.prettifyError(parsed.error)}`);
+        return handler(parsed.data);
+      },
+    } as OfficeTool;
+  };
+export type ToolMaker = ReturnType<typeof toolMaker>;
+
+/** Refuses calls from a turn that shouldn't be going on any more. */
+export function checkRun(engine: Engine, run: Run) {
+  if (engine.isStopped) throw new Error("The server is stopping. End your turn now; you'll carry on later.");
+  if (engine.running.get(run.jobId) !== run) throw new Error("This turn is already over, so the call was ignored. End your turn now.");
+}
+
 export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
   const { store } = engine;
   const card = () => engine.card(start.cardId);
@@ -108,25 +139,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
     return message;
   };
 
-  function tool<S extends z.ZodRawShape>(
-    name: string,
-    description: string,
-    input: S,
-    handler: (input: z.infer<z.ZodObject<S>>) => string | Promise<string>,
-  ): OfficeTool {
-    const schema = z.object(input);
-    return {
-      name,
-      description,
-      input,
-      handler: async (raw) => {
-        run.lastSign = Date.now();
-        const parsed = schema.safeParse(raw);
-        if (!parsed.success) throw new Error(`${name} wasn't called correctly. ${z.prettifyError(parsed.error)}`);
-        return handler(parsed.data);
-      },
-    } as OfficeTool;
-  }
+  const tool = toolMaker(run);
 
   /** For handlers with no git work: check and change in one transaction. */
   const inTx =

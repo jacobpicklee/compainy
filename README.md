@@ -6,7 +6,8 @@ Run small companies of Claude agents from a local website. You put cards on a
 board; a Project Manager, an Architect, two developers and a QA tester turn them
 into code for you to approve. A UI/UX Engineer shows you a mock-up before a new screen is
 built, and builds what people see. A Code Reviewer keeps the code small, and InfoSec looks
-for ways to misuse it. A company can do without these three.
+for ways to misuse it. Muse suggests ideas for the project, up to three every morning, and
+talks about them with you. A company can do without these four.
 
 The website is an office building. Every floor is a company, and you watch its people
 at work. Click on things to use them: the board has the cards, your computer the
@@ -68,7 +69,8 @@ to run again.
 Every company can have a category on your own Discord server, with a channel called `pm` where
 its Project Manager answers you. Ask for something and they add a card; ask how it's going and
 they tell you. A card that needs you gets a thread with the question, or with buttons to approve it.
-Mock-ups and pictures of the finished work are shown there too.
+Mock-ups and pictures of the finished work are shown there too. If the company has a Muse, they have
+a channel called `muse`, where you talk about ideas, and make one a card or pass on it with a button.
 
 ```sh
 bun run discord
@@ -76,7 +78,7 @@ bun run discord
 
 It tells you how to make the bot, and gives you the link that adds it to your server. Then
 restart compAIny. Only the owner of the server is listened to, and only they can see the
-channels, unless you change that. What you and your Project Managers write there is stored
+channels, unless you change that. What you and your people write there is stored
 by Discord.
 
 To stop it, delete `~/.compainy/discord.json` and restart.
