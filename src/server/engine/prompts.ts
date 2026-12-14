@@ -480,6 +480,7 @@ export function fullPrompt(ctx: PromptContext): string {
       review("Your previous review"),
       cardSection(ctx),
       requirements(ctx),
+      mockup(ctx),
       design(ctx),
       changes(ctx, "The developer's changes"),
     ],

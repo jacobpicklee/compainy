@@ -1269,7 +1269,7 @@ export class Engine {
   /** The agreed mock-up, for whoever has to look at it to do this job. */
   private mockupFor(job: Job): Card["mockup"] {
     const task = job.taskId ? this.store.task(job.taskId) : null;
-    const theirs = ["dev.work", "dev.fix", "qa.test"].includes(job.kind) && this.store.agent(task!.assigneeId)?.role === "uiux";
+    const theirs = ["dev.work", "dev.fix", "reviewer.review", "qa.test"].includes(job.kind) && this.store.agent(task!.assigneeId)?.role === "uiux";
     return theirs || job.kind === "architect.design" || job.kind === "architect.sign_off" ? this.card(job.cardId).mockup : null;
   }
 

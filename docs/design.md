@@ -95,7 +95,7 @@ like. A theme with mistakes goes back to it with the drawing and the row to fix.
   with pictures, so it can wait like any other. With the answer they show another one or call
   `finish_mockup`, which stores what was agreed in `card.mockup`. It's refused without an answer
   from the owner. Without a browser, they describe it in words with `ask_owner`. The agreed mock-up
-  goes to the Architect, to whoever builds the UI/UX Engineer's tasks and to QA for those tasks,
+  goes to the Architect, to the UI/UX Engineer, the Code Reviewer and QA for the UI/UX Engineer's tasks,
   and its text to the PM for the report. Changes the owner asks for later need no new one.
 - **The UI/UX Engineer's tasks** are whatever changes what people see or how they use it. The
   Architect gives them out like any other (`assignee: "uiux"`), and they go through review and QA.

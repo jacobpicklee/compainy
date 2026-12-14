@@ -64,9 +64,9 @@ test("a mock-up the owner likes is shown to the Architect, whoever builds it, an
   expect(card.mockup).toEqual({ text: "One page with a bar at the top and the text below it.", pictures: question.pictures! });
 
   const both = ["mockup-1.png", "mockup-2.png"];
-  expect(laidOut).toMatchObject({ "architect submit_design": both, "architect sign_off": both, "uiux submit_work": both, "qa submit_qa": both, "senior_dev submit_work": [], "reviewer submit_review": [] });
+  expect(laidOut).toMatchObject({ "architect submit_design": both, "architect sign_off": both, "uiux submit_work": both, "qa submit_qa": both, "senior_dev submit_work": [], "reviewer submit_review": both });
   const promptOf = (role: string, tool: string) => turnsOf(tool).filter((request) => request.role === role).at(-1)!.prompt;
-  for (const [role, tool] of [["architect", "submit_design"], ["architect", "sign_off"], ["uiux", "submit_work"], ["qa", "submit_qa"]] as const) {
+  for (const [role, tool] of [["architect", "submit_design"], ["architect", "sign_off"], ["uiux", "submit_work"], ["reviewer", "submit_review"], ["qa", "submit_qa"]] as const) {
     expect(promptOf(role, tool)).toContain("- `compainy-pictures/mockup-1.png`: The page on a phone");
   }
   expect(promptOf("senior_dev", "submit_work")).not.toContain("One page with a bar");

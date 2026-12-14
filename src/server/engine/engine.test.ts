@@ -64,12 +64,12 @@ test("autoMerge finishes without the owner, but a dirty checkout still brings it
   expect(await readFile(join(world.repo, "README.md"), "utf8")).toBe("# Half an idea\n");
 });
 
-/** A company whose deploy copies what is in its checkout, unless `broken` is there. */
+/** A company whose deploy copies the files in its checkout, unless `broken` is there. Not .git, where the server may be tidying up. */
 async function createDeploying(options?: Partial<EngineOptions>) {
   await create(options);
   await writeFile(
     join(world.root, "deploy.sh"),
-    `echo x >> "$1/runs"; if [ -e "$1/broken" ]; then echo "Warming up"; printf '\\033[31mThe oven is cold.\\033[0m\\n'; exit 3; fi; while [ -e "$1/slow" ]; do sleep 0.05; done; rm -rf "$1/live"; cp -R . "$1/live"\n`,
+    `echo x >> "$1/runs"; if [ -e "$1/broken" ]; then echo "Warming up"; printf '\\033[31mThe oven is cold.\\033[0m\\n'; exit 3; fi; while [ -e "$1/slow" ]; do sleep 0.05; done; rm -rf "$1/live"; mkdir "$1/live"; cp -R ./* "$1/live"\n`,
   );
   await world.engine.updateCompany(world.company.id, { settings: { deployCommand: `sh '${world.root}/deploy.sh' '${world.root}'` } });
 }
