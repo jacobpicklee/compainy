@@ -10,6 +10,7 @@ export const ROLE_NAMES: Record<Role, string> = {
   infosec: "InfoSec",
   uiux: "UI/UX Engineer",
   muse: "Muse",
+  janitor: "Janitor",
 };
 const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
 export const byRole = (a: Agent, b: Agent) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role);

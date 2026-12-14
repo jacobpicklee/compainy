@@ -2,6 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DiscordAPIError } from "@discordjs/rest";
+import { newMessage } from "../engine/index.ts";
 import { ok, until, World } from "../engine/testing.ts";
 import { png } from "../png.ts";
 import type { Discord, Hook, Interaction, Post, Said } from "./api.ts";
@@ -534,4 +535,16 @@ test("ideas and decisions from while the line was down are told later, once, and
   world.engine.makeCard(second!.id);
   await until("the new post says so", () => ideaPosts()[2]!.content.includes("On the board"));
   expect(two!.buttons).toHaveLength(2);
+});
+
+test("what the Janitor tells is only for the website", async () => {
+  await create();
+  const before = discord.posts.length;
+  const janitor = world.agent("janitor");
+  world.store.putMessage(newMessage({ companyId: world.company.id, cardId: null, from: janitor.id, to: "user", kind: "report", body: "Threw away 2 GB: `target/old`.", bubble: "All swept up!" }));
+  // Something that is posted shows that the bot has come past it.
+  write(channel(), "Hello");
+  await until("the PM has answered", () => discord.posts.length > before);
+  await bot.idle();
+  expect(discord.posts.filter(({ content, as }) => content.includes("Threw away") || as === janitor.name)).toEqual([]);
 });

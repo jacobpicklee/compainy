@@ -52,7 +52,9 @@ export async function deploy(engine: Engine, company: Company, home: string, sig
 
 /** Returns what went wrong, or null. */
 async function run(engine: Engine, company: Company, home: string, signal: AbortSignal): Promise<string | null> {
-  const blocked = await engine.repo(company.id).notReadyToDeploy(company.defaultBranch);
+  const repo = engine.repo(company.id);
+  // Inside the lock, so that the Janitor is done first. They start nothing new while a deploy is under way.
+  const blocked = await repo.lock(() => repo.notReadyToDeploy(company.defaultBranch));
   if (blocked) return blocked;
   if (signal.aborted) return "The server is stopping.";
 

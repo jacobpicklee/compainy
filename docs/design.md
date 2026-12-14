@@ -3,7 +3,8 @@
 A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager, an Architect, two developers and
 a QA tester turn them into merged code. If the company has them, a UI/UX Engineer takes care
-of what people see, a Code Reviewer and InfoSec check the work, and Muse suggests what to do next. The website is a pixel-art office building where you see them at work.
+of what people see, a Code Reviewer and InfoSec check the work, Muse suggests what to do next, and
+the Janitor throws away old build leftovers. The website is a pixel-art office building where you see them at work.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -31,6 +32,8 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Dependencies | `src/server/engine/dependencies.ts` | Finds known vulnerabilities that a card's lockfiles add |
 | Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
+| Leftovers | `src/server/leftovers.ts` | Finds old build leftovers, and which of them are safe to throw away |
+| Cleaning | `src/server/engine/janitor.ts` | When the Janitor throws them away, and what the owner hears |
 | Once a day | `src/server/engine/daily.ts` | When something that happens daily is due |
 | Turns without a card | `src/server/engine/aside.ts`, `errand.ts` | Talking, the designer and Muse's ideas |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
@@ -57,12 +60,13 @@ vulnerabilities in `vulnerabilities/`.
 | QA | Sonnet 5.5, medium | test | `submit_qa` |
 | InfoSec (optional) | Opus 5.5, high | test | `submit_security`, `ask_owner` |
 | Muse (optional) | Opus 5.5, medium | read | `suggest_ideas`, `make_card`, `pass_on_idea`, `reply` |
+| Janitor (optional) | none | none | none: they are ordinary code |
 
 New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
 that job.
 
-**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer, InfoSec and Muse go, and hire them, at any time.
+**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer, InfoSec, Muse and the Janitor go, and hire them, at any time.
 Companies from before these roles existed start without them. Whoever is let go is only marked
 `away`, because old cards name them, and it's the same person who comes back. They get no jobs and
 no prompt names them as a colleague. A job they haven't finished is stopped, and the card goes on
@@ -84,6 +88,23 @@ so their colleagues aren't told about them.
 - **Only the owner decides** about an idea: on the website, on Discord, or by telling Muse. It becomes
   a card with its title and text, or they pass on it. One they passed on can still become a card.
 - **Letting them go** stops their turns. Their ideas stay and can still be decided.
+
+**The Janitor** throws away old build leftovers in the owner's checkout (`engine/janitor.ts`). They are
+ordinary code, so they cost nothing, nobody can write to them, and no prompt names them.
+
+- **Only what the list covers goes** (`cleaning` in the company's settings, empty at first). A rule
+  names one thing, or several with a `*` in the last part, and says how many of the newest stay, for
+  how many days it hasn't changed, and above which size of the top folder it counts. Rules are gone
+  through in order, and what an earlier one throws away no longer counts for the later ones. When
+  the size is above the limit, everything that matches and is old enough goes, not just enough to
+  get below it.
+- **Every night from 4:00,** or later that day. They wait while a card is in progress or not live yet,
+  while a job or a deploy runs, and while the company is paused. A card that starts while they are
+  still looking stops the round. The owner can also clean at once, paused or not, and look beforehand.
+- **What else is big and old** (500 MB, unchanged for 14 days, ignored by git) is told once, for the owner to put on the list.
+- **They look first and then take the repository lock.** In there, everything is looked at again and
+  moved to the trash next to the worktrees. So no worktree is cloned meanwhile, nothing is merged, and a deploy waits. The
+  trash is emptied in the background, or at the next start.
 
 ## How a card moves
 
@@ -340,6 +361,13 @@ companies go on working.
   turn fails; it never runs without one.
 - **File tools** are confined to the worktree, plus reading `readPaths`, by a check on every call, including
   through symlinks.
+- **The Janitor** deletes outside the sandbox, so whatever is in doubt stays. These are checked when a
+  rule is saved, as far as they can be, and all of them again right before something goes: the path stays
+  inside the repository, is spelled as on the disk and passes no symlink and no other repository. Git ignores it and
+  tracks nothing in it. Nothing in it changed in the last two hours. It isn't and doesn't hold
+  anything that looks like a backup, a database, a `.env` file or a repository, and no other disk is mounted in it. What was
+  found with a `*` isn't named in any tracked file except Markdown, on the default branch or as checked out, because such
+  a file may say which build is live.
 - **No user settings.** Agents don't load the owner's Claude settings, hooks or MCP
   servers. The engine puts the repo's `CLAUDE.md` and `AGENTS.md` in the prompt (once, if
   one is a copy of or a link to the other). compAIny's own rules win where they differ,

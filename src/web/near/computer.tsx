@@ -45,6 +45,7 @@ const WORK: Record<OptionalRole, string> = {
   infosec: "Checks every finished card for security problems. This adds some time and usage to each card.",
   uiux: "Shows you a mock-up of new screens, then builds them. They only work on cards that change what people see.",
   muse: "Looks at your project every morning and suggests up to three ideas. Only you can make one a card. This uses about one short turn a day.",
+  janitor: "Throws away old build leftovers every night, but only what is on your list. This uses nothing of your plan.",
 };
 
 /** Somebody the company can do without. `agent` is who does it now. */

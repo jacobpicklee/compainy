@@ -16,6 +16,7 @@ export const ROLE_NAMES: Record<Role, string> = {
   infosec: "InfoSec Officer",
   uiux: "UI/UX Engineer",
   muse: "Muse",
+  janitor: "Janitor",
 };
 
 /** Cuts long material and says so, so an agent knows to look for the rest. */
@@ -44,6 +45,8 @@ Read the project's docs to understand what it is for, its theme and who uses it,
 - is worth noticing: mix things that people would miss if they were gone with things that would surprise them.
 
 Learn from what the owner passed on and what they made into cards. Say in two to five sentences what it is, why it fits, and what someone would see. No code, and no chores like refactoring, tests or security, because others look after those. One good idea is better than ${MAX_IDEAS} fair ones.`,
+  // Has no turns.
+  janitor: "",
 };
 
 const ACCESS: Record<Access, string> = {
@@ -73,8 +76,8 @@ function sandboxSection(company: Company): string {
 }
 
 export function systemPrompt(agent: Agent, company: Company, team: Agent[], access: Access): string {
-  // Muse has no part in the cards, so nobody needs to know them for a job.
-  const others = team.filter((other) => other.id !== agent.id && !other.away && other.role !== "muse").map((other) => `${other.name} (${ROLE_NAMES[other.role]})`);
+  // Muse and the Janitor have no part in the cards, so nobody needs to know them for a job.
+  const others = team.filter((other) => other.id !== agent.id && !other.away && other.role !== "muse" && other.role !== "janitor").map((other) => `${other.name} (${ROLE_NAMES[other.role]})`);
   return `You are ${agent.name}, the ${ROLE_NAMES[agent.role]} at ${company.name}, a small software company. Your colleagues are ${others.join(", ")}. The person who owns the company is "the owner".
 
 ${ROLE_WORK[agent.role]} ${ACCESS[access]}
@@ -453,7 +456,7 @@ export function chatPrompt({ agent, company, team, messages, earlier, card, card
   const hasMuse = team.some(({ role, away }) => role === "muse" && !away);
   const openIdeas = ideas.filter(({ status }) => status === "open").map(({ number, title }) => `- Idea ${number}, "${title}"`);
   const pm = team.find(({ role }) => role === "pm")!;
-  const doing = team.filter(({ away }) => !away).map(({ name, role, activity }) => {
+  const doing = team.filter(({ role, away }) => !away && role !== "janitor").map(({ name, role, activity }) => {
     const on = cards.find(({ id }) => id === activity.cardId);
     return `- ${name} (${ROLE_NAMES[role]}): ${activity.state}${activity.detail ? `, ${activity.detail}` : ""}${on ? `, card ${on.number}` : ""}`;
   });

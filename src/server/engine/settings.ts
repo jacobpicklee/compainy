@@ -1,10 +1,12 @@
-// Checks folders the owner lets agents use beyond their own copy of the repository.
+// Checks folders the owner lets agents use beyond their own copy of the repository, and what
+// the Janitor may throw away.
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, resolve, sep } from "node:path";
 import type { CompanySettings } from "../../shared/types.ts";
 import { Refusal } from "../errors.ts";
 import { expandHome, isIgnored } from "../git.ts";
+import { checkRules } from "../leftovers.ts";
 
 const bad = (message: string) => new Refusal(message, 400);
 const contains = (outer: string, inner: string) => inner === outer || inner.startsWith(outer === sep ? sep : outer + sep);
@@ -38,6 +40,7 @@ export async function checkPaths(
       }
     }
   }
+  if (settings.cleaning) await checkRules(settings.cleaning, repoPath);
   return checked;
 }
 

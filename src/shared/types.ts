@@ -3,9 +3,9 @@
 
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
-export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux" | "muse";
+export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux" | "muse" | "janitor";
 /** Roles a company can do without. The others are needed to finish a card. */
-export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux", "muse"] as const satisfies readonly Role[];
+export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux", "muse", "janitor"] as const satisfies readonly Role[];
 export type OptionalRole = (typeof OPTIONAL_ROLES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -39,6 +39,29 @@ export interface CompanySettings {
    * Default "": merging is the end.
    */
   deployCommand?: string;
+  /** What the Janitor may throw away. Default []: nothing. */
+  cleaning?: CleaningRule[];
+}
+
+/** Git-ignored files or folders in the company's repository that may go once they're old. */
+export interface CleaningRule {
+  /** Relative to the repository, e.g. "target/debug". The last part may hold "*", e.g. "target/content/*". */
+  path: string;
+  /** The newest ones that always stay, of what matches. 0 or more. */
+  keep: number;
+  /** Only what hasn't changed for this many days. 0 or more. */
+  days: number;
+  /** Only while the top folder of the path, e.g. "target", takes up more than this many GB. Null: always. */
+  overGb: number | null;
+}
+
+/** Something in the repository that the Janitor looked at. */
+export interface Leftover {
+  /** Relative to the repository. */
+  path: string;
+  bytes: number;
+  /** When anything in it last changed. */
+  changedAt: number;
 }
 
 export interface Company {
@@ -432,6 +455,20 @@ export interface CardDiff {
   truncated: boolean;
 }
 
+/** GET /api/companies/:id/cleaning */
+export interface Cleaning {
+  /** What would go if the Janitor cleaned now. */
+  going: Leftover[];
+  /** Matches a rule and is old enough, but isn't safe to throw away. `why` is a sentence for the owner. */
+  staying: (Leftover & { why: string })[];
+  /** Big, old, and not on the list. */
+  found: Leftover[];
+  /** Why the Janitor can't clean right now, e.g. because card 3 is in progress. Null: they can. */
+  blocked: string | null;
+  /** The last time they cleaned. Null: never. */
+  last: { at: number; bytes: number } | null;
+}
+
 /** GET /api/addresses */
 export interface Addresses {
   /** Where the owner's other devices can open the website, over Tailscale. Often none. */
@@ -445,6 +482,7 @@ export interface Addresses {
 //   POST /api/cards/:id/retry             -> Card   run the failed job, or the deploy, again
 //   POST /api/cards/:id/cancel            -> Card
 //   POST /api/ideas/:id/card              -> Card   puts the idea on the board
+//   POST /api/companies/:id/cleaning      -> Cleaning   cleans now
 //   GET  /api/companies/:id/events?after=<seq>&limit=<n> -> CompanyEvent[]
 //   GET  /api/pictures/:id                -> a PNG
 

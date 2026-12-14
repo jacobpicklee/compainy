@@ -42,7 +42,7 @@ export interface Workplace {
   visit: Spot;
 }
 /** InfoSec keeps watch by the lift instead, and Muse has a beanbag. */
-export type DeskRole = Exclude<Role, "infosec" | "muse">;
+export type DeskRole = Exclude<Role, "infosec" | "muse" | "janitor">;
 export interface Desk extends Point, Workplace {
   /** Towards the viewer, or with the back to them and the screen in sight. */
   facing: "south" | "north";
