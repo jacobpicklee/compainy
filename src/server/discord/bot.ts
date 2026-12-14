@@ -1,5 +1,5 @@
-// The companies on Discord: a channel for each, where its Project Manager answers, and a
-// thread for each card that needs the owner. Discord only passes things on. What happened
+// The companies on Discord: a category for each, with a channel where its Project Manager answers,
+// and a thread for each card that needs the owner. Discord only passes things on. What happened
 // comes from the event log, so what was missed while the line was down is told later, and
 // what the owner wrote meanwhile is asked for.
 import type { Agent, Card, Company, CompanyEvent, Message } from "../../shared/types.ts";
@@ -8,12 +8,19 @@ import { type Engine, WORK_IS_FINISHED } from "../engine/index.ts";
 import { messageOf } from "../errors.ts";
 import { compareIds, refusal, type Discord, type Hook, type Interaction, type Post, type Said } from "./api.ts";
 import { faceOf } from "./face.ts";
-import { channelName, MAX_MESSAGE, pieces } from "./text.ts";
+import { MAX_MESSAGE, pieces } from "./text.ts";
 
-/** A company's channel. */
+/** What a company's channels are in. */
+interface Category {
+  id: string;
+  name: string;
+}
+
+/** The channel of a company's PM. */
 interface Office {
   channel: string;
-  name: string;
+  /** Where it was put. Missing in those from when all companies shared one category. */
+  category?: string;
   topic: string;
   /** One for each person who has spoken, so that everybody has their own name and face. `look` tells when they have changed. */
   hooks: Record<string, Hook & { look: string }>;
@@ -35,7 +42,9 @@ interface Thread {
   merged?: boolean;
 }
 
-const CATEGORY = "discord:category";
+/** The category that all companies once shared, until a company takes it over. */
+const SHARED_CATEGORY = "discord:category";
+const categoryKey = (companyId: string) => `discord:category:${companyId}`;
 const officeKey = (companyId: string) => `discord:office:${companyId}`;
 const threadKey = (cardId: string) => `discord:thread:${cardId}`;
 /** Which card a thread is about. */
@@ -282,25 +291,43 @@ export class Bot {
     }
   }
 
-  /** The channel of a company, made when it has none. */
+  /** The category of a company, made when it has none. */
+  private async openCategory(company: Company): Promise<string> {
+    const { store } = this;
+    const key = categoryKey(company.id);
+    const name = company.name.slice(0, 100);
+    let category = store.get<Category>(key);
+    if (!category) {
+      const shared = store.get<string>(SHARED_CATEGORY);
+      category = shared ? { id: shared, name: "compAIny" } : { id: await this.discord.createCategory(name), name };
+      store.tx(() => {
+        store.set(key, category);
+        store.set(SHARED_CATEGORY, null);
+      });
+    }
+    if (category.name !== name) {
+      await this.discord.renameCategory(category.id, name).catch((error) => this.leaveIt("couldn't rename a category", error));
+      store.set(key, { ...category, name });
+    }
+    return category.id;
+  }
+
+  /** The channel of a company's PM, made when it has none. */
   private async openOffice(company: Company) {
     const { store } = this;
     const pm = this.engine.byRole(company.id, "pm");
-    const name = channelName(company.name);
+    const category = await this.openCategory(company);
     const topic = `Talk to ${pm.name}, the Project Manager of ${company.name}.`.slice(0, 1000);
     const office = this.officeOf(company.id);
     if (office) {
-      if (office.name === name && office.topic === topic) return;
-      // Noted first: a name that Discord refuses isn't tried again and again.
-      this.change(company.id, { name, topic });
-      await this.discord.updateChannel(office.channel, name, topic).catch((error) => this.warn("couldn't rename a channel", error));
+      if (office.category === category && office.topic === topic) return;
+      await this.discord.updateChannel(office.channel, category, "pm", topic).catch((error) => this.leaveIt("couldn't change a channel", error));
+      this.change(company.id, { category, topic });
       return;
     }
-    let category = store.get<string>(CATEGORY);
-    if (!category) store.set(CATEGORY, (category = await this.discord.createCategory("compAIny")));
-    const channel = await this.discord.createChannel(category, name, topic);
+    const channel = await this.discord.createChannel(category, "pm", topic);
     store.tx(() => {
-      store.set(officeKey(company.id), { channel, name, topic, hooks: {}, seq: store.lastSeq() } satisfies Office);
+      store.set(officeKey(company.id), { channel, category, topic, hooks: {}, seq: store.lastSeq() } satisfies Office);
       store.set(seenKey(channel), channel);
     });
     await this.postAs(company, pm, {
@@ -472,9 +499,11 @@ export class Bot {
   private async forgetWhatIsGone() {
     const { store } = this;
     const there = new Set(await this.discord.channels());
-    const category = store.get<string>(CATEGORY);
-    if (category && !there.has(category)) store.set(CATEGORY, null);
+    const shared = store.get<string>(SHARED_CATEGORY);
+    if (shared && !there.has(shared)) store.set(SHARED_CATEGORY, null);
     for (const { id } of store.companies()) {
+      const category = store.get<Category>(categoryKey(id));
+      if (category && !there.has(category.id)) store.set(categoryKey(id), null);
       const office = this.officeOf(id);
       if (office && !there.has(office.channel)) store.set(officeKey(id), null);
     }
@@ -493,6 +522,12 @@ export class Bot {
         this.retry = setTimeout(() => this.ready(), this.retryMs);
       }
     });
+  }
+
+  /** What Discord refuses isn't tried again. Without a connection, or when the thing is gone, it is. */
+  private leaveIt(what: string, error: unknown) {
+    if (refusal(error)?.gone !== false) throw error;
+    this.warn(what, error);
   }
 
   private warn(what: string, error: unknown) {

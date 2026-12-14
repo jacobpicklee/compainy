@@ -52,8 +52,10 @@ export interface Discord {
   threads(): Promise<string[]>;
   /** Only the server's owner and the bot can see what's in it. */
   createCategory(name: string): Promise<string>;
+  renameCategory(category: string, name: string): Promise<void>;
   createChannel(category: string, name: string, topic: string): Promise<string>;
-  updateChannel(channel: string, name: string, topic: string): Promise<void>;
+  /** Moves it into the category too. */
+  updateChannel(channel: string, category: string, name: string, topic: string): Promise<void>;
   createHook(channel: string, name: string, face: Buffer): Promise<Hook>;
   updateHook(hook: Hook, name: string, face: Buffer): Promise<void>;
   /** Posts as whoever the hook belongs to. Returns the message's id. */
@@ -118,8 +120,9 @@ export async function openDiscord(token: string, guildId: string): Promise<Disco
     channels: async () => ((await rest.get(Routes.guildChannels(guildId))) as APIChannel[]).map(({ id }) => id),
     threads: async () => ((await rest.get(Routes.guildActiveThreads(guildId))) as { threads: APIThreadChannel[] }).threads.map(({ id }) => id),
     createCategory: (name) => channel({ name, type: ChannelType.GuildCategory, permission_overwrites: privately }),
+    renameCategory: async (id, name) => void (await rest.patch(Routes.channel(id), { body: { name } })),
     createChannel: (category, name, topic) => channel({ name, topic, type: ChannelType.GuildText, parent_id: category, permission_overwrites: privately }),
-    updateChannel: async (id, name, topic) => void (await rest.patch(Routes.channel(id), { body: { name, topic } })),
+    updateChannel: async (id, category, name, topic) => void (await rest.patch(Routes.channel(id), { body: { name, topic, parent_id: category } })),
     async createHook(id, name, face) {
       const hook = (await rest.post(Routes.channelWebhooks(id), { body: { name: allowed(name), avatar: image(face) } })) as Required<Hook>;
       return { id: hook.id, token: hook.token };

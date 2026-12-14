@@ -43,7 +43,8 @@ class Pretend implements Discord {
   threads = async () => (this.reach(), this.places.filter(({ isThread, archived }) => isThread && !archived).map(({ id }) => id));
   createCategory = async (name: string) => (this.reach(), this.place({ name }));
   createChannel = async (parent: string, name: string, topic: string) => (this.reach(parent), this.place({ name, topic, parent }));
-  updateChannel = async (id: string, name: string, topic: string) => void Object.assign(this.places.find((place) => place.id === id)!, { name, topic });
+  renameCategory = async (id: string, name: string) => (this.reach(id), void Object.assign(this.places.find((place) => place.id === id)!, { name }));
+  updateChannel = async (id: string, parent: string, name: string, topic: string) => (this.reach(id), this.reach(parent), void Object.assign(this.places.find((place) => place.id === id)!, { name, topic, parent }));
   async createHook(channel: string, name: string) {
     this.reach(channel);
     const id = this.id();
@@ -96,9 +97,17 @@ function connect() {
   bot = new Bot({ engine: world.engine, discord, retryMs: 20 });
   bot.ready();
 }
-const channel = () => discord.places.find(({ name }) => name === "testers")!.id;
+const channel = () => discord.places.find(({ name }) => name === "pm")!.id;
 const thread = () => until("there is a thread", () => discord.places.find(({ isThread }) => isThread));
 const posted = (text: string) => until(`"${text}" was posted`, () => discord.posts.find(({ content }) => content.includes(text)));
+/** The categories and channels, as "Category/channel". */
+const tree = () => discord.places.map(({ name, parent }) => [discord.places.find(({ id }) => id === parent)?.name, name].filter(Boolean).join("/"));
+const pms = () => discord.places.filter(({ name }) => name === "pm").map(({ id }) => id);
+const second = async () => {
+  await world.engine.createCompany({ name: "Café Two", repoPath: `${world.root}/two`, createRepo: true });
+  await until("the new company has a channel", () => pms().length === 2);
+  await bot.idle();
+};
 const write = (place: string, text: string, author?: string) => {
   const said = discord.write(place, text, author);
   bot.said(said);
@@ -123,8 +132,75 @@ test("every company gets a channel, and what the owner writes there is answered 
   await bot.idle();
   expect(discord.posts.filter(({ content }) => content.includes("simplest version"))).toEqual([]);
 
-  await world.engine.createCompany({ name: "Café Two", repoPath: `${world.root}/two`, createRepo: true });
-  await until("the new company has a channel", () => discord.places.some(({ name }) => name === "cafe-two"));
+  await second();
+  expect(tree()).toEqual(["Testers", "Testers/pm", "Café Two", "Café Two/pm"]);
+});
+
+test("companies from when all shared a category each get their own, and keep their channel", async () => {
+  await create();
+  await second();
+  const channels = pms();
+  await bot.stop();
+  // As it was before.
+  const { store } = world;
+  const shared = discord.places[0]!;
+  shared.name = "compAIny";
+  discord.places = discord.places.filter(({ name }) => name !== "Café Two");
+  store.set("discord:category", shared.id);
+  for (const [i, { id, name }] of store.companies().entries()) {
+    const place = discord.places.find((place) => place.id === channels[i])!;
+    Object.assign(place, { name: name.toLowerCase(), parent: shared.id });
+    const { category: _, ...office } = store.get<Record<string, unknown>>(`discord:office:${id}`)!;
+    store.set(`discord:office:${id}`, { ...office, name: place.name });
+    store.set(`discord:category:${id}`, null);
+  }
+  const before = discord.posts.length;
+
+  // The line breaks once at each step.
+  for (const step of ["renameCategory", "updateChannel"] as const) {
+    const real = discord[step] as () => Promise<undefined>;
+    discord[step] = async () => {
+      discord[step] = real;
+      throw new Error("fetch failed");
+    };
+  }
+  connect();
+  await until("both have moved", () => pms().length === 2);
+  await bot.idle();
+  expect(pms()).toEqual(channels);
+  expect(tree().sort()).toEqual(["Café Two", "Café Two/pm", "Testers", "Testers/pm"]);
+  expect(discord.places.find(({ name }) => name === "Testers")).toBe(shared);
+  expect(discord.posts).toHaveLength(before);
+  expect(store.get("discord:category")).toBeNull();
+});
+
+test("a category is renamed with its company, and made again around the channel when it was removed", async () => {
+  await create();
+  const [category, pm] = discord.places;
+  await world.engine.updateCompany(world.company.id, { name: "Kitty" });
+  await until("the topic has changed", () => pm!.topic!.includes("Kitty"));
+  expect(discord.places).toEqual([{ id: category!.id, name: "Kitty" }, { ...pm!, name: "pm", parent: category!.id }]);
+
+  // Discord keeps the channels of a category that is removed.
+  discord.places = [pm!];
+  pm!.parent = undefined;
+  bot.ready();
+  await bot.idle();
+  expect(tree()).toEqual(["Kitty/pm", "Kitty"]);
+  expect(pms()).toEqual([pm!.id]);
+  expect(discord.posts).toHaveLength(1);
+
+  // A name that Discord refuses isn't tried again.
+  let tries = 0;
+  discord.renameCategory = async () => {
+    tries++;
+    throw refused(400, 50035);
+  };
+  await world.engine.updateCompany(world.company.id, { name: "Refused" });
+  await until("the topic has changed", () => pm!.topic!.includes("Refused"));
+  bot.ready();
+  await bot.idle();
+  expect(tries).toBe(1);
 });
 
 test("a card that needs the owner gets a thread, from the question to the merge", async () => {
@@ -235,7 +311,7 @@ test("what the owner removes on Discord is made again when it's needed", async (
   discord.places = [];
   discord.hooks.clear();
   await world.engine.approve(id);
-  await until("there is a new channel", () => discord.places.some(({ name }) => name === "testers"));
+  await until("there is a new channel", () => discord.places.some(({ name }) => name === "pm"));
 });
 
 test("the PM who can't answer now is excused", async () => {

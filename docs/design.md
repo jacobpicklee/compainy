@@ -198,7 +198,8 @@ turns `company.decorating` says why, and the old theme stays.
 An extra that starts only if `discord.json` is there. Whatever goes wrong with it, the
 companies go on working.
 
-- **A channel per company, a thread per card that needs the owner.** Everybody posts through a
+- **A category per company, a thread per card that needs the owner.** The category has the
+  company's name, and in it the PM has the channel `pm`. Everybody posts through a
   webhook of their own, with their name and face (`face.ts` draws it from the office's art).
   Only what needs the owner, or is finished, is posted.
 - **What the owner writes** in a channel goes to the PM. In a card's thread it answers the
