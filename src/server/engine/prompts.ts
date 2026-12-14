@@ -28,7 +28,7 @@ const ROLE_WORK: Record<Role, string> = {
   architect: `You design the work, split it into tasks for the developers, answer their questions, and check the combined result.`,
   senior_dev: `You build the harder tasks. You work in your own copy of the repository.`,
   junior_dev: `You build small, well-specified tasks. You work in your own copy of the repository.`,
-  qa: `You check each finished task by using it and running its tests. You don't fix what you find, and the server discards any files you change.`,
+  qa: `You make reported bugs happen before anybody fixes them, and check each finished task by using it and running its tests. You don't fix what you find, and the server discards any files you change.`,
   reviewer: `You read each finished task before QA tests it, and keep the code as small as it can be while it stays readable, tested and safe. You don't change it yourself.`,
   infosec: `You check each finished card for ways somebody could misuse it, before the owner decides about it. You don't fix what you find, and the server discards any files you change.`,
   uiux: `You own everything that the people who use the product see: you show the owner mock-ups and build the interface. You work in your own copy of the repository.`,
@@ -251,6 +251,11 @@ const mockup = ({ mockup }: PromptContext) => {
   const look = files.length ? `\n\nOpen these files with Read to see it:\n\n${bullets(files)}` : "";
   return section("The mock-up that the owner agreed to", `${cap(mockup.text, 20_000)}${look}\n\nThe result should match it, unless the project gives a good reason not to.`);
 };
+/** How `card.reproduction` starts when QA made the bug happen. */
+export const REPRODUCED = "**Reproduced.**";
+const isUnproven = ({ card: { reproduction } }: PromptContext) => Boolean(reproduction) && !reproduction!.startsWith(REPRODUCED);
+const reproduction = (ctx: PromptContext) =>
+  section(isUnproven(ctx) ? "QA could not reproduce the bug" : "How QA reproduced the bug", cap(ctx.card.reproduction ?? "", 20_000));
 const changes = (ctx: PromptContext, title: string) =>
   ctx.diff ? section(title, `\`\`\`\`diff\n${ctx.diff}\n\`\`\`\``) : null;
 
@@ -285,9 +290,11 @@ function instructions(ctx: PromptContext): string {
 
 Write down what should be true when it's finished, how someone could check it, and what is out of scope. Leave out how to build it. Make ordinary decisions yourself and list them as assumptions. An assumption fills a gap; it never settles for less than the owner asked for. If part of the request may not be possible, keep it as a requirement and say so, or use ask_owner. The Architect reads the repository and its instructions too, so don't repeat them. Use ask_owner only when the answer would really change what gets built and you can't find it out; put everything you need into one message.
 
+Set bug to true when the card reports something that is broken or much slower than it should be. QA then makes it happen before the Architect designs the fix, so write down what happens now, what should happen instead, and everything the card says about when.
+
 ${hasUiux(ctx) ? `Set mockup to true only for a new screen or a big change to a layout: the owner then agrees to a picture of it before anything is designed. Set it to false for small changes, fixes and anything without a user interface.
 
-` : ""}Finish by calling submit_requirements. They go to the Architect${hasUiux(ctx) ? ", after the mock-up if there is one" : ""}.`;
+` : ""}Finish by calling submit_requirements. They go to the Architect, after ${hasUiux(ctx) ? "the mock-up or " : ""}QA's look at the bug if there is one.`;
 
     case "uiux.mockup":
       return `Make a mock-up of what this card changes on the screen, so the owner can agree to it before anybody designs or builds it. Look at the interface as it is now, then make the mock-up in the quickest way that looks real, such as a page with the project's own styles and believable content. Show only what the card asks for. If the project has nothing like it yet, try two or three quite different ideas and show the best one, or two if the choice is really the owner's. The server throws away every file you make here; the real thing is built later.
@@ -298,12 +305,19 @@ Then call submit_mockup. It sends the pictures to the owner, and you carry on wi
 
 If no browser is available, describe the screens in words with ask_owner instead, and finish with finish_mockup once the owner agrees to that.`;
 
+    case "qa.reproduce":
+      return `This card reports a bug. Make it happen in your working folder before anybody designs a fix. Don't fix it. The server throws away every file you leave here.
+
+Do what the owner did, the way they did it. If nothing goes wrong, get closer to their situation: the same data, an older saved state, more of it, another order, faster, twice, after a restart. Once it happens, leave out one thing after the other until only the steps remain that it needs, and find out whether it happens every time. If something else is broken than the card says, report that too.
+
+Finish by calling submit_reproduction. Give the exact steps or commands, what you expected and what happened, error output included, so that somebody else can repeat it. Name the cause only if you saw it. If the bug doesn't happen, say what you tried and what you couldn't try here. Use ask_owner only if you can't go on without something that only the owner knows.`;
+
     case "architect.design": {
       const next = Math.max(0, ...tasks.map((other) => other.number)) + 1;
       const intro = job.data.changes
         ? `The work on this card was finished, and the owner asked for changes (below). Design those changes. Merged tasks stay merged; add new tasks for what has to change. Submit the whole design again, updated.`
         : `Design this card. Read the relevant code first. Describe the approach, the files and interfaces involved, and anything a developer could get wrong. Keep it as short as the work allows.`;
-      return `${intro}
+      return `${intro}${isUnproven(ctx) ? " QA couldn't make the bug happen, so nobody knows its cause yet. Design a fix only for what you can prove by reading the code. Otherwise ask for what is missing, or design what will show the cause the next time it happens, and say plainly that the bug isn't fixed by that." : ""}
 
 Then split the work into 1 to 8 tasks. They are numbered from ${next} in the order you list them; \`dependsOn\` takes those numbers${next > 1 ? " or the number of an existing task" : ""}, and a task can only depend on earlier ones.
 
@@ -400,7 +414,7 @@ Finish by calling submit_qa. Pass it when the criteria are met and nothing that 
     case "pm.wrap_up":
       return `The work on this card is finished and the Architect has signed it off. Your working folder has the combined result.
 
-First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, anything that worked before and now behaves differently, decisions worth knowing about, and anything left open. Say plainly if something the owner asked for is missing or only partly there. Your team's assumptions are your team's: never write that the owner wanted or allowed something that isn't in the card or their messages. Take test results from QA and the Architect below. Say in a sentence what InfoSec found, or that nobody checked the security. Never write that something was checked if it wasn't. Keep it to what they need to decide whether to approve. The server commits your docs.
+First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, anything that worked before and now behaves differently, decisions worth knowing about, and anything left open. Say plainly if something the owner asked for is missing or only partly there. Your team's assumptions are your team's: never write that the owner wanted or allowed something that isn't in the card or their messages. Take test results from QA and the Architect below. Say in a sentence what InfoSec found, or that nobody checked the security.${isUnproven(ctx) ? " Say that QA couldn't make the bug happen, and what that means for the fix." : ""} Never write that something was checked if it wasn't. Keep it to what they need to decide whether to approve. The server commits your docs.
 
 Approving: ${afterApproval(ctx.company)} ${ctx.company.settings.deployCommand ? "If something else has to be done by hand before or after that, say so." : "If the project runs somewhere, say plainly that it won't be live until they deploy it."}`;
 
@@ -561,18 +575,21 @@ export function fullPrompt(ctx: PromptContext): string {
   const material: Record<Exclude<Job["kind"], "answer">, (string | null)[]> = {
     "pm.review": [cardSection(ctx), ownersWords(ctx)],
     "uiux.mockup": [cardSection(ctx), requirements(ctx)],
+    "qa.reproduce": [cardSection(ctx), requirements(ctx)],
     "architect.design": [
       owner,
       cardSection(ctx),
       requirements(ctx),
+      reproduction(ctx),
       mockup(ctx),
       job.data.changes ? design(ctx) : null,
       taskList(ctx),
     ],
-    "architect.sign_off": [cardSection(ctx), requirements(ctx), mockup(ctx), design(ctx), taskList(ctx), changes(ctx, "All changes on this card")],
+    "architect.sign_off": [cardSection(ctx), requirements(ctx), reproduction(ctx), mockup(ctx), design(ctx), taskList(ctx), changes(ctx, "All changes on this card")],
     "architect.escalation": [
       cardSection(ctx),
       requirements(ctx),
+      reproduction(ctx),
       design(ctx),
       taskSection(ctx),
       summary,
@@ -589,13 +606,14 @@ export function fullPrompt(ctx: PromptContext): string {
       review("The Code Reviewer's latest review"),
       changes(ctx, "The developer's changes"),
     ],
-    "dev.work": [taskSection(ctx), cardSection(ctx), requirements(ctx), mockup(ctx), design(ctx)],
+    "dev.work": [taskSection(ctx), cardSection(ctx), requirements(ctx), reproduction(ctx), mockup(ctx), design(ctx)],
     "dev.fix": [
       taskSection(ctx),
       section("What the Architect wants changed", job.data.settled),
       byReviewer ? review("The Code Reviewer's review") : job.data.mergeFrom ? null : qaReport("QA's report"),
       cardSection(ctx),
       requirements(ctx),
+      reproduction(ctx),
       mockup(ctx),
       design(ctx),
     ],
@@ -615,6 +633,7 @@ export function fullPrompt(ctx: PromptContext): string {
       qaReport("Your report on the previous version"),
       cardSection(ctx),
       requirements(ctx),
+      reproduction(ctx),
       mockup(ctx),
       changes(ctx, "The developer's changes"),
     ],
@@ -626,7 +645,7 @@ export function fullPrompt(ctx: PromptContext): string {
       section("Known vulnerabilities in dependencies", ctx.vulnerabilities),
       changes(ctx, "All changes on this card"),
     ],
-    "pm.wrap_up": [cardSection(ctx), ownersWords(ctx), requirements(ctx), section("The mock-up that the owner agreed to", cap(card.mockup?.text ?? "", 20_000)), design(ctx), taskList(ctx), ...verdicts(ctx), changes(ctx, "All changes on this card")],
+    "pm.wrap_up": [cardSection(ctx), ownersWords(ctx), requirements(ctx), reproduction(ctx), section("The mock-up that the owner agreed to", cap(card.mockup?.text ?? "", 20_000)), design(ctx), taskList(ctx), ...verdicts(ctx), changes(ctx, "All changes on this card")],
   };
   return [
     `# Your job\n\n${instructions(ctx)}`,

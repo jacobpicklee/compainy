@@ -44,6 +44,7 @@ const JOBS: Record<string, string> = {
   "pm.review": "Writing the requirements",
   "pm.wrap_up": "Writing the report",
   "uiux.mockup": "Making a mock-up",
+  "qa.reproduce": "Reproducing the bug",
   "architect.design": "Planning the work",
   "architect.sign_off": "Checking the result",
   "architect.escalation": "Reworking the task",

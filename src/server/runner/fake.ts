@@ -11,6 +11,7 @@
 //   [insecure]         InfoSec finds something once
 //   [mockup]           the PM wants a mock-up, and the UI/UX Engineer gets a task. They show
 //                      another one until the owner's answer starts with "Looks good"
+//   [bug]              the PM says it is a bug, and QA makes it happen before the design
 //   [add-task]         the Architect adds a task at sign-off
 //   [limit]            the PM's first turn hits a plan limit that resets after 10 seconds
 //   [card]             said to the PM: they add a card. Said to Muse: idea 1, or the one that is
@@ -126,6 +127,7 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
     return call("submit_requirements", {
       requirements: `**Goal:** ${title}\n\n- It works as described on the card\n- It is covered by a check\n\n**Out of scope:** anything else`,
       mockup: has("mockup"),
+      bug: has("bug"),
       bubble: "Requirements, fresh from the oven.",
     });
   }
@@ -142,6 +144,12 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
       pictures: await drawPages(cwd),
       bubble: "Ta-da! What do you think?",
     });
+  }
+
+  if (tool("submit_reproduction")) {
+    await step("running", "Making the bug happen");
+    await writeFile(join(cwd, "reproduce-scratch.txt"), "QA was here\n");
+    return call("submit_reproduction", { reproduced: true, report: "1. Open the page\n2. Press the button\n\nNothing happens.", bubble: "Gotcha, little bug!" });
   }
 
   if (tool("submit_design")) {
