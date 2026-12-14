@@ -1,6 +1,9 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { DiscordAPIError } from "@discordjs/rest";
 import { ok, until, World } from "../engine/testing.ts";
+import { png } from "../png.ts";
 import type { Discord, Hook, Interaction, Post, Said } from "./api.ts";
 import { Bot } from "./bot.ts";
 
@@ -322,4 +325,91 @@ test("the PM who can't answer now is excused", async () => {
   world.add("One");
   expect((await until("the PM says so", () => discord.posts.find(({ as, content }) => as !== "bot" && content.includes("budget")))).channel).toBe(channel());
   expect(discord.places.some(({ isThread }) => isThread)).toBe(false);
+});
+
+// ---- Pictures ------------------------------------------------------------------
+
+const captions = (post: Post) => post.pictures?.map(({ caption }) => caption);
+
+test("a mock-up is shown with its pictures and a button that says it looks good, and the finished work with its own", async () => {
+  await create();
+  const { id } = world.add("Add a page [mockup]");
+  const first = await until("the mock-up is there", () => discord.posts.find(({ buttons }) => buttons?.[0]?.label === "Looks good"));
+  expect(first).toMatchObject({ as: world.agent("uiux").name, channel: (await thread()).id });
+  expect(captions(first)).toEqual(["The page on a phone", "The page on a desktop"]);
+  expect(first.pictures![0]!.bytes.length).toBeGreaterThan(100);
+
+  // Pressing the old button can't agree to a mock-up that hasn't been posted yet.
+  write(first.channel, "Make it blue");
+  const second = await until("there is another", () => discord.posts.find(({ id, buttons }) => id !== first.id && buttons?.[0]?.label === "Looks good"));
+  expect(first.buttons).toBeUndefined();
+  await bot.pressed(press, OWNER, first.id, `looks-good:${id}`);
+  expect(discord.whispers.at(-1)).toContain("dealt with");
+  const { needsYou } = world.card(id);
+  world.store.updateCard(id, { needsYou: { ...needsYou!, messageId: "newer" } });
+  await bot.pressed(press, OWNER, second.id, `looks-good:${id}`);
+  expect(discord.whispers).toHaveLength(2);
+  world.store.updateCard(id, { needsYou });
+  await bot.idle();
+
+  const button = discord.posts.findLast(({ buttons }) => buttons?.[0]?.label === "Looks good")!;
+  await bot.pressed(press, OWNER, button.id, `looks-good:${id}`);
+  expect(discord.whispers).toHaveLength(2);
+  expect(world.store.cardMessages(id).find(({ replyTo }) => replyTo === needsYou!.messageId)!.body).toBe("Looks good.");
+
+  const done = await until("it can be approved", () => discord.posts.find(({ buttons }) => buttons?.length === 2));
+  expect(captions(done)).toEqual(["The page on a phone", "The page on a desktop"]);
+  expect(discord.posts.filter(({ content }) => content.includes("is ready."))).toHaveLength(1);
+});
+
+test("the text comes through when pictures are missing or refused, and a lost connection tells it once", async () => {
+  await create();
+  const post = discord.post.bind(discord);
+  let refusals = 0;
+  discord.post = async (hook, what) => {
+    if (what.pictures?.length) {
+      refusals++;
+      throw refused(413, 40005);
+    }
+    return post(hook, what);
+  };
+  const { id } = world.add("Add a page [mockup]");
+  const question = await until("the mock-up is there", () => discord.posts.find(({ buttons }) => buttons?.[0]?.label === "Looks good"));
+  expect([refusals, question.pictures]).toEqual([1, []]);
+  expect(question.content).toContain("The pictures are on the website.");
+
+  discord.post = post;
+  discord.offline = true;
+  await bot.pressed(press, OWNER, question.id, `looks-good:${id}`);
+  await world.needs(id, "approval");
+  const picture = world.store.tasks(id).at(-1)!.pictures![0]!;
+  await rm(join(world.home, "pictures", `${picture.id}.png`));
+  discord.offline = false;
+  const done = await until("it can be approved", () => discord.posts.find(({ buttons }) => buttons?.length === 2));
+  expect(captions(done)).toEqual(["The page on a desktop"]);
+  await bot.idle();
+  expect(discord.posts.filter(({ content }) => content.includes("is ready."))).toHaveLength(1);
+});
+
+test("more pictures than fit in one message are spread, with the buttons last", async () => {
+  await create();
+  await world.engine.updateCompany(world.company.id, { paused: true });
+  const { id } = world.add("Add a page");
+  const bytes = png({ width: 1, height: 1, pixels: new Uint8Array(4) }, 1);
+  const pictures = await Promise.all(
+    Array.from({ length: 12 }, async (_, i) => {
+      const picture = { id: crypto.randomUUID(), caption: `${i + 1}`, width: 1, height: 1 };
+      await Bun.write(join(world.home, "pictures", `${picture.id}.png`), bytes);
+      return picture;
+    }),
+  );
+  const task = world.engine.addServerTask(id, { title: "T", description: "D", acceptance: [] });
+  world.store.updateTask(task.id, { pictures });
+  world.store.updateCard(id, { column: "approval", report: "It works." });
+  world.engine.refreshNeedsYou(id);
+  const done = await until("it can be approved", () => discord.posts.find(({ buttons }) => buttons?.length === 2));
+  const posts = discord.posts.filter(({ pictures }) => pictures?.length);
+  expect(posts.map((post) => post.pictures!.length)).toEqual([10, 2]);
+  expect(posts.at(-1)).toBe(done);
+  expect(done.content).toContain("It works.");
 });

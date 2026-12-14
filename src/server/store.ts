@@ -17,6 +17,7 @@ import type {
 export type JobKind =
   | "pm.review"
   | "pm.wrap_up"
+  | "uiux.mockup"
   | "architect.design"
   | "architect.sign_off"
   | "architect.escalation"
@@ -39,7 +40,8 @@ export type Nudge =
 /** What an agent's tool call decided. Stored at once, acted on when the turn ends. */
 export type JobResult =
   | { type: "asked"; messageId: string }
-  | { type: "submitted" }
+  /** `mockup`: the PM wants the owner to see one before the design. */
+  | { type: "submitted"; mockup?: boolean }
   | { type: "qa"; passed: boolean }
   | { type: "review"; approved: boolean }
   /** The Architect's word on a review. Without changes, the work goes on as it is. */

@@ -27,6 +27,7 @@ import type {
 import { DESIGNER } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
 import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
+import { layOutPictures } from "../pictures.ts";
 import type { Access, AgentRunner, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
 import type { Job, Store } from "../store.ts";
 import { chatDue, recoverChat, say, startChat } from "./chat.ts";
@@ -108,7 +109,7 @@ export class Engine {
   /** Deploys going on, by company. */
   private deploys = new Map<string, { abort: AbortController; done: Promise<void> }>();
   private runner: AgentRunner;
-  private home: string;
+  readonly home: string;
   private fake: boolean;
   readonly retryDelayMs: number;
   readonly graceMs: number;
@@ -337,6 +338,7 @@ export class Engine {
       const known = team.find((member) => member.role === role);
       if (!known && !hired) throw new Refusal("Nobody has that job here.", 404);
       if (known && !known.away === hired) return known;
+      if (known && !hired) this.refuseUnfinishedWork(known);
       const agent = { ...(known ?? newAgent(companyId, role, team)), away: !hired };
       store.putAgent(agent);
       if (hired) return agent;
@@ -351,6 +353,14 @@ export class Engine {
       if (!this.isBusy(agent.id)) this.rest(agent.id);
       return store.agent(agent.id)!;
     });
+  }
+
+  /** Checks can be skipped, but what somebody is building has to be finished by them. */
+  private refuseUnfinishedWork(agent: Agent) {
+    const unfinished = this.store.companyTasks(agent.companyId).filter(({ assigneeId, status }) => assigneeId === agent.id && status !== "merged" && status !== "cancelled");
+    if (!unfinished.length) return;
+    const cards = [...new Set(unfinished.map(({ cardId }) => cardId))].map((id) => this.card(id)).map(({ number, title }) => `card ${number} ("${title}")`);
+    throw new Refusal(`${agent.name} is still building ${cards.join(" and ")}. Let them go once that is finished, or cancel it first.`);
   }
 
   createCard(companyId: string, input: CreateCardRequest): Card {
@@ -1229,9 +1239,16 @@ export class Engine {
     await this.worktree(run, path, card.branch!, company.defaultBranch, [company.repoPath]);
     // Nothing has been built yet. A message to the Architect may have made the branch long ago, from an older state.
     if (job.kind === "pm.review") await repo.restart(path, company.defaultBranch);
-    // What InfoSec's commands leave here would end up in the PM's commit. See finishJob for afterwards.
-    if (job.kind === "infosec.check" && !job.promptedSession) await repo.discardChanges(path);
-    if (!job.taskId || !["dev.work", "dev.fix", "reviewer.review", "qa.test"].includes(job.kind)) return { cwd: path, conflicts: [] };
+    // What their commands leave here would end up in the PM's commit. See finishJob for afterwards.
+    if (["uiux.mockup", "infosec.check"].includes(job.kind) && !job.promptedSession) await repo.discardChanges(path);
+    const layOut = async (cwd: string) => {
+      if (!job.promptedSession) await layOutPictures(this.home, cwd, this.mockupFor(job)?.pictures ?? []);
+    };
+    if (!job.taskId || !["dev.work", "dev.fix", "reviewer.review", "qa.test"].includes(job.kind)) {
+      // Somebody else may be working in this folder while a question is answered.
+      if (job.kind !== "answer") await layOut(path);
+      return { cwd: path, conflicts: [] };
+    }
 
     let task = store.task(job.taskId)!;
     const taskPath = this.taskPath(card, task);
@@ -1244,9 +1261,16 @@ export class Engine {
       if (!job.promptedSession) await repo.discardChanges(taskPath);
     } else if (job.data.mergeFrom) {
       await repo.startMerge(taskPath, job.data.mergeFrom === "card" ? card.branch! : company.defaultBranch);
-      return { cwd: taskPath, conflicts: await repo.conflictedFiles(taskPath) };
     }
-    return { cwd: taskPath, conflicts: [] };
+    await layOut(taskPath);
+    return { cwd: taskPath, conflicts: job.data.mergeFrom ? await repo.conflictedFiles(taskPath) : [] };
+  }
+
+  /** The agreed mock-up, for whoever has to look at it to do this job. */
+  private mockupFor(job: Job): Card["mockup"] {
+    const task = job.taskId ? this.store.task(job.taskId) : null;
+    const theirs = ["dev.work", "dev.fix", "qa.test"].includes(job.kind) && this.store.agent(task!.assigneeId)?.role === "uiux";
+    return theirs || job.kind === "architect.design" || job.kind === "architect.sign_off" ? this.card(job.cardId).mockup : null;
   }
 
   /** `cloneFrom`: where to look for the company's copyPaths, in order. Null for a folder nobody builds in. */
@@ -1333,6 +1357,7 @@ export class Engine {
       task,
       tasks: store.tasks(card.id),
       messages: store.cardMessages(card.id),
+      mockup: this.mockupFor(job),
       repoInstructions: await this.repoInstructions(cwd),
       diff: await this.promptDiff(job, card, task),
       vulnerabilities: job.kind === "infosec.check" ? await this.scanCard(card, signal) : null,

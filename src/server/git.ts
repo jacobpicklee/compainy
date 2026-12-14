@@ -6,6 +6,7 @@ import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeF
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { messageOf, Refusal } from "./errors.ts";
+import { PICTURES_FOLDER } from "./pictures.ts";
 
 const MB = 1024 * 1024;
 const BRANCH_PREFIX = "compainy/";
@@ -427,7 +428,8 @@ export class Repo {
     const merging = await this.isMerging(path);
     if (merging) await this.refuseConflictMarkers(path);
 
-    await this.inWorktree(path, ["add", "--all"]);
+    // The disk ignores case, so this has to as well.
+    await this.inWorktree(path, ["add", "--all", "--", ".", `:(exclude,icase)${PICTURES_FOLDER}`]);
     let changes = await this.stagedChanges(path, "HEAD");
     if (merging) {
       // Only what the developer did. The rest of the merge has been accepted before.

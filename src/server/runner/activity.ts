@@ -14,6 +14,8 @@ const OFFICE_LINES: Record<string, string> = {
   ask_architect: "Asking the Architect a question",
   reply: "Replying to a question",
   submit_requirements: "Handing in the requirements",
+  submit_mockup: "Showing the owner a mock-up",
+  finish_mockup: "Handing in the mock-up",
   submit_design: "Handing in the design",
   submit_work: "Handing in the work",
   submit_review: "Handing in the review",

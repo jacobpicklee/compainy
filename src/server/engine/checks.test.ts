@@ -3,7 +3,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync } from "node:fs";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { OptionalRole } from "../../shared/types.ts";
+import { OPTIONAL_ROLES, type OptionalRole } from "../../shared/types.ts";
 import type { RunRequest, RunResult } from "../runner/types.ts";
 import type { JobKind } from "../store.ts";
 import { call, ok, ownerGit, until, World } from "./testing.ts";
@@ -297,8 +297,8 @@ test.each([
 test("people are hired and let go, and it's the same person who comes back", async () => {
   await create();
   const team = world.store.agents(world.company.id);
-  expect(team).toHaveLength(7);
-  expect(new Set(team.map(({ name }) => name)).size).toBe(7);
+  expect(team).toHaveLength(8);
+  expect(new Set(team.map(({ name }) => name)).size).toBe(8);
   const reviewer = world.agent("reviewer");
   expect(reviewer).toMatchObject({ model: "claude-opus-5-5", effort: "medium" });
   expect(world.agent("infosec")).toMatchObject({ model: "claude-opus-5-5", effort: "high" });
@@ -308,7 +308,7 @@ test("people are hired and let go, and it's the same person who comes back", asy
   expect(world.store.lastSeq()).toBe(seq);
   expect(staff("reviewer", false)).toMatchObject({ id: reviewer.id, away: true });
   expect(staff("reviewer", false)).toMatchObject({ id: reviewer.id, away: true });
-  expect(world.engine.snapshot(world.company.id).agents).toHaveLength(7);
+  expect(world.engine.snapshot(world.company.id).agents).toHaveLength(8);
   expect(staff("reviewer", true)).toMatchObject({ id: reviewer.id, name: reviewer.name, away: false });
 });
 
@@ -318,7 +318,7 @@ async function createOld() {
   const company = { ...world.company, id: crypto.randomUUID() };
   world.store.putCompany(company);
   for (const agent of world.store.agents(world.company.id)) {
-    if (agent.role !== "reviewer" && agent.role !== "infosec") world.store.putAgent({ ...agent, id: crypto.randomUUID(), companyId: company.id });
+    if (!OPTIONAL_ROLES.some((role) => role === agent.role)) world.store.putAgent({ ...agent, id: crypto.randomUUID(), companyId: company.id });
   }
   world.company = company;
 }

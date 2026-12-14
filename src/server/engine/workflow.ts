@@ -32,7 +32,17 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
         store.tx(() => {
           done();
           store.updateCard(cardId, { column: "design" });
-          engine.enqueue({ kind: "architect.design", agentId: engine.byRole(companyId, "architect").id, cardId });
+          const uiux = result.type === "submitted" && result.mockup && engine.hired(companyId, "uiux");
+          if (uiux) engine.enqueue({ kind: "uiux.mockup", agentId: uiux.id, cardId });
+          else toDesign(engine, job);
+        });
+        return;
+
+      case "uiux.mockup":
+        await putBack(engine, companyId, engine.cardPath(engine.card(cardId)));
+        store.tx(() => {
+          done();
+          toDesign(engine, job);
         });
         return;
 
@@ -55,15 +65,13 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
         return;
       }
 
-      case "infosec.check": {
-        const path = engine.cardPath(engine.card(cardId));
-        if (existsSync(path)) await engine.repo(companyId).discardChanges(path);
+      case "infosec.check":
+        await putBack(engine, companyId, engine.cardPath(engine.card(cardId)));
         store.tx(() => {
           done();
           if (!startNewTasks(engine, cardId)) toReport(engine, job);
         });
         return;
-      }
 
       case "architect.escalation":
         store.tx(() => {
@@ -108,8 +116,7 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
         if (result.type === "qa" && result.passed) await passTask(engine, job, done);
         else {
           // The developer goes on in the same folder, and would hand in whatever QA left there.
-          const path = engine.taskPath(engine.card(cardId), store.task(job.taskId!)!);
-          if (existsSync(path)) await engine.repo(companyId).discardChanges(path);
+          await putBack(engine, companyId, engine.taskPath(engine.card(cardId), store.task(job.taskId!)!));
           store.tx(() => failTask(engine, job, done));
         }
         return;
@@ -127,6 +134,15 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
         });
     }
   });
+}
+
+/** Back to the last commit, without what was left there by somebody whose files aren't kept. */
+async function putBack(engine: Engine, companyId: string, path: string) {
+  if (existsSync(path)) await engine.repo(companyId).discardChanges(path);
+}
+
+function toDesign(engine: Engine, { companyId, cardId }: Job) {
+  engine.enqueue({ kind: "architect.design", agentId: engine.byRole(companyId, "architect").id, cardId });
 }
 
 /** Queues the developers for tasks that haven't been handed out yet. */

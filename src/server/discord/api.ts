@@ -25,6 +25,8 @@ export interface Post {
   content: string;
   thread?: string;
   buttons?: Button[];
+  /** PNGs, at most 10. */
+  pictures?: { bytes: Uint8Array; caption: string }[];
   /** Somebody to notify, who has to be named in the text. */
   mention?: string;
 }
@@ -128,15 +130,17 @@ export async function openDiscord(token: string, guildId: string): Promise<Disco
       return { id: hook.id, token: hook.token };
     },
     updateHook: async (hook, name, face) => void (await rest.patch(Routes.webhook(hook.id), { body: { name: allowed(name), avatar: image(face) } })),
-    async post(hook, { content, thread, buttons, mention }) {
+    async post(hook, { content, thread, buttons, mention, pictures = [] }) {
       const body: RESTPostAPIWebhookWithTokenJSONBody = {
         content,
         flags: MessageFlags.SuppressEmbeds,
         allowed_mentions: mention ? { users: [mention] } : NO_MENTIONS,
         ...(buttons && { components: [row(buttons)] }),
+        ...(pictures.length && { attachments: pictures.map(({ caption }, id) => ({ id, description: caption })) }),
       };
+      const files = pictures.map(({ bytes }, i) => ({ name: `${i + 1}.png`, data: bytes, contentType: "image/png" }));
       const query = new URLSearchParams({ wait: "true", ...(thread && { thread_id: thread }) });
-      return ((await rest.post(Routes.webhook(hook.id, hook.token), { body, query, auth: false })) as APIMessage).id;
+      return ((await rest.post(Routes.webhook(hook.id, hook.token), { body, files, query, auth: false })) as APIMessage).id;
     },
     removeButtons: async (hook, message, thread) =>
       void (await rest.patch(Routes.webhookMessage(hook.id, hook.token, message), { body: { components: [] }, query: new URLSearchParams({ thread_id: thread }), auth: false })),

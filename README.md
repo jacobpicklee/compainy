@@ -4,8 +4,9 @@
 
 Run small companies of Claude agents from a local website. You put cards on a
 board; a Project Manager, an Architect, two developers and a QA tester turn them
-into code for you to approve. A Code Reviewer keeps that code small, and InfoSec looks
-for ways to misuse it. A company can do without these two.
+into code for you to approve. A UI/UX Engineer shows you a mock-up before a new screen is
+built, and builds what people see. A Code Reviewer keeps the code small, and InfoSec looks
+for ways to misuse it. A company can do without these three.
 
 The website is an office building. Every floor is a company, and you watch its people
 at work. Click on things to use them: the board has the cards, your computer the
@@ -67,6 +68,7 @@ to run again.
 Every company can have a category on your own Discord server, with a channel called `pm` where
 its Project Manager answers you. Ask for something and they add a card; ask how it's going and
 they tell you. A card that needs you gets a thread with the question, or with buttons to approve it.
+Mock-ups and pictures of the finished work are shown there too.
 
 ```sh
 bun run discord
