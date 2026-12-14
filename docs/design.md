@@ -334,16 +334,23 @@ An extra that starts only if `discord.json` is there. Whatever goes wrong with i
 companies go on working.
 
 - **A category per company, a thread per card that needs the owner.** The category has the
-  company's name, and in it the PM has the channel `pm`. A hired Muse has `muse`, which stays when they go. Everybody posts through a
-  webhook of their own, with their name and face (`face.ts` draws it from the office's art).
-  Only what needs the owner, or is finished, is posted.
+  company's name. Only what needs the owner, or is finished, is posted.
+- **Everybody has a channel of their own,** and posts nowhere else, through a webhook with their name
+  and face (`face.ts` draws it from the office's art). The PM has `pm`, and whoever is hired as Muse,
+  the UI/UX Engineer or the Coach has `muse`, `design` or `coach`. Anybody else gets one with their
+  first question, such as `architect`, `qa` or `security`. Channels stay when somebody goes.
+- **A card has at most one thread in each channel.** A question is in the asker's. Approval, failures
+  and what became of the card are in the PM's. Only the latest need has buttons, in whichever
+  thread. When the card is done, the other threads are put away without a word.
 - **What the owner writes** in `pm` goes to the PM, and in `muse` to Muse. In a card's thread it answers the
-  open question, or goes to the PM if there is none. The bot reads nobody else, and the
-  channels are made private.
-- **Each idea is a post** in `muse`, with buttons to make it a card or pass on it, which asks why. Once it's
+  open question, if it's shown there. Otherwise it goes to the PM if the thread is theirs. In the other
+  threads and channels the bot says that nobody waits for an answer there, and where the PM's
+  channel is. The bot reads nobody else, and the channels are made private.
+- **Each of Muse's ideas is a post** in `muse`, with buttons to make it a card or pass on it, which asks why. Once it's
   decided, anywhere, the post loses them and says what became of it.
-- **The Coach has no channel,** because nobody talks with them. Their weekly words and their
-  suggestion, with the same buttons, are posted in `pm` under their own name.
+- **The Coach's** weekly words and suggestion are in `coach`, with the same buttons.
+- **The whole team used to post in `pm`.** Questions and suggestions from then can still be answered
+  there. Those threads are the PM's now.
 - **Pictures** are attached to the post they belong to, at most 10 in one: a mock-up, which has a
   button that answers "Looks good.", and the finished work of all tasks when a card waits for
   approval. If they can't be read or sent, the text goes out without them.
