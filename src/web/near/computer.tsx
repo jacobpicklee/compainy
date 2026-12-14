@@ -20,22 +20,26 @@ export function Computer({ state, close }: Close) {
   const company = state.company!;
   const team = teamOf(Object.values(state.agents));
   return (
-    <Near kind="monitor" label="Your computer" close={close}>
-      <div className="screen">
-        <h2>{company.name}</h2>
-        <div className="programs" role="group" aria-label="Programs">
-          {PROGRAMS.map((name) => <button key={name} type="button" aria-pressed={name === program} onClick={() => setProgram(name)}>{name}</button>)}
-        </div>
-        {/* All of them stay open, so nothing that was typed gets lost. */}
-        <div hidden={program !== "Today"}><Today company={company} /></div>
-        <div hidden={program !== "Office"}><Look company={company} /></div>
-        <div hidden={program !== "Team"}>
-          <p className="help">A change takes effect the next time they start something.</p>
-          {team.map((agent) => <AgentForm key={agent.id} agent={agent} />)}
-          {OPTIONAL_ROLES.map((role) => <Staff key={role} role={role} company={company} agent={team.find((agent) => agent.role === role)} />)}
-        </div>
-        <div hidden={program !== "Company"}><CompanyForm company={company} /></div>
+    <Near
+      kind="monitor" label="Your computer" close={close}
+      head={
+        <>
+          <h2>{company.name}</h2>
+          <div className="programs" role="group" aria-label="Programs">
+            {PROGRAMS.map((name) => <button key={name} type="button" aria-pressed={name === program} onClick={() => setProgram(name)}>{name}</button>)}
+          </div>
+        </>
+      }
+    >
+      {/* All of them stay open, so nothing that was typed gets lost. */}
+      <div hidden={program !== "Today"}><Today company={company} /></div>
+      <div hidden={program !== "Office"}><Look company={company} /></div>
+      <div hidden={program !== "Team"}>
+        <p className="help">A change takes effect the next time they start something.</p>
+        {team.map((agent) => <AgentForm key={agent.id} agent={agent} />)}
+        {OPTIONAL_ROLES.map((role) => <Staff key={role} role={role} company={company} agent={team.find((agent) => agent.role === role)} />)}
       </div>
+      <div hidden={program !== "Company"}><CompanyForm company={company} /></div>
     </Near>
   );
 }

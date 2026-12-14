@@ -30,9 +30,15 @@ export function CardSheet({ card, state, close, back, done }: {
   const question = card.needsYou?.messageId ? state.messages[card.needsYou.messageId] : undefined;
 
   return (
-    <Near kind="sheet" label={card.title} close={close} back={back}>
-      <p className="help">Card {card.number}, {COLUMN_NAMES[card.column].toLowerCase().replace("qa", "QA").replace("pm", "PM")}</p>
-      <h2>{card.title}</h2>
+    <Near
+      kind="sheet" label={card.title} close={close} back={back}
+      head={
+        <>
+          <p className="help">Card {card.number}, {COLUMN_NAMES[card.column].toLowerCase().replace("qa", "QA").replace("pm", "PM")}</p>
+          <h2>{card.title}</h2>
+        </>
+      }
+    >
       {busy.map((agent) => <p key={agent.id} className="now"><Who id={agent.id} agents={state.agents} />: {agent.activity.detail ?? DOING[agent.activity.state]}</p>)}
       {card.body.trim() ? <div className="want"><Prose text={card.body} /></div> : <p className="help">It only has a title.</p>}
       {asks && (

@@ -9,7 +9,7 @@ import { byRole, count } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { Problem, sendOnEnter, TASK_STATUS, useAction, useDraft } from "../ui.tsx";
 import { Portrait } from "./face.tsx";
-import { Near } from "./near.tsx";
+import { Near, Scroll } from "./near.tsx";
 
 const DONE_SHOWN = 6;
 /** The card that was taken off the board last, to find the place back. */
@@ -34,19 +34,22 @@ export function Board({ state, close }: Close) {
     if (showCancelled) lanes.current!.scrollLeft = lanes.current!.scrollWidth;
   }, [showCancelled]);
   return (
-    <Near kind="cork" label="Task board" close={close}>
-      <div ref={lanes} className="lanes" tabIndex={0} role="group" aria-label="Task board, scroll sideways for more">
+    <Near
+      kind="cork" label="Task board" close={close} split
+      head={<h2>Task board</h2>}
+      foot={cancelled > 0 && (
+        <button type="button" className="quiet" aria-pressed={showCancelled} onClick={() => setShowCancelled(!showCancelled)}>
+          {showCancelled ? "Hide cancelled cards" : `Show ${count(cancelled, "cancelled card")}`}
+        </button>
+      )}
+    >
+      <Scroll ref={lanes} className="lanes" label="Task board, scroll sideways for more">
         {columns.map((column) => (
           <Lane key={column} column={column} cards={cardsIn(state, column)} tasks={Object.values(state.tasks)} agents={Object.values(state.agents)}>
             {column === "inbox" && <NewCard companyId={company!.id} isFirst={Object.keys(cards).length === 0} />}
           </Lane>
         ))}
-      </div>
-      {cancelled > 0 && (
-        <button type="button" className="quiet" aria-pressed={showCancelled} onClick={() => setShowCancelled(!showCancelled)}>
-          {showCancelled ? "Hide cancelled cards" : `Show ${count(cancelled, "cancelled card")}`}
-        </button>
-      )}
+      </Scroll>
     </Near>
   );
 }

@@ -10,6 +10,14 @@ export function scrollFor(field: { top: number; bottom: number }, end: number, v
   return room < 0 ? room : Math.min(down, room);
 }
 
+/** What moves the field when it scrolls. */
+function scrollerOf(field: Element): Element {
+  for (let at = field.parentElement; at; at = at.parentElement) {
+    if (at.scrollHeight > at.clientHeight && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  }
+  return document.documentElement;
+}
+
 /** Keeps the form being typed in above the keyboard. */
 export function watchKeyboard() {
   const view = window.visualViewport;
@@ -24,10 +32,14 @@ export function watchKeyboard() {
     if (covered <= 100 || !field?.matches("textarea, input")) return;
     const buttons = field.closest("form")?.querySelector(".buttons");
     const box = field.getBoundingClientRect();
+    const scroller = scrollerOf(field);
+    const around = scroller.getBoundingClientRect();
     // Only a button that belongs to this field, not the one at the end of a long form.
     const near = buttons && field.closest("form")!.querySelectorAll("textarea, input:not([type=radio])").length === 1;
-    const by = scrollFor(box, near ? buttons.getBoundingClientRect().bottom : box.bottom, { top: view.offsetTop, bottom: view.offsetTop + view.height });
-    if (Math.abs(by) > 1) (field.closest("dialog") ?? window).scrollBy({ top: by });
+    const by = scrollFor(box, near ? buttons.getBoundingClientRect().bottom : box.bottom, {
+      top: Math.max(view.offsetTop, around.top), bottom: Math.min(view.offsetTop + view.height, around.bottom),
+    });
+    if (Math.abs(by) > 1) scroller.scrollBy({ top: by });
   };
   view.addEventListener("resize", reveal);
   // Moving to another field keeps the keyboard, so nothing is resized.

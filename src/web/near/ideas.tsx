@@ -21,8 +21,7 @@ export function Ideas({ state, close }: Close) {
   const muse = team.find(({ role }) => role === "muse");
   const coach = team.find(({ role }) => role === "coach");
   return (
-    <Near kind="cork ideas" label="Ideas board" close={close}>
-      <h2>Ideas</h2>
+    <Near kind="cork ideas" label="Ideas board" close={close} head={<h2>Ideas</h2>}>
       {openIdeas(state).length === 0 && (
         <p>
           There are no open ideas.{" "}

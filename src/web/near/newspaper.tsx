@@ -14,8 +14,7 @@ export function Newspaper({ state, close }: Close) {
   const [first, ...rest] = state.feed;
   const shown = all ? rest : rest.slice(0, SHOWN);
   return (
-    <Near kind="paper" label="Today's paper" close={close}>
-      <p className="masthead">{state.company!.name} {hour < 12 ? "Morning Post" : "Evening Post"}</p>
+    <Near kind="paper" label="Today's paper" close={close} head={<p className="masthead">{state.company!.name} {hour < 12 ? "Morning Post" : "Evening Post"}</p>}>
       {first ? (
         <>
           <h2><Story item={first} state={state} /></h2>
