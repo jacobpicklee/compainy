@@ -199,6 +199,10 @@ const mockup = ({ mockup }: PromptContext) => {
   const look = files.length ? `\n\nOpen these files with Read to see it:\n\n${bullets(files)}` : "";
   return section("The mock-up that the owner agreed to", `${cap(mockup.text, 20_000)}${look}\n\nThe result should match it, unless the project gives a good reason not to.`);
 };
+/** How `card.reproduction` starts when QA made the bug happen. */
+export const REPRODUCED = "**Reproduced.**";
+const reproduction = ({ card: { reproduction } }: PromptContext) =>
+  section(reproduction?.startsWith(REPRODUCED) ? "How QA reproduced the bug" : "QA could not reproduce the bug", cap(reproduction ?? "", 20_000));
 const changes = (ctx: PromptContext, title: string) =>
   ctx.diff ? section(title, `\`\`\`\`diff\n${ctx.diff}\n\`\`\`\``) : null;
 
@@ -228,6 +232,8 @@ function instructions(ctx: PromptContext): string {
 
 Write down what should be true when it's finished, how someone could check it, and what is out of scope. Leave out how to build it. Make ordinary decisions yourself and list them as assumptions. An assumption fills a gap; it never settles for less than the owner asked for. If part of the request may not be possible, keep it as a requirement and say so, or use ask_owner. The Architect reads the repository and its instructions too, so don't repeat them. Use ask_owner only when the answer would really change what gets built and you can't find it out; put everything you need into one message.
 
+Set bug to true when the card reports something that is broken: QA then makes it happen before the Architect designs the fix.
+
 ${hasUiux(ctx) ? `Set mockup to true only for a new screen or a big change to a layout: the owner then agrees to a picture of it before anything is designed. Set it to false for small changes, fixes and anything without a user interface.
 
 ` : ""}Finish by calling submit_requirements. They go to the Architect${hasUiux(ctx) ? ", after the mock-up if there is one" : ""}.`;
@@ -240,6 +246,11 @@ Take screenshots, at a phone and a desktop size where people use both, and look 
 Then call submit_mockup. It sends the pictures to the owner, and you carry on with their answer. If they clearly agree, call finish_mockup; small remarks can simply be written into \`agreed\`. If they want anything bigger, change the mock-up and show it again with submit_mockup.
 
 If no browser is available, describe the screens in words with ask_owner instead, and finish with finish_mockup once the owner agrees to that.`;
+
+    case "qa.reproduce":
+      return `This card reports a bug. Make it happen in your working folder before anybody designs a fix. Don't fix it. The server throws away every file you leave here.
+
+Finish by calling submit_reproduction. Give the exact steps or commands, what you expected and what happened, error output included, so that somebody else can repeat it. Name the cause only if you saw it. If the bug doesn't happen, say what you tried. Use ask_owner only if you can't go on without something that only the owner knows.`;
 
     case "architect.design": {
       const next = Math.max(0, ...tasks.map((other) => other.number)) + 1;
@@ -496,18 +507,21 @@ export function fullPrompt(ctx: PromptContext): string {
   const material: Record<Exclude<Job["kind"], "answer">, (string | null)[]> = {
     "pm.review": [cardSection(ctx), ownersWords(ctx)],
     "uiux.mockup": [cardSection(ctx), requirements(ctx)],
+    "qa.reproduce": [cardSection(ctx), requirements(ctx)],
     "architect.design": [
       owner,
       cardSection(ctx),
       requirements(ctx),
+      reproduction(ctx),
       mockup(ctx),
       job.data.changes ? design(ctx) : null,
       taskList(ctx),
     ],
-    "architect.sign_off": [cardSection(ctx), requirements(ctx), mockup(ctx), design(ctx), taskList(ctx), changes(ctx, "All changes on this card")],
+    "architect.sign_off": [cardSection(ctx), requirements(ctx), reproduction(ctx), mockup(ctx), design(ctx), taskList(ctx), changes(ctx, "All changes on this card")],
     "architect.escalation": [
       cardSection(ctx),
       requirements(ctx),
+      reproduction(ctx),
       design(ctx),
       taskSection(ctx),
       summary,
@@ -523,13 +537,14 @@ export function fullPrompt(ctx: PromptContext): string {
       review("The Code Reviewer's latest review"),
       changes(ctx, "The developer's changes"),
     ],
-    "dev.work": [taskSection(ctx), cardSection(ctx), requirements(ctx), mockup(ctx), design(ctx)],
+    "dev.work": [taskSection(ctx), cardSection(ctx), requirements(ctx), reproduction(ctx), mockup(ctx), design(ctx)],
     "dev.fix": [
       taskSection(ctx),
       section("What the Architect wants changed", job.data.settled),
       byReviewer ? review("The Code Reviewer's review") : job.data.mergeFrom ? null : qaReport("QA's report"),
       cardSection(ctx),
       requirements(ctx),
+      reproduction(ctx),
       mockup(ctx),
       design(ctx),
     ],
@@ -549,6 +564,7 @@ export function fullPrompt(ctx: PromptContext): string {
       qaReport("Your report on the previous version"),
       cardSection(ctx),
       requirements(ctx),
+      reproduction(ctx),
       mockup(ctx),
       changes(ctx, "The developer's changes"),
     ],

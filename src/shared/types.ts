@@ -155,6 +155,8 @@ export interface Card {
   requirements: string | null;
   /** What the owner agreed the screens should look like. Null or missing: there was no mock-up. */
   mockup?: { text: string; pictures: Picture[] } | null;
+  /** Markdown. How QA made the reported bug happen, or that they couldn't. Null or missing: nobody tried. */
+  reproduction?: string | null;
   /** Markdown written by the Architect. */
   design: string | null;
   /** Markdown progress report written by the PM when the work is finished. */

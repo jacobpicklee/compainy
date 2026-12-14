@@ -217,7 +217,7 @@ test("without a UI/UX Engineer nobody can ask for a mock-up or give them a task"
   await world.needs(id, "approval");
   expect(refusal).toContain("submit_design wasn't called correctly");
   expect(jobs(id)).not.toContain("uiux.mockup");
-  expect(Object.keys(turnsOf("submit_requirements")[0]!.tools[0]!.input)).toEqual(["requirements", "bubble"]);
+  expect(Object.keys(turnsOf("submit_requirements")[0]!.tools[0]!.input)).toEqual(["requirements", "bug", "bubble"]);
   for (const { prompt } of world.requests) expect(prompt).not.toMatch(/"uiux"|Set mockup/);
 });
 

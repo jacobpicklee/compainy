@@ -1310,7 +1310,7 @@ export class Engine {
     // Nothing has been built yet. A message to the Architect may have made the branch long ago, from an older state.
     if (job.kind === "pm.review") await repo.restart(path, company.defaultBranch);
     // What their commands leave here would end up in the PM's commit. See finishJob for afterwards.
-    if (["uiux.mockup", "infosec.check"].includes(job.kind) && !job.promptedSession) await repo.discardChanges(path);
+    if (["uiux.mockup", "qa.reproduce", "infosec.check"].includes(job.kind) && !job.promptedSession) await repo.discardChanges(path);
     const layOut = async (cwd: string) => {
       if (!job.promptedSession) await layOutPictures(this.home, cwd, this.mockupFor(job)?.pictures ?? []);
     };
