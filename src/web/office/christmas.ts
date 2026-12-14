@@ -4,7 +4,8 @@ import { decorations } from "./art/christmas.ts";
 import { blank, drawn, type Look, type Outfit, type Picture } from "./art/art.ts";
 import { shade } from "./colour.ts";
 import type { Layout } from "./layout.ts";
-import { cut, type Drawing } from "./props.ts";
+import { UNIFORM } from "./looks.ts";
+import { cut, worn, type Drawing } from "./props.ts";
 
 type Pen = CanvasRenderingContext2D;
 export type Decoration = keyof typeof decorations;
@@ -12,11 +13,11 @@ export type Decoration = keyof typeof decorations;
 export const decoration = (name: Decoration): Drawing => cut(decorations[name]);
 export const isDecoration = (art: string): art is Decoration => art in decorations;
 
-/** Something to wear, without a line around it: whoever wears it has one. */
+/** Something to wear, maybe in another colour. */
 const garment = (name: Decoration, dye?: string): Drawing => {
   const { palette, frames } = decorations[name] as { palette: Record<string, string>; frames: string[][] };
   const colours: Record<string, string> = dye ? { "#ff0001": dye, "#a00001": shade(dye, -2) } : {};
-  return { w: frames[0]![0]!.length, h: frames[0]!.length, frames, foot: { x: 0, w: 0 }, palette: Object.fromEntries(Object.entries(palette).map(([key, colour]) => [key, colours[colour] ?? colour])) };
+  return worn({ frames, palette: Object.fromEntries(Object.entries(palette).map(([key, colour]) => [key, colours[colour] ?? colour])) });
 };
 
 const santa = garment("santa"), elf = garment("elf");
@@ -31,6 +32,7 @@ const OUTFITS: Record<Role, Outfit> = {
   infosec: { name: "green scarf", scarf: garment("scarf", "#3f8f45") },
   uiux: { name: "santa and blue scarf", hat: santa, scarf: garment("scarf", "#3f74b8") },
   muse: { name: "nightcap and pink scarf", hat: nightcap, scarf: garment("scarf", "#e58fc0") },
+  janitor: { name: "blue santa", hat: { ...santa, palette: { ...santa.palette, a: "#86acdd", b: "#4f7ab8", c: "#365a8f" } }, overalls: UNIFORM.overalls, scarf: garment("scarf", "#d8402f") },
 };
 
 const festive = new WeakMap<Look, Look>();

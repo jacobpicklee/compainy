@@ -10,6 +10,10 @@ test("people keep the look they have", () => {
   ]);
 });
 
+test("only the Janitor wears a uniform", () => {
+  expect([lookOf({ role: "janitor", spriteSeed: 9 }), lookOf({ role: "qa", spriteSeed: 9 })].map(({ wears }) => wears?.name)).toEqual(["cap and overalls", undefined]);
+});
+
 test("Muse's hair is nobody else's", () => {
   expect(lookOf({ role: "muse", spriteSeed: 8 }).paint.H).toBe("#e58fc0");
 });

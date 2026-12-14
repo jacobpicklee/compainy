@@ -13,8 +13,8 @@ import { BIG_ACCEPTANCE, BIG_DESIGN, BIG_NAME, BIG_PATCH, BIG_PATH, BIG_REPORT, 
 import type { OfficeTheme } from "../../shared/theme.ts";
 import { OPTIONAL_ROLES } from "../../shared/types.ts";
 import type {
-  Activity, Agent, Card, CardDiff, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
-  CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Idea, Message, PassRequest, RequestChangesRequest, Role,
+  Activity, Agent, Card, CardDiff, Cleaning, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
+  CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Idea, Leftover, Message, PassRequest, RequestChangesRequest, Role,
   SendMessageRequest, ServerMessage, Settings, StaffRequest, Task, TellRequest, Turn, UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
 
@@ -71,6 +71,7 @@ const TEAM: [Role, string, string, string, Agent["effort"]][] = [
   ["infosec", "Bram", "Trusts nobody, politely", "claude-opus-5-5", "medium"],
   ["uiux", "Linnea", "Moves everything two pixels", "claude-opus-5-5", "medium"],
   ["muse", "Isolde", "Always somewhere else, then back with something", "claude-opus-5-5", "medium"],
+  ["janitor", "Osric", "Hums while sweeping", "claude-haiku-5-5", "low"],
 ];
 
 function addCompany(name: string, repoPath: string, defaultBranch = "main"): Company {
@@ -168,6 +169,14 @@ function say(card: Card, message: Pick<Message, "from" | "to" | "kind" | "body">
   return full;
 }
 
+/** Something that isn't about a card. */
+function tell(companyId: string, fields: Pick<Message, "from" | "to" | "kind" | "body"> & Partial<Message>): Message {
+  const message: Message = { id: crypto.randomUUID(), companyId, cardId: null, taskId: null, bubble: null, replyTo: null, answeredAt: null, createdAt: Date.now(), ...fields };
+  messages.set(message.id, message);
+  emit(companyId, { type: "message.updated", message }, message.createdAt);
+  return message;
+}
+
 function act(agent: Agent, state: Activity["state"], detail: string | null = null, card: Card | null = null, task: Task | null = null) {
   const works = (s: Activity["state"]) => s !== "idle" && s !== "waiting";
   if (works(state) !== works(agent.activity.state)) works(state) ? startTurn(agent, card, task) : endTurn(agent);
@@ -192,6 +201,7 @@ function addTurn(agent: Agent, card: Card | null, task: Task | null, job: string
 const usage = (estimatedUsd: number) => ({ inputTokens: 4_000, outputTokens: 9_000, cacheReadTokens: 310_000, cacheWriteTokens: 42_000, estimatedUsd });
 
 function startTurn(agent: Agent, card: Card | null, task: Task | null) {
+  if (agent.role === "janitor") return;
   const job = {
     pm: card?.column === "pm_review" ? "pm.review" : "pm.wrap_up",
     architect: card?.column === "design" ? "architect.design" : "architect.sign_off",
@@ -442,6 +452,66 @@ new file mode 100644
 +});
 `;
 
+// ---- What the Janitor finds -------------------------------------------------
+
+/** `why`: it has to stay although it's on the list. */
+const leftovers = new Map<string, (Leftover & { why?: string })[]>();
+const cleanings = new Map<string, Cleaning["last"]>();
+
+function addLeftovers(company: Company) {
+  const left = (path: string, gb: number, days: number, why?: string) => ({ path, bytes: gb * 1e9, changedAt: minutesAgo(days * 1440 + 30), why });
+  company.settings.cleaning = [
+    { path: "target/debug", keep: 0, days: 0, overGb: 20 },
+    { path: "target/content/*", keep: 2, days: 7, overGb: null },
+    { path: "node_modules/.cache", keep: 0, days: 30, overGb: null },
+  ];
+  cleanings.set(company.id, { at: minutesAgo(26 * 60), bytes: 6.4e9 });
+  leftovers.set(company.id, [
+    left("target/debug", 23.6, 0),
+    left("target/content/pocket-garden-sample-with-a-very-long-name-2026-11-02T04-00-00-seaweed-and-lanternfish", 1.42, 42),
+    left("target/content/2026-11-20", 0.32, 24),
+    left("target/content/2026-12-12", 0.4, 2),
+    left("target/content/2026-12-13", 0.4, 1),
+    left("node_modules/.cache", 0.21, 61, "Git tracks a file in it, node_modules/.cache/keep.json, so it stays."),
+    left("tools/old-exporter/dist/bundles", 3.1, 88),
+  ]);
+}
+
+function cleaningOf(company: Company): Cleaning {
+  const all = leftovers.get(company.id) ?? [];
+  const [going, staying] = [new Set<Leftover>(), [] as Cleaning["staying"]];
+  const listed = new Set<Leftover>();
+  for (const { path, keep, days, overGb } of company.settings.cleaning ?? []) {
+    const matching = all.filter((item) => new Bun.Glob(path).match(item.path)).sort((a, b) => b.changedAt - a.changedAt);
+    matching.forEach((item) => listed.add(item));
+    if (overGb !== null && all.reduce((sum, { bytes }) => sum + bytes, 0) < overGb * 1e9) continue;
+    for (const item of matching.slice(keep)) if (item.changedAt <= minutesAgo(days * 1440)) item.why ? staying.push({ ...item, why: item.why }) : going.add(item);
+  }
+  const busy = of(cards, company).find(({ column }) => column === "in_progress" || column === "qa");
+  return {
+    going: [...going], staying, found: all.filter((item) => !listed.has(item)),
+    blocked: busy ? `Card ${busy.number} is in progress, so cleaning has to wait.` : null, last: cleanings.get(company.id) ?? null,
+  };
+}
+
+async function playJanitor(company: Company): Promise<Cleaning> {
+  const janitor = team(company.id, "janitor") as Agent | undefined;
+  if (!janitor) throw new Refused("Nobody is hired to clean. Hire a Janitor first.", 409);
+  const { going, blocked } = cleaningOf(company);
+  if (blocked) throw new Refused(blocked, 409);
+  act(janitor, "running", "Throwing away old builds");
+  await Bun.sleep(5000 / speed);
+  leftovers.set(company.id, leftovers.get(company.id)?.filter(({ path }) => !going.some((item) => item.path === path)) ?? []);
+  const bytes = going.reduce((sum, item) => sum + item.bytes, 0);
+  cleanings.set(company.id, { at: Date.now(), bytes });
+  act(janitor, "idle");
+  if (going.length) {
+    const body = `I threw away ${(bytes / 1e9).toFixed(1)} GB:\n\n${going.map(({ path }) => `- \`${path}\``).join("\n")}`;
+    tell(company.id, { from: janitor.id, to: "user", kind: "report", body, bubble: `All swept! ${(bytes / 1e9).toFixed(1)} GB lighter.` });
+  }
+  return cleaningOf(company);
+}
+
 // ---- Start state -----------------------------------------------------------
 
 if (process.env.MOCK !== "empty") {
@@ -465,6 +535,8 @@ if (process.env.MOCK !== "empty") {
   addIdea(garden.id, "Badges for watering on time", "A small leaf for every week without a dry plant.", 73, { status: "passed" });
   addIdea(garden.id, "Warn before a frost", "Say the evening before which plants should come inside.\n\n- The app already knows which ones are on the balcony.\n- It would be the first reason to open it in winter.", 26);
   addIdea(garden.id, "A plant of the day", "Open with one plant that needs you today, instead of the whole list. Most days that's **all you need to see**, and the list is one tap away.", 2);
+  addLeftovers(garden);
+  tell(garden.id, { from: team(garden.id, "janitor").id, to: "user", kind: "report", createdAt: minutesAgo(26 * 60), bubble: "All swept! 6.4 GB lighter.", body: "I threw away 6.4 GB:\n\n- `target/debug`\n- `target/content/2026-10-19`\n\nI also found `tools/old-exporter/dist/bundles`, 3.1 GB. It isn't on your list, so I left it alone." });
   const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
   for (const role of OPTIONAL_ROLES) agents.delete(team(tools.id, role).id);
   addIdea(tools.id, "A dark terminal theme", "Half of the people who use it have a dark terminal, and the grey is hard to read there.", 400);
@@ -477,6 +549,7 @@ function addBigCompany() {
   const company = addCompany(BIG_NAME, BIG_PATH, "develop");
   decorate(company, { decorating: null, theme: greenhouse });
   company.settings.copyPaths = ["target"];
+  addLeftovers(company);
   const [pm, architect, senior, junior, qa, reviewer, infosec, uiux, muse] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent];
   letGo(muse);
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
@@ -564,6 +637,8 @@ async function api(request: Request, url: URL): Promise<unknown> {
     case "PATCH companies/:id": {
       const company = find(companies, id, "company");
       const { settings, ...rest } = await body<UpdateCompanyRequest>();
+      const bad = settings?.cleaning?.find(({ path }) => /^[/~]|\.\.|^src/.test(path));
+      if (bad) throw new Refused(/^src/.test(bad.path) ? `Git doesn't ignore ${bad.path}, so it can't be on the list.` : `${bad.path} isn't inside the project folder.`);
       if (rest.defaultBranch && of(cards, company).some((c) => !["inbox", "done", "cancelled"].includes(c.column)))
         throw new Refused(`Cards are in progress, so the branch has to stay ${company.defaultBranch} for now. Finish or cancel them first. Nothing was changed.`, 409);
       Object.assign(company, rest, { settings: { ...company.settings, ...settings } });
@@ -578,21 +653,20 @@ async function api(request: Request, url: URL): Promise<unknown> {
       void playDesigner(company, (await body<DecorateRequest>()).wish);
       return company;
     }
+    case "GET companies/:id/cleaning":
+      await Bun.sleep(600 / speed);
+      return cleaningOf(find(companies, id, "company"));
+    case "POST companies/:id/cleaning":
+      return playJanitor(find(companies, id, "company"));
     case "POST companies/:id/messages": {
       const company = find(companies, id, "company");
       const { body: text, to } = await body<TellRequest>();
       const agent = to ? find(agents, to, "agent") : team(company.id, "pm");
-      const put = (fields: Pick<Message, "from" | "to" | "kind" | "body"> & Partial<Message>): Message => {
-        const message: Message = { id: crypto.randomUUID(), companyId: company.id, cardId: null, taskId: null, bubble: null, replyTo: null, answeredAt: null, createdAt: Date.now(), ...fields };
-        messages.set(message.id, message);
-        emit(company.id, { type: "message.updated", message });
-        return message;
-      };
-      const message = put({ from: "user", to: agent.id, kind: "chat", body: text });
+      const message = tell(company.id, { from: "user", to: agent.id, kind: "chat", body: text });
       setTimeout(() => {
-        if (agent.role === "muse") return void put({ from: agent.id, to: "user", kind: "answer", replyTo: message.id, body: "Oh, I like that. What if it did this by itself, the first time somebody needs it? I'll sleep on it and pin something up tomorrow.", bubble: "Hmm… what if it could fly?" });
+        if (agent.role === "muse") return void tell(company.id, { from: agent.id, to: "user", kind: "answer", replyTo: message.id, body: "Oh, I like that. What if it did this by itself, the first time somebody needs it? I'll sleep on it and pin something up tomorrow.", bubble: "Hmm… what if it could fly?" });
         const card = addCard(company.id, message.body.slice(0, 60), message.body);
-        put({ from: agent.id, to: "user", kind: "answer", replyTo: message.id, body: `That's card ${card.number} now. I'll get to it next.`, bubble: "Straight onto the board!" });
+        tell(company.id, { from: agent.id, to: "user", kind: "answer", replyTo: message.id, body: `That's card ${card.number} now. I'll get to it next.`, bubble: "Straight onto the board!" });
         void runInbox(company.id);
       }, 3000 / speed);
       return message;

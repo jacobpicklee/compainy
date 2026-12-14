@@ -113,6 +113,7 @@ export function AgentForm({ agent }: { agent: Agent }) {
   const { live } = useApp();
   const form = useEdits({ name: agent.name, model: agent.model, effort: agent.effort });
   const { values, set } = form;
+  const usesClaude = agent.role !== "janitor";
   return (
     <form
       className="fields"
@@ -120,7 +121,7 @@ export function AgentForm({ agent }: { agent: Agent }) {
       onSubmit={(event) => {
         event.preventDefault();
         void form.save(async () => {
-          const updated = await api.updateAgent(agent.id, { ...values, name: values.name.trim() });
+          const updated = await api.updateAgent(agent.id, { ...(usesClaude && values), name: values.name.trim() });
           live.put({ type: "agent.updated", agent: updated });
         });
       }}
@@ -134,19 +135,23 @@ export function AgentForm({ agent }: { agent: Agent }) {
       </div>
       <div className="agent-fields">
         <label>Name<input value={values.name} required maxLength={40} autoComplete="off" onChange={(event) => set({ name: event.target.value })} /></label>
-        <label>
-          Model
-          <select value={values.model} onChange={(event) => set({ model: event.target.value })}>
-            {MODELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            {!MODELS.some(([id]) => id === agent.model) && <option value={agent.model}>{agent.model}</option>}
-          </select>
-        </label>
-        <label>
-          Effort
-          <select value={values.effort} onChange={(event) => set({ effort: event.target.value as Effort })}>
-            {EFFORTS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        </label>
+        {usesClaude && (
+          <>
+            <label>
+              Model
+              <select value={values.model} onChange={(event) => set({ model: event.target.value })}>
+                {MODELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                {!MODELS.some(([id]) => id === agent.model) && <option value={agent.model}>{agent.model}</option>}
+              </select>
+            </label>
+            <label>
+              Effort
+              <select value={values.effort} onChange={(event) => set({ effort: event.target.value as Effort })}>
+                {EFFORTS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+          </>
+        )}
       </div>
       <SaveRow form={form} />
     </form>

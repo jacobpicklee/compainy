@@ -16,6 +16,7 @@ export const ROLE_NAMES: Record<Role, string> = {
   infosec: "InfoSec Officer",
   uiux: "UI/UX Engineer",
   muse: "Muse",
+  janitor: "Janitor",
 };
 
 /** Cuts long material and says so, so an agent knows to look for the rest. */
@@ -44,6 +45,7 @@ Read the project's docs to understand what it is for, its theme and who uses it,
 - is worth noticing: mix things that people would miss if they were gone with things that would surprise them.
 
 Learn from what the owner passed on and what they made into cards. Say in two to five sentences what it is, why it fits, and what someone would see. No code, and no chores like refactoring, tests or security, because others look after those. One good idea is better than ${MAX_IDEAS} fair ones.`,
+  janitor: "",
 };
 
 const ACCESS: Record<Access, string> = {

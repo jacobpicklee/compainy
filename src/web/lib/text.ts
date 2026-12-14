@@ -10,6 +10,7 @@ export const ROLE_NAMES: Record<Role, string> = {
   infosec: "InfoSec",
   uiux: "UI/UX Engineer",
   muse: "Muse",
+  janitor: "Janitor",
 };
 const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
 export const byRole = (a: Agent, b: Agent) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role);
@@ -30,6 +31,13 @@ export function duration(ms: number): string {
   if (seconds < 60) return `${seconds} s`;
   const minutes = Math.round(seconds / 60);
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** As the Finder counts: 1 GB is a thousand MB. */
+export function size(bytes: number): string {
+  const mb = bytes / 1e6;
+  if (mb >= 999.5) return `${(mb / 1000).toFixed(1).replace(".0", "")} GB`;
+  return mb < 1 ? "less than 1 MB" : `${Math.round(mb)} MB`;
 }
 
 const JOBS: Record<string, string> = {

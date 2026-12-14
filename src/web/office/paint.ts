@@ -3,7 +3,8 @@
 import type { OfficeTheme } from "../../shared/theme.ts";
 import type { ActivityState, Role } from "../../shared/types.ts";
 import { blank, drawn, framesOf, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
-import { furniture } from "./art/muse.ts";
+import { closet } from "./art/janitor.ts";
+import { furniture as forMuse } from "./art/muse.ts";
 import { decoration, deskLights, dressed, isDecoration, petHat, snowOn, TWINKLE_MS, TWINKLES, wallDecorations } from "./christmas.ts";
 import { mix, shade } from "./colour.ts";
 import type { Box, Layout, Spot } from "./layout.ts";
@@ -15,6 +16,7 @@ import { drawFloor, drawRug, drawWall } from "./surfaces.ts";
 import { isWorking, type Person, type World } from "./world.ts";
 
 type Pen = CanvasRenderingContext2D;
+const furniture = { ...forMuse, closet };
 
 /** What the room shows besides the people in it. */
 export interface RoomView {
@@ -105,6 +107,29 @@ export function laptop(pen: Pen, x: number, y: number, colour: string) {
     pen.fillStyle = fill;
     pen.fillRect(x + dx, y + dy, w, h);
   }
+}
+
+/** How far the broom is to the side, as the Janitor sweeps. */
+const SWEEP = [0, -5, -10, -5];
+/** Stands at `x`, `y`, next to whoever holds it. */
+export function broom(pen: Pen, x: number, y: number, moment = 0) {
+  const aside = SWEEP[moment % SWEEP.length]!;
+  const stick = (from: number, w: number, colour: string) => {
+    pen.fillStyle = colour;
+    for (let i = 0; i < 28; i++) pen.fillRect(x + from + Math.round((aside * i) / 28), y - 35 + i, w, 1);
+  };
+  stick(-2, 4, DARK);
+  stick(-1, 2, "#c99660");
+  stick(-1, 1, "#e3b982");
+  for (const [dx, dy, w, h, fill] of [
+    [-1, -36, 2, 1, DARK], [-4, -8, 8, 8, DARK], [-5, -5, 10, 5, DARK], [-3, -7, 6, 2, "#b5402f"], [-3, -5, 6, 4, "#e0b04a"], [-4, -3, 8, 2, "#e0b04a"], [-2, -4, 1, 3, "#a8782c"], [1, -4, 1, 3, "#a8782c"],
+  ] as const) {
+    pen.fillStyle = fill;
+    pen.fillRect(x + (dy === -36 ? 0 : aside) + dx, y + dy, w, h);
+  }
+  // Dust, where it has just been.
+  pen.fillStyle = "#e8dcc4b0";
+  if (moment % SWEEP.length > 1) for (const [dx, dy] of [[-9, -2], [-11, -5], [-7, -6]] as const) pen.fillRect(x + aside + dx, y + dy, 2, 2);
 }
 
 // ---- What stays the same ---------------------------------------------------
@@ -319,13 +344,14 @@ export class RoomPainter {
       });
     }
 
+    const hasJanitor = world.people.some(({ role }) => role === "janitor");
     for (const { art, x, y, w, z, use } of layout.things) {
       if (use === "ideas" && !view.ideas) continue;
       const drawing = isDecoration(art) ? decoration(art) : art in furniture ? cut(furniture[art as keyof typeof furniture]) : null;
       if (drawing) {
         add(z, () => {
           shadow(pen, x + drawing.foot.x + drawing.foot.w / 2, z, Math.max(8, drawing.foot.w));
-          stamp(drawn(drawing, beat(TWINKLE_MS)), x, y, use);
+          stamp(drawn(drawing, art === "closet" ? Number(hasJanitor) : beat(TWINKLE_MS)), x, y, use);
           if (use === "ideas") pinIdeas(pen, x, y, view.ideas!);
         });
         if (art === "tree" && view.lights) lights.push({ x: x + w / 2, y: y + 34, r: 30, colour: "#ffcf7a" });
@@ -356,6 +382,10 @@ export class RoomPainter {
       add(z + 1, () => laptop(pen, at.x, at.y, glow));
       lights.push({ x: at.x, y: at.y - 14, r: 26, colour: glow });
     }
+    // The Janitor's broom waits where they left it.
+    const { seat } = layout.closet;
+    const janitor = sitting("janitor", seat);
+    if (hasJanitor) add(seat.z + 1, () => broom(pen, seat.at.x + 11, seat.at.y, janitor?.state === "running" ? beat(220) : 0));
     // The owner's.
     const { owner } = layout;
     this.desk({ ...owner, facing: "north" }, "#58b88a", 0, view.lights, { pen, add, lights, beat, stamp, view }, "computer");

@@ -3,7 +3,7 @@ import type { Role } from "../../shared/types.ts";
 import { arrange } from "./layout.ts";
 import { World } from "./world.ts";
 
-const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa", "reviewer", "infosec", "uiux", "muse"];
+const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa", "reviewer", "infosec", "uiux", "muse", "janitor"];
 const SIZES = { wide: arrange(480, 300), tall: arrange(250, 520) };
 let now: number;
 let world: World;
@@ -25,12 +25,12 @@ beforeEach(() => open());
 describe.each(Object.entries(SIZES))("in the %s office", (_, layout) => {
   beforeEach(() => open(layout));
 
-  test("people with work sit at their own desk, InfoSec stands by the lift, and Muse sits on the beanbag", () => {
+  test("people with work sit at their own desk, InfoSec stands by the lift, Muse sits on the beanbag, and the Janitor stands by the closet", () => {
     for (const role of ROLES) world.set(role, "typing");
     pass(1);
     expect(world.people.map(({ spot, pose }) => [spot.id, pose])).toEqual([
       ["pm-seat", "typing"], ["architect-seat", "typing"], ["senior_dev-seat", "typing_back"], ["junior_dev-seat", "typing_back"], ["qa-seat", "typing"],
-      ["reviewer-seat", "typing"], ["post", "standing"], ["uiux-seat", "typing"], ["muse-seat", "typing"],
+      ["reviewer-seat", "typing"], ["post", "standing"], ["uiux-seat", "typing"], ["muse-seat", "typing"], ["closet", "standing"],
     ]);
   });
 
@@ -41,7 +41,7 @@ describe.each(Object.entries(SIZES))("in the %s office", (_, layout) => {
       expect([where(role), isThere(role)]).toEqual(["owner-1", true]);
       world.set(role, "typing", false);
       pass(20);
-      expect([where(role), isThere(role)]).toEqual([role === "infosec" ? "post" : `${role}-seat`, true]);
+      expect([where(role), isThere(role)]).toEqual([role === "infosec" ? "post" : role === "janitor" ? "closet" : `${role}-seat`, true]);
     }
   });
 });

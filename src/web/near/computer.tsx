@@ -45,6 +45,15 @@ const WORK: Record<OptionalRole, string> = {
   infosec: "Checks every finished card for security problems. This adds some time and usage to each card.",
   uiux: "Shows you a mock-up of new screens, then builds them. They only work on cards that change what people see.",
   muse: "Looks at your project every morning and suggests up to three ideas. Only you can make one a card. This uses about one short turn a day.",
+  janitor: "Throws away old builds every night, when no card is in progress. Only what's on your list. This uses no Claude at all.",
+};
+/** What happens to their work when they leave. */
+const LEFT: Record<OptionalRole, string> = {
+  reviewer: "any check they haven't finished is skipped.",
+  infosec: "any check they haven't finished is skipped.",
+  uiux: "any mock-up they haven't finished is skipped.",
+  muse: "their ideas stay on the board.",
+  janitor: "nothing is thrown away any more. Your list stays.",
 };
 
 /** Somebody the company can do without. `agent` is who does it now. */
@@ -55,7 +64,7 @@ function Staff({ role, company, agent }: { role: OptionalRole; company: Company;
     <section className="fields" aria-labelledby={`staff-${role}`}>
       <h3 id={`staff-${role}`}>{agent ? `${agent.name}'s job` : ROLE_NAMES[role]}</h3>
       <p>{WORK[role]}</p>
-      {agent && <p className="help" id={`let-go-${role}`}>{role === "muse" ? "If you let them go, their ideas stay on the board." : `If you let them go, any ${role === "uiux" ? "mock-up" : "check"} they haven't finished is skipped.`}</p>}
+      {agent && <p className="help" id={`let-go-${role}`}>If you let them go, {LEFT[role]}</p>}
       <Problem text={error} />
       <div className="buttons">
         <button
