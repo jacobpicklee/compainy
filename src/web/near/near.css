@@ -127,6 +127,19 @@
 .qr { display: block; width: min(100%, 260px); }
 .link-text { overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
 
+/* Pictures from the team. Each knows its size, so nothing moves when it arrives. */
+.pictures { display: flex; flex-wrap: wrap; align-items: start; gap: 16px; }
+.pictures li { width: min(100%, var(--w) * 1px, 240px * var(--w) / var(--h)); }
+.frame { display: grid; width: 100%; aspect-ratio: var(--w) / var(--h); margin-bottom: 6px; padding: 0; border: 0; background: var(--sunk); box-shadow: 0 0 0 2px var(--line); }
+button.frame { cursor: zoom-in; }
+.frame img { width: 100%; height: 100%; }
+.frame p { margin: auto; padding: 8px; text-align: center; }
+/* In full detail, but never smaller than fits the window, or larger than fills it. */
+.large { width: 100%; max-width: none; height: 100%; max-height: none; padding: 0; border: 0; background: #0b0c16f2; overflow: auto; cursor: zoom-out; }
+.large[open] { display: grid; }
+.large button { margin: auto; padding: 0; border: 0; background: none; cursor: inherit; outline-offset: -3px; }
+.large img { display: block; width: clamp(min(100vw, 100dvh * var(--w) / var(--h)), var(--w) * 1px, max(100vw, 100dvh * var(--w) / var(--h))); }
+
 .limits { display: grid; gap: 14px; }
 .limits li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
 .meter { grid-column: 1 / -1; height: 20px; padding: 2px; border: 2px solid currentColor; }

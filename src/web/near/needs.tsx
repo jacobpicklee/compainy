@@ -6,32 +6,38 @@ import { Link, urls } from "../lib/router.tsx";
 import { isHeld, visitorFor } from "../lib/room.ts";
 import type { CompanyState } from "../lib/state.ts";
 import { Problem, Prose, sendOnEnter, useAction, useDraft } from "../ui.tsx";
+import { Pictures } from "./pictures.tsx";
 
 /** A question to answer, or something that went wrong. Approving has its own stamps. */
 export function Needs({ card, state, done }: { card: Card; state: CompanyState; done?: () => void }) {
   const { text, messageId, reason } = card.needsYou!;
-  if (messageId) return <><Prose text={state.messages[messageId]?.body ?? text} /><Answer key={messageId} card={card} messageId={messageId} state={state} done={done} /></>;
+  if (messageId) {
+    const { body = text, pictures = [] } = state.messages[messageId] ?? {};
+    return <><Prose text={body} /><Pictures pictures={pictures} /><Answer key={messageId} card={card} messageId={messageId} mockup={pictures.length > 0} state={state} done={done} /></>;
+  }
   if (reason === "approval") return <p>{text}</p>;
   if (isHeld(card)) return <><p>{text}</p><div className="buttons"><Link to={urls.companySettings(card.companyId)} className="plain">Open your computer</Link></div></>;
   return <><p>{text}</p><Retry card={card} done={done} /></>;
 }
 
-function Answer({ card, messageId, state, done }: { card: Card; messageId: string; state: CompanyState; done?: () => void }) {
+function Answer({ card, messageId, mockup, state, done }: { card: Card; messageId: string; /** They can just agree. */ mockup: boolean; state: CompanyState; done?: () => void }) {
   const { live } = useApp();
   const [text, setText] = useDraft(`answer:${messageId}`);
   const { busy, error, run } = useAction();
   const to = visitorFor(card, state);
+  const answer = (body: string) =>
+    run(async () => {
+      if (!to) return;
+      live.put({ type: "message.updated", message: await api.sendMessage(card.id, { to: to.id, body, replyTo: messageId }) });
+      setText("");
+      done?.();
+    });
   return (
     <form
       className="fields"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!to) return;
-        void run(async () => {
-          live.put({ type: "message.updated", message: await api.sendMessage(card.id, { to: to.id, body: text.trim(), replyTo: messageId }) });
-          setText("");
-          done?.();
-        });
+        void answer(text.trim());
       }}
     >
       <label>
@@ -39,7 +45,10 @@ function Answer({ card, messageId, state, done }: { card: Card; messageId: strin
         <textarea value={text} rows={3} required onChange={(event) => setText(event.target.value)} onKeyDown={sendOnEnter} />
       </label>
       <Problem text={error} />
-      <div className="buttons"><button className="ink" disabled={busy || !text.trim()}>{busy ? "Sending…" : "Answer"}</button></div>
+      <div className="buttons">
+        {mockup && <button type="button" className="ink" disabled={busy} onClick={() => answer("Looks good.")}>Looks good</button>}
+        <button className={mockup ? "plain" : "ink"} disabled={busy || !text.trim()}>{busy ? "Sending…" : "Answer"}</button>
+      </div>
     </form>
   );
 }

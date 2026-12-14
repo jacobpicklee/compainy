@@ -101,7 +101,7 @@ export const spotsOf = ({ desks, post, owner, whiteboard, breaks }: Pick<Layout,
 ];
 
 const SIZES = {
-  pantry: [128, 40], pantry_small: [80, 32], water_cooler: [16, 36], bookshelf: [32, 48], whiteboard: [56, 44], filing_cabinet: [16, 24],
+  pantry: [128, 40], pantry_small: [80, 32], water_cooler: [16, 36], bookshelf: [32, 48], whiteboard: [56, 44],
   meeting_sofa: [80, 28], meeting_sofa_north: [80, 28], meeting_table: [44, 20], plant: [24, 28], plant_tall: [24, 40], plant_flower: [24, 24],
   tree: [39, 64], presents: [37, 19], cane: [13, 30], fish_tank: [56, 44], coat_rack: [20, 48], printer: [28, 32], vending_machine: [28, 52], floor_lamp: [16, 48],
 } as const;
@@ -258,11 +258,13 @@ function wide(w: number, h: number, style: Style): Layout {
     reviewer: desk("reviewer", column(3), back, "south"),
     senior_dev: desk("senior_dev", inFront(0), front, "north"),
     junior_dev: desk("junior_dev", inFront(1), front, "north"),
+    // In the corner, so visitors come from the other side.
+    uiux: { ...desk("uiux", 2, h - 40, "south"), visit: stand("uiux-visit", 74, h - 22) },
   };
   const yours = owner(Math.min(inFront(2) - 12, w - 100), front + 10);
   rugs.push({ x: yours.x - 46, y: yours.y + 20, w: 112, h: Math.min(48, h - yours.y - 22) });
-  const fillers: Filler[] = [["plant_flower", 2, floor + 42, 8], ["filing_cabinet", 8, h - 14, 8], ["printer", 28, h - 12, 10]];
-  if (!style.christmas) fillers.push(["plant_tall", 60, h - 12, 8]);
+  const fillers: Filler[] = [["plant_flower", 2, floor + 42, 8]];
+  if (!style.christmas) fillers.push(["printer", 92, h - 12, 10]);
   if (column(3) + 58 < w - 28) fillers.push(["plant_tall", w - 28, floor + 52, 8]);
   if (pitch > 130) fillers.push(["fish_tank", column(1) + 72, back + 34, 14]);
 
@@ -298,6 +300,7 @@ function tall(w: number, h: number, style: Style): Layout {
   put("bookshelf", 88, floor + 10, 12, "shelf");
 
   const first = Math.round(floor + 46 + spare * 0.15), second = Math.round(first + 66 + spare * 0.2), third = Math.round(second + 88 + spare * 0.25);
+  const fourth = Math.round(third + 58 + spare * 0.15);
   const desks: Layout["desks"] = {
     pm: desk("pm", column(0), first, "south"),
     architect: desk("architect", column(1), first, "south"),
@@ -305,8 +308,9 @@ function tall(w: number, h: number, style: Style): Layout {
     junior_dev: desk("junior_dev", column(1), second, "north"),
     qa: desk("qa", column(0) - 6, third, "south"),
     reviewer: desk("reviewer", column(1), third, "south"),
+    uiux: desk("uiux", column(0) - 6, fourth, "south"),
   };
-  const couches = lounge(it, w - 94, Math.round(third + 58 + spare * 0.15), false);
+  const couches = lounge(it, w - 94, fourth, false);
   const yours = owner(Math.round(w / 2) - 22, h - 60);
   rugs.push({ x: yours.x - 48, y: yours.y + 20, w: 114, h: 38 });
   put("whiteboard", w - 58, h - 10, 10, "whiteboard");

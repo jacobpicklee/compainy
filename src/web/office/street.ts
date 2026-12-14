@@ -182,13 +182,15 @@ export class StreetPainter {
     }
     pen.drawImage(this.walls.get(storey.id)!, box.x, top);
     const { woodPaint } = styleOf(storey.theme);
+    const own = box.w / windowsOf(storey);
     storey.people.forEach((person, i) => {
       const x = middleOf(box, i, storey);
       const works = isWorking(person.state);
       const glow = works ? SCREEN[person.state] : undefined;
       pen.save();
       pen.beginPath();
-      pen.rect(box.x, top, box.w, height);
+      // Nobody's desk reaches into the next window.
+      pen.rect(x - own / 2, top, own, height);
       pen.clip();
       const standing = person.asking || (works && person.role === "infosec");
       const atDesk = works || person.state === "waiting";

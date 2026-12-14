@@ -5,6 +5,7 @@ import { api } from "../lib/api.ts";
 import type { CompanyState } from "../lib/state.ts";
 import { ROLE_NAMES } from "../lib/text.ts";
 import { Ago, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
+import { Pictures } from "./pictures.tsx";
 
 const LATEST = 6;
 
@@ -41,6 +42,7 @@ export function MessageItem({ message, state }: { message: Message; state: Compa
       </p>
       <div className={long && !all ? "clamp" : undefined}><Prose text={message.body} /></div>
       {long && <button type="button" className="quiet" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : "Show all of it"}</button>}
+      <Pictures pictures={message.pictures} />
       {message.kind === "question" && message.answeredAt === null && <p className="help">No answer yet</p>}
     </li>
   );
