@@ -3,6 +3,7 @@
 import type { OfficeTheme } from "../../shared/theme.ts";
 import type { ActivityState, Role } from "../../shared/types.ts";
 import { blank, drawn, framesOf, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
+import { flipchart } from "./art/coach.ts";
 import { closet } from "./art/janitor.ts";
 import { furniture as forMuse } from "./art/muse.ts";
 import { decoration, deskLights, dressed, isDecoration, petHat, snowOn, TWINKLE_MS, TWINKLES, wallDecorations } from "./christmas.ts";
@@ -16,7 +17,9 @@ import { drawFloor, drawRug, drawWall } from "./surfaces.ts";
 import { isWorking, type Person, type World } from "./world.ts";
 
 type Pen = CanvasRenderingContext2D;
-const furniture = { ...forMuse, closet };
+const furniture = { ...forMuse, closet, flipchart };
+/** Whose furniture looks different once they work here. */
+const OWNERS: Record<string, Role> = { closet: "janitor", flipchart: "coach" };
 
 /** What the room shows besides the people in it. */
 export interface RoomView {
@@ -344,14 +347,14 @@ export class RoomPainter {
       });
     }
 
-    const hasJanitor = world.people.some(({ role }) => role === "janitor");
+    const isHere = (wanted: Role) => world.people.some(({ role }) => role === wanted);
     for (const { art, x, y, w, z, use } of layout.things) {
       if (use === "ideas" && !view.ideas) continue;
       const drawing = isDecoration(art) ? decoration(art) : art in furniture ? cut(furniture[art as keyof typeof furniture]) : null;
       if (drawing) {
         add(z, () => {
           shadow(pen, x + drawing.foot.x + drawing.foot.w / 2, z, Math.max(8, drawing.foot.w));
-          stamp(drawn(drawing, art === "closet" ? Number(hasJanitor) : beat(TWINKLE_MS)), x, y, use);
+          stamp(drawn(drawing, art in OWNERS ? Number(isHere(OWNERS[art]!)) : beat(TWINKLE_MS)), x, y, use);
           if (use === "ideas") pinIdeas(pen, x, y, view.ideas!);
         });
         if (art === "tree" && view.lights) lights.push({ x: x + w / 2, y: y + 34, r: 30, colour: "#ffcf7a" });
@@ -385,7 +388,7 @@ export class RoomPainter {
     // The Janitor's broom waits where they left it.
     const { seat } = layout.closet;
     const janitor = sitting("janitor", seat);
-    if (hasJanitor) add(seat.z + 1, () => broom(pen, seat.at.x + 11, seat.at.y, janitor?.state === "running" ? beat(220) : 0));
+    if (isHere("janitor")) add(seat.z + 1, () => broom(pen, seat.at.x + 11, seat.at.y, janitor?.state === "running" ? beat(220) : 0));
     // The owner's.
     const { owner } = layout;
     this.desk({ ...owner, facing: "north" }, "#58b88a", 0, view.lights, { pen, add, lights, beat, stamp, view }, "computer");

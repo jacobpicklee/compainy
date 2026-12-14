@@ -1,5 +1,5 @@
 // Turns that aren't a job on a card: somebody talking with the owner, the designer, and what
-// happens once a day. Each has a worktree of its own, which goes when the turn is over.
+// happens once a day or a week. Each has a worktree of its own, which goes when the turn is over.
 import { join } from "node:path";
 import type { Company } from "../../shared/types.ts";
 import { messageOf } from "../errors.ts";
@@ -8,7 +8,7 @@ import { type Engine, failedTurn, type Run, type TurnRequest } from "./index.ts"
 import { cap } from "./prompts.ts";
 
 /** Their folders. After a restart nobody is in them any more. */
-export const ASIDE_FOLDERS = ["chat", "chat-muse", "decorating", "ideas"] as const;
+export const ASIDE_FOLDERS = ["chat", "chat-muse", "decorating", "ideas", "coaching"] as const;
 
 export interface Aside {
   /** Names it among what is running. */

@@ -87,7 +87,7 @@ export function roomOf(state: CompanyState, now: number): RoomState {
     })),
     // The wall has room for the usual columns, so what is being deployed hangs with what was just approved.
     notes: BOARD.map((column) => [...cardsIn(state, column), ...(column === "approval" ? cardsIn(state, "deploying") : [])].map(colourOf)),
-    ideas: team.some(({ role }) => role === "muse") || Object.keys(state.ideas).length ? openIdeas(state).map(colourOf) : null,
+    ideas: team.some(({ role }) => role === "muse" || role === "coach") || Object.keys(state.ideas).length ? openIdeas(state).map(colourOf) : null,
     papers: cardsIn(state, "approval").filter(isWaiting).length,
     paperwork: paperwork(state, now),
   };

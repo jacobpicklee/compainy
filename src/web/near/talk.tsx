@@ -8,7 +8,7 @@ import { lastWords, openIdeas, visits } from "../lib/room.ts";
 import { isOpen, shorten, type CompanyState } from "../lib/state.ts";
 import { count, DOING, ROLE_NAMES } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
-import { Ago, Problem, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
+import { Ago, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
 import { CleaningUp } from "./cleaning.tsx";
 import { MessageItem } from "./conversation.tsx";
 import { UpClose } from "./face.tsx";
@@ -61,7 +61,8 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
   const card = activity.cardId ? state.cards[activity.cardId] : undefined;
   const last = lastWords(agent.id, state.messages);
   const pm = Object.values(state.agents).find(({ role }) => role === "pm");
-  const ideas = agent.role === "muse" ? openIdeas(state).length : 0;
+  const by = agent.role === "coach" ? "coach" : undefined;
+  const ideas = agent.role === "muse" || by ? openIdeas(state).filter((idea) => idea.by === by).length : 0;
   const discusses = agent.role === "pm" || agent.role === "muse";
   return (
     <>
@@ -69,8 +70,10 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
         {activity.detail ?? DOING[activity.state]}{card && <>, for <Link to={urls.card(card.companyId, card.number)}>{card.title}</Link></>}.
         {state.company!.paused && activity.state === "idle" && " Work is paused."}
       </p>
-      {last && !discusses && <p className="last"><q>{last.bubble ?? shorten(last.body)}</q> <span className="help">To <Who id={last.to} agents={state.agents} />, <Ago at={last.createdAt} /></span></p>}
-      {ideas > 0 && <p><Link to={urls.thing(agent.companyId, "ideas")} replace>{count(ideas, "open idea")}</Link> on the board.</p>}
+      {/* The owner can't find the week in full anywhere else. */}
+      {last && by && <div className="last"><Prose text={last.body} /><p className="help"><Ago at={last.createdAt} /></p></div>}
+      {last && !discusses && !by && <p className="last"><q>{last.bubble ?? shorten(last.body)}</q> <span className="help">To <Who id={last.to} agents={state.agents} />, <Ago at={last.createdAt} /></span></p>}
+      {ideas > 0 && <p><Link to={urls.thing(agent.companyId, "ideas")} replace>{count(ideas, by ? "open suggestion" : "open idea")}</Link> on the board.</p>}
       {discusses ? (
         <Discuss agent={agent} state={state} />
       ) : agent.role === "architect" ? (

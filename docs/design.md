@@ -3,8 +3,9 @@
 A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager, an Architect, two developers and
 a QA tester turn them into merged code. If the company has them, a UI/UX Engineer takes care
-of what people see, a Code Reviewer and InfoSec check the work, Muse suggests what to do next, and
-the Janitor throws away old build leftovers. The website is a pixel-art office building where you see them at work.
+of what people see, a Code Reviewer and InfoSec check the work, Muse suggests what to do next,
+the Janitor throws away old build leftovers, and the Coach suggests how to keep mistakes from
+repeating. The website is a pixel-art office building where you see them at work.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -34,8 +35,9 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
 | Leftovers | `src/server/leftovers.ts` | Finds old build leftovers, and which of them are safe to throw away |
 | Cleaning | `src/server/engine/janitor.ts` | When the Janitor throws them away, and what the owner hears |
-| Once a day | `src/server/engine/daily.ts` | When something that happens daily is due |
-| Turns without a card | `src/server/engine/aside.ts`, `errand.ts` | Talking, the designer and Muse's ideas |
+| Once a day or a week | `src/server/engine/daily.ts` | When something that happens daily or weekly is due |
+| Looking back | `src/server/engine/coach.ts` | What the Coach reads, and when |
+| Turns without a card | `src/server/engine/aside.ts`, `errand.ts` | Talking, the designer, Muse's ideas and the Coach's week |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
@@ -61,6 +63,7 @@ vulnerabilities in `vulnerabilities/`.
 | InfoSec (optional) | Opus 5.5, high | test | `submit_security`, `ask_owner` |
 | Muse (optional) | Opus 5.5, medium | read | `suggest_ideas`, `make_card`, `pass_on_idea`, `reply` |
 | Janitor (optional) | none | none | none: they are ordinary code |
+| Coach (optional) | Opus 5.5, medium | read | `submit_coaching` |
 
 New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
@@ -71,7 +74,7 @@ that job.
 [pstack](https://github.com/cursor/plugins/tree/main/pstack), which isn't installed: it is made
 for one agent that does everything, starts helpers and commits, and here the server does that.
 
-**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer, InfoSec, Muse and the Janitor go, and hire them, at any time.
+**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer, InfoSec, Muse, the Janitor and the Coach go, and hire them, at any time.
 Companies from before these roles existed start without them. Whoever is let go is only marked
 `away`, because old cards name them, and it's the same person who comes back. They get no jobs and
 no prompt names them as a colleague. A job they haven't finished is stopped, and the card goes on
@@ -93,6 +96,21 @@ so their colleagues aren't told about them.
 - **Only the owner decides** about an idea: on the website, on Discord, or by telling Muse. It becomes
   a card with its title and text, or they pass on it. One they passed on can still become a card.
 - **Letting them go** stops their turns. Their ideas stay and can still be decided.
+
+**The Coach** reads why work was sent back, and suggests what to change in the project so that a
+mistake can't happen again (`engine/coach.ts`). Like Muse, they have no part in the cards.
+
+- **Once a week,** on Monday from 8:00 or later that week, one turn tells the owner in two or three
+  sentences how the week went, and hands in one suggestion or none. The week is skipped, at no cost,
+  if nothing was checked or handed to the owner since the last time, or if the last suggestion is
+  still open.
+- **What they read** is put together from what is stored anyway, for the cards worked on in the last 60
+  days: reviews that sent work back, all of QA's reports, what the Architect decided, InfoSec's
+  blocking findings and what the owner wanted changed, with a table that counts them. It's at most
+  about 120,000 characters, and the oldest are left out first.
+- **A suggestion is an idea** like Muse's, with `by: "coach"`. It hangs on the same board and is decided
+  in the same way. Neither of the two sees the other's. The PM sees which are open from both.
+- **Nobody talks with them.** What the owner wants to say goes to the PM.
 
 **The Janitor** throws away old build leftovers in the owner's checkout (`engine/janitor.ts`). They are
 ordinary code, so they cost nothing, nobody can write to them, and no prompt names them.
@@ -282,9 +300,12 @@ turns `company.decorating` says why, and the old theme stays.
 **Muse's daily turn** works like the designer's (`engine/errand.ts` is shared), but it waits for a
 paused company too. The second try is for the same day only, and a failure is just a line in the log.
 
+**The Coach's weekly turn** is the same, with a second try in the same week.
+
 **Once a day.** The store has the day on which something last happened, marked when it starts.
 `dailyDue` compares that with today in the Mac's time zone. So a Mac that was asleep or off at the hour
-catches up the same day, missed days aren't made up for, and changing the clock does no harm.
+catches up the same day, missed days aren't made up for, and changing the clock does no harm. `weeklyDue` does the same with the
+week's Monday.
 
 ## The office
 
@@ -321,6 +342,8 @@ companies go on working.
   channels are made private.
 - **Each idea is a post** in `muse`, with buttons to make it a card or pass on it, which asks why. Once it's
   decided, anywhere, the post loses them and says what became of it.
+- **The Coach has no channel,** because nobody talks with them. Their weekly words and their
+  suggestion, with the same buttons, are posted in `pm` under their own name.
 - **Pictures** are attached to the post they belong to, at most 10 in one: a mock-up, which has a
   button that answers "Looks good.", and the finished work of all tasks when a card waits for
   approval. If they can't be read or sent, the text goes out without them.

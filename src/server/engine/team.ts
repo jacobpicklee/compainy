@@ -12,6 +12,7 @@ const DEFAULTS: Record<Role, { model: string; effort: Effort }> = {
   muse: { model: "claude-opus-5-5", effort: "medium" },
   // Never used, because the Janitor has no turns.
   janitor: { model: "claude-sonnet-5-5", effort: "low" },
+  coach: { model: "claude-opus-5-5", effort: "medium" },
 };
 
 const NAMES = [

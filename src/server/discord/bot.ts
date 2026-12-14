@@ -1,10 +1,12 @@
 // The companies on Discord: a category for each, with a channel where its Project Manager answers,
-// one where Muse does and shows their ideas, and a thread for each card that needs the owner.
+// one where Muse does and shows their ideas, and a thread for each card that needs the owner. The
+// Coach has no channel, so what they say and suggest is in the Project Manager's.
 // Discord only passes things on. What happened comes from the event log, so what was missed while
 // the line was down is told later, and what the owner wrote meanwhile is asked for.
 import type { Agent, Card, Company, CompanyEvent, Idea, Message, Picture } from "../../shared/types.ts";
 import { isChristmas } from "../../shared/theme.ts";
 import { type Engine, WORK_IS_FINISHED } from "../engine/index.ts";
+import { isMuses } from "../engine/muse.ts";
 import { messageOf } from "../errors.ts";
 import { pictureFile } from "../pictures.ts";
 import { compareIds, refusal, type Discord, type Hook, type Interaction, type Post, type Said } from "./api.ts";
@@ -47,7 +49,7 @@ interface Thread {
   merged?: boolean;
 }
 
-/** An idea's post in Muse's channel. */
+/** An idea's post in Muse's channel, or the Coach's in the office. */
 interface IdeaPost {
   channel: string;
   message: string;
@@ -361,9 +363,10 @@ export class Bot {
     const topic = `Talk to ${pm.name}, the Project Manager of ${company.name}.`;
     if (await this.openRoom(company, pm, category, "pm", topic, `Hi! I'm ${pm.name}, the Project Manager of ${name}. Tell me what you'd like built, or ask me how things are going. When a card needs you, I'll open a thread for it here.`)) {
       for (const card of store.cards(company.id)) if (card.needsYou) await this.showCard(company, card.id);
+      for (const idea of store.ideas(company.id, 0)) if (!isMuses(idea)) await this.showIdea(company, idea.id);
     }
     if (muse && (await this.openRoom(company, muse, category, "muse", `Talk to ${muse.name}, the Muse of ${company.name}, about ideas.`, `Hi! I'm ${muse.name}, the Muse of ${name}. Once a day I'll show you ideas for what it could have next. Make one a card, pass on it, or talk about it with me here.`))) {
-      for (const idea of store.ideas(company.id, 0)) await this.showIdea(company, idea.id);
+      for (const idea of store.ideas(company.id, 0)) if (isMuses(idea)) await this.showIdea(company, idea.id);
     }
   }
 
@@ -389,9 +392,11 @@ export class Bot {
     return true;
   }
 
-  /** An answer to something that was written on Discord goes back there. */
+  /** An answer to something that was written on Discord goes back there. The Coach's weekly words are always told. */
   private async passOn(company: Company, message: Message) {
     const { store } = this;
+    const coach = message.kind === "report" && message.to === "user" ? store.agent(message.from) : null;
+    if (coach?.role === "coach") return void (await this.postAs(company, coach, { content: message.body }));
     if (message.to !== "user" || message.kind !== "answer" || !message.replyTo) return;
     const asked = store.message(message.replyTo);
     if (!asked) return;
@@ -506,9 +511,9 @@ export class Bot {
   private async showIdea(company: Company, ideaId: string) {
     const { store } = this;
     const idea = store.idea(ideaId)!;
-    const muse = store.agents(company.id).find(({ role }) => role === "muse");
-    const room = store.get<Room>(museKey(company.id));
-    if (!muse || !room) return;
+    const agent = store.agents(company.id).find(({ role }) => role === (idea.by ?? "muse"));
+    const room = agent && store.get<Room>(roomKey(agent));
+    if (!room) return;
     const post = store.get<IdeaPost>(ideaKey(ideaId));
     const isPosted = post?.channel === room.channel;
     // Ideas are short enough for one message.
@@ -516,12 +521,12 @@ export class Bot {
     if (idea.status === "open") {
       if (isPosted) return;
       const buttons: Post["buttons"] = [{ id: `make-card:${ideaId}`, label: "Make it a card", look: "good" }, { id: `pass:${ideaId}`, label: "Pass", look: "plain" }];
-      const message = await this.postAs(company, muse, { content, buttons });
+      const message = await this.postAs(company, agent, { content, buttons });
       store.set(ideaKey(ideaId), { channel: room.channel, message, said: null } satisfies IdeaPost);
       return;
     }
     const said = becameOf(idea, idea.cardId ? store.card(idea.cardId) : null);
-    const hook = room.hooks[muse.id];
+    const hook = room.hooks[agent.id];
     if (!isPosted || post.said === said || !hook) return;
     await this.discord.removeButtons(hook, post.message, undefined, `${content}\n\n-# ${said}`);
     store.set(ideaKey(ideaId), { ...post, said });

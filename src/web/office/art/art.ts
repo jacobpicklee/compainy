@@ -116,6 +116,7 @@ export interface Look {
 export interface Outfit {
   name: string;
   hat?: Drawing;
+  /** Goes on the shirt. */
   overalls?: Drawing;
   scarf?: Drawing;
 }

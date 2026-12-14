@@ -23,6 +23,9 @@
 //   [error]            developers' turns crash. In a wish for the office, the designer's do
 //   [hang]             developers never finish (cancel the card to stop them)
 //
+// The Coach suggests something when the Code Reviewer or QA has sent work back ([fail-review],
+// [fail-qa]). Otherwise they only say how the week went.
+//
 // The text is only in a job's full prompt, not in follow-ups, so "ask first" and
 // "hit a limit" happen once per job without the fake remembering anything.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -284,6 +287,16 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
     if (said.includes("[card]")) await call("make_card", { idea });
     if (said.includes("[pass]")) await call("pass_on_idea", { idea, reason: "It isn't for us." });
     return call("reply", { message: "Imagine it with a little music.", bubble: "Oh, the possibilities!" });
+  }
+
+  if (tool("submit_coaching")) {
+    await step("reading", "Reading README.md");
+    const isSentBack = /: (the Code Reviewer|QA) sent it back/.test(prompt);
+    return call("submit_coaching", {
+      week: isSentBack ? "Work was sent back this week. With so few cards, that can be chance." : "Nothing was sent back this week.",
+      suggestion: isSentBack ? { title: "A check for what is in the files", body: "Files were handed in with the wrong text. A test that reads every file would have caught that before QA did." } : undefined,
+      bubble: "Good effort, everybody!",
+    });
   }
 
   if (tool("reply")) {

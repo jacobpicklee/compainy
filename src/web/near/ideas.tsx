@@ -10,14 +10,16 @@ import type { Close } from "../office.tsx";
 import { Ago, Problem, Prose, useAction, useDraft } from "../ui.tsx";
 import { Near } from "./near.tsx";
 
-/** What Muse came up with, for the owner to decide about. */
+/** What Muse and the Coach came up with, for the owner to decide about. */
 export function Ideas({ state, close }: Close) {
   /** Decided just now. They stay where they are, to say what became of them. */
   const [fresh, setFresh] = useState<string[]>([]);
   const all = Object.values(state.ideas).sort((a, b) => b.number - a.number);
   const shown = all.filter(({ id, status }) => status === "open" || fresh.includes(id));
   const decided = all.filter((idea) => !shown.includes(idea)).sort((a, b) => b.updatedAt - a.updatedAt);
-  const muse = teamOf(Object.values(state.agents)).find(({ role }) => role === "muse");
+  const team = teamOf(Object.values(state.agents));
+  const muse = team.find(({ role }) => role === "muse");
+  const coach = team.find(({ role }) => role === "coach");
   return (
     <Near kind="cork ideas" label="Ideas board" close={close}>
       <h2>Ideas</h2>
@@ -26,6 +28,7 @@ export function Ideas({ state, close }: Close) {
           There are no open ideas.{" "}
           {muse ? <>{muse.name} thinks of some every morning, and you can <Link to={urls.person(muse.companyId, muse.id)} replace>ask them</Link> at any time.</>
             : <>A Muse looks at your project and suggests some every morning. You can hire one at <Link to={urls.companySettings(state.company!.id)} replace>your computer</Link>.</>}
+          {coach && <> On Mondays, {coach.name} may suggest how to keep a mistake from happening again.</>}
         </p>
       )}
       {shown.length > 0 && <ul>{shown.map((idea) => <IdeaNote key={idea.id} idea={idea} state={state} decide={() => setFresh([...fresh, idea.id])} />)}</ul>}
@@ -66,7 +69,7 @@ function IdeaNote({ idea, state, decide }: { idea: Idea; state: CompanyState; /*
   return (
     <li className="note" style={{ "--note": colourOf(idea) } as CSSProperties}>
       <h3 id={title}>{idea.title}</h3>
-      <p className="help"><Ago at={idea.createdAt} /></p>
+      <p className="help">{idea.by === "coach" && "From the Coach, "}<Ago at={idea.createdAt} /></p>
       <Prose text={idea.body} />
       {idea.status === "card" && <p ref={outcome} tabIndex={-1}>You made it a card{card && <>: <Link to={urls.card(card.companyId, card.number)}>{card.title}</Link></>}.</p>}
       {idea.status === "passed" && <p ref={outcome} tabIndex={-1}>You passed on it{idea.reason ? <>: <q>{idea.reason}</q></> : "."}</p>}
@@ -83,7 +86,7 @@ function IdeaNote({ idea, state, decide }: { idea: Idea; state: CompanyState; /*
           }}
         >
           <label>
-            Why not? You can leave this empty, but it helps Muse come up with better ones.
+            Why not? You can leave this empty, but it helps {idea.by === "coach" ? "the Coach" : "Muse"} come up with better ones.
             <input value={reason} autoFocus autoComplete="off" onChange={(event) => setReason(event.target.value)} />
           </label>
           <Problem text={error} />
