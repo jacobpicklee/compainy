@@ -13,7 +13,7 @@ export const ROLE_NAMES: Record<Role, string> = {
   janitor: "Janitor",
   coach: "Coach",
 };
-const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
+export const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
 export const byRole = (a: Agent, b: Agent) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role);
 /** Who works here now, in order. */
 export const teamOf = (agents: Agent[]) => agents.filter(({ away }) => !away).sort(byRole);

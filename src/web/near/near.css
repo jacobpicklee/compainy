@@ -207,27 +207,49 @@ button.frame { cursor: zoom-in; }
 
 .monitor {
   color-scheme: dark; --ink: #a8f0c0; --on-ink: #0f2a22; --soft: #83c99d; --sunk: #1b3d32; --hair: #2f5a49; --link: #d9ffe6; --bad: #ffa38a; --track: #14352b; --thumb: #3f7a62;
-  width: 680px; height: 900px; padding: 20px 20px 46px; background: #d9d3c4; color: var(--ink); box-shadow: 0 0 0 4px var(--line), inset 0 5px #f2eee2, inset 0 -5px #a9a391;
+  width: 1000px; height: 900px; padding: 20px 20px 46px; background: #d9d3c4; color: var(--ink); box-shadow: 0 0 0 4px var(--line), inset 0 5px #f2eee2, inset 0 -5px #a9a391;
 }
 /* The screen, behind everything. */
 .monitor::before { content: ""; position: absolute; z-index: -1; inset: 20px 20px 46px; background: #0f2a22; box-shadow: 0 0 0 4px var(--line); }
 .monitor::after { content: ""; position: absolute; right: 26px; bottom: 18px; width: 12px; height: 12px; background: #58d07a; }
 .monitor input:not([type=checkbox]), .monitor :is(textarea, select) { background-color: #ffffff0c; }
 .monitor .problem { background: #ffa38a1c; }
-.monitor > .head { padding: 12px 12px 14px 26px; border-bottom: 2px solid var(--hair); }
-.monitor > .head h2 { margin-top: 10px; }
-.monitor > .body { padding: 22px 26px 26px; }
-.monitor > .body > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.monitor > .body h3 { margin-top: 12px; }
-.programs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.monitor > .head { padding: 12px 12px 12px 26px; border-bottom: 2px solid var(--hair); }
+.monitor > .head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; min-height: 44px; }
+.programs { display: flex; flex-wrap: wrap; gap: 8px; }
 .programs button { padding: 9px 12px 7px; border: 2px solid currentColor; background: none; font: 20px/1 var(--nook); -webkit-font-smoothing: none; }
 .programs [aria-pressed=false]:hover { background: #ffffff12; }
 .programs [aria-pressed=true] { background: var(--ink); color: var(--on-ink); }
-.monitor .fields + .fields { margin-top: 16px; padding-top: 22px; border-top: 2px solid var(--hair); }
-.agent-head { display: flex; align-items: end; gap: 14px; }
-.agent-head h3 { margin: 0; }
+.monitor > .split { grid-template-columns: minmax(0, 1fr); }
+.program { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-height: 0; }
+.program .scroll { align-content: start; padding: 22px 26px 26px; }
+.program .foot { display: grid; gap: 10px; padding: 12px 26px; border-top: 2px solid var(--hair); }
+.program .foot > :empty { display: none; }
+.duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 24px 26px; }
+.duo > .fields { align-content: start; }
+.duo h4 { font-size: 14px; }
 .agent-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-.monitor dl { font-size: 14px; }
+
+.team { grid-template-columns: 350px minmax(0, 1fr); }
+.team > form { display: contents; }
+.team .foot { grid-column: 1 / -1; }
+.program .roster { padding: 0; border-right: 2px solid var(--hair); }
+.roster button { display: grid; grid-template-columns: 39px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 53px; padding: 7px 12px 7px 20px; border: 0; background: none; color: var(--soft); font-size: 13px; line-height: 1.3; text-align: left; overflow-wrap: anywhere; }
+.roster [aria-pressed=false]:hover { background: #ffffff0c; }
+.roster button:focus-visible { outline-offset: -3px; }
+.roster [aria-pressed=true] { --soft: #24503f; background: var(--ink); }
+.roster [aria-pressed=true]:focus-visible { outline-color: var(--on-ink); }
+.roster b { display: block; font-size: 16px; color: var(--ink); line-height: 1.25; font-weight: 650; }
+.roster [aria-pressed=true] b { color: var(--on-ink); }
+.roster .free b { color: inherit; font-weight: 400; }
+.roster span + span { max-width: 110px; text-align: right; }
+.nobody { width: 39px; height: 39px; border: 2px dashed var(--soft); }
+.person-head { display: flex; align-items: end; gap: 18px; margin-bottom: 6px; }
+.person-head > div { min-width: 0; }
+.person-head h3 { font-size: 30px; overflow-wrap: anywhere; }
+.person-head .nobody { flex: none; width: 104px; height: 104px; }
+.job { display: grid; gap: 12px; margin-top: 4px; padding-top: 18px; border-top: 2px solid var(--hair); }
+.to-list { display: none; justify-self: start; }
 
 /* Whiteboard --------------------------------------------------------------- */
 
@@ -292,8 +314,13 @@ button.frame { cursor: zoom-in; }
   .sheet.clipboard { box-shadow: 0 0 0 6px #8b5a2b, 0 0 0 10px var(--line); }
   .monitor { padding: 12px 12px 40px; }
   .monitor::before { inset: 12px 12px 40px; }
-  .monitor > .head, .monitor > .body { padding-inline: 18px 12px; }
+  .monitor > .head, .program .scroll, .program .foot { padding-inline: 18px 12px; }
   .programs { gap: 4px; margin-right: -50px; }
+  /* The list, or who was chosen from it. */
+  .team { grid-template-columns: minmax(0, 1fr); }
+  .team[data-open] > .roster, .team:not([data-open]) :is(.person, .foot) { display: none; }
+  .program .roster { padding: 0; border: 0; }
+  .to-list { display: block; margin-top: -8px; }
   .programs button { padding-inline: 4px; }
   .white > .head, .white > .scroll { padding-inline: 18px 12px; }
   /* One column, which scrolls as a whole. */
@@ -313,6 +340,10 @@ button.frame { cursor: zoom-in; }
 @container near (max-height: 420px) {
   .prop .head { padding-block: 4px; }
   .prop .head :is(h2, .masthead) { font-size: 20px; }
+  .monitor { padding: 10px 10px 24px; }
+  .monitor::before { inset: 10px 10px 24px; }
+  .monitor::after { right: 16px; bottom: 7px; }
+  .program .foot { padding-block: 6px; }
 }
 /* With its keyboard too, there's no room for anything that stays. */
 @container near (max-height: 240px) {
