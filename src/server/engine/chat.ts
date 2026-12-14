@@ -9,7 +9,7 @@ import type { OfficeTool, RunResult } from "../runner/types.ts";
 import { startAside } from "./aside.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
 import { CHAT_LIMITS } from "./limits.ts";
-import { suggestIdeas } from "./muse.ts";
+import { isMuses, suggestIdeas } from "./muse.ts";
 import { cap, chatPrompt, systemPrompt } from "./prompts.ts";
 import { bubble, checkRun, STOP, text, toolMaker } from "./tools.ts";
 
@@ -204,7 +204,7 @@ function chatTools(engine: Engine, run: Run, agent: Agent, messages: Message[]):
 
   const ideaBy = (wanted: number) => {
     const idea = store.ideaByNumber(companyId, wanted);
-    if (!idea) throw new Error(`There is no idea ${wanted}.`);
+    if (!idea || !isMuses(idea)) throw new Error(`You have no idea ${wanted}.`);
     return idea;
   };
   const ideaNumber = z.number().int().positive().describe("The idea's number.");

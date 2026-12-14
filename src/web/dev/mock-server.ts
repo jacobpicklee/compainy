@@ -72,6 +72,7 @@ const TEAM: [Role, string, string, string, Agent["effort"]][] = [
   ["uiux", "Linnea", "Moves everything two pixels", "claude-opus-5-5", "medium"],
   ["muse", "Isolde", "Always somewhere else, then back with something", "claude-opus-5-5", "medium"],
   ["janitor", "Osric", "Hums while sweeping", "claude-haiku-5-5", "low"],
+  ["coach", "Sunniva", "Claps for small things", "claude-opus-5-5", "medium"],
 ];
 
 function addCompany(name: string, repoPath: string, defaultBranch = "main"): Company {
@@ -212,6 +213,7 @@ function startTurn(agent: Agent, card: Card | null, task: Task | null) {
     infosec: "infosec.check",
     uiux: card?.column === "design" ? "uiux.mockup" : "dev.work",
     muse: "chat",
+    coach: "coaching",
   }[agent.role];
   addTurn(agent, card, task, job === "dev.work" && (task?.qaFailures || task?.reviewRounds) ? "dev.fix" : job);
 }
@@ -418,6 +420,20 @@ const REVIEW_ASKS = `**Changes needed.**
 - \`page.tsx\` reads the setting on its own. Use \`loadSettings\`, which already does this.
 - The new \`useToggle\` has one caller. Put it there and delete the file.`;
 
+const REPRODUCTION = `**Reproduced.**
+
+1. Start the release build and open \`samples/mariana.lantern\`
+2. Wait until the first tile shows
+
+It took 47 seconds, and memory went up to 9.2 GB:
+
+\`\`\`
+tile_streamer: loaded 4096 of 4096 tiles at level 0 in 46.8 s
+peak resident set: 9213 MB
+\`\`\`
+
+The small samples open in under a second, so it depends on the number of tiles. All of them are loaded before anything is drawn.`;
+
 const SECURITY = `**Safe to merge.** The setting never leaves the browser, and what is read back is checked before it's used.
 
 - No new dependencies
@@ -535,6 +551,8 @@ if (process.env.MOCK !== "empty") {
   addIdea(garden.id, "Badges for watering on time", "A small leaf for every week without a dry plant.", 73, { status: "passed" });
   addIdea(garden.id, "Warn before a frost", "Say the evening before which plants should come inside.\n\n- The app already knows which ones are on the balcony.\n- It would be the first reason to open it in winter.", 26);
   addIdea(garden.id, "A plant of the day", "Open with one plant that needs you today, instead of the whole list. Most days that's **all you need to see**, and the list is one tap away.", 2);
+  addIdea(garden.id, "One place that writes dates", "QA sent work back three times in two weeks because a date was a day off: on cards 1 and 3, and in the reminder. Each time somebody turned a date into text by hand, in their own time zone.\n\nPut the one right way into `src/dates.ts`, and add a lint rule that refuses `toISOString().slice` anywhere else and says to use it. That would have caught all three.", 1, { by: "coach" });
+  tell(garden.id, { from: team(garden.id, "coach").id, to: "user", kind: "report", createdAt: minutesAgo(60), bubble: "Good hustle this week, everybody!", body: "**4 of 9 tasks** were sent back this week, after 5 of 8 the week before. With so few, that can still be chance. Three of the four were about dates, so I pinned a suggestion to the board." });
   addLeftovers(garden);
   tell(garden.id, { from: team(garden.id, "janitor").id, to: "user", kind: "report", createdAt: minutesAgo(26 * 60), bubble: "All swept! 6.4 GB lighter.", body: "I threw away 6.4 GB:\n\n- `target/debug`\n- `target/content/2026-10-19`\n\nI also found `tools/old-exporter/dist/bundles`, 3.1 GB. It isn't on your list, so I left it alone." });
   const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
@@ -553,7 +571,7 @@ function addBigCompany() {
   const [pm, architect, senior, junior, qa, reviewer, infosec, uiux, muse] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent];
   letGo(muse);
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
-    column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, security: SECURITY, mockup: { text: MOCKUP, pictures: AGREED }, branch: "compainy/card-1", createdAt: minutesAgo(600),
+    column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, security: SECURITY, reproduction: REPRODUCTION, mockup: { text: MOCKUP, pictures: AGREED }, branch: "compainy/card-1", createdAt: minutesAgo(600),
     needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
   });
   const done = (agent: Agent, task: Task | null, job: string, start: number, minutes: number, usd: number, more: Partial<Turn> = {}) =>

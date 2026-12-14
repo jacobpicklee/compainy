@@ -27,6 +27,7 @@ const OFFICE_LINES: Record<string, string> = {
   revise_task: "Rewriting a task",
   sign_off: "Signing off",
   suggest_ideas: "Suggesting ideas",
+  submit_coaching: "Writing up the week",
   make_card: "Putting an idea on the board",
   pass_on_idea: "Putting an idea aside",
 };

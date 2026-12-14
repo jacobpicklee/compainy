@@ -71,11 +71,12 @@ describe("the room", () => {
     expect(room.team[0]).toMatchObject({ asking: true, about: "Mabel, Project Manager. Waiting for you at your desk" });
   });
 
-  test("has an ideas board when there's a Muse or an idea, with every open one on it, the newest first", () => {
+  test("has an ideas board when there's a Muse, a Coach or an idea, with every open one on it, the newest first", () => {
     const ideas = [idea({ id: "i1", number: 1 }), idea({ id: "i2", number: 2, status: "passed" }), idea({ id: "i3", number: 3 })];
     expect(roomOf(office({}), 0).ideas).toBeNull();
     expect(roomOf(office({ agents: [...agents, person("muse", "Isolde")] }), 0).ideas).toEqual([]);
     expect(roomOf(office({ agents: [...agents, person("muse", "Isolde", { away: true })] }), 0).ideas).toBeNull();
+    expect(roomOf(office({ agents: [...agents, person("coach", "Sunniva")] }), 0).ideas).toEqual([]);
     expect(roomOf(office({ ideas }), 0).ideas).toEqual([ideas[2]!, ideas[0]!].map(colourOf));
     expect(roomOf(office({ ideas: [ideas[1]!] }), 0).ideas).toEqual([]);
   });

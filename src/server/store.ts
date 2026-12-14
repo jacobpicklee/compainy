@@ -403,6 +403,13 @@ export class Store {
       this.emit(turn.companyId, { type: "turn.updated", turn });
     });
   }
+  /** What the turns on each card cost. */
+  usdByCard(companyId: string): Map<string, number> {
+    const rows = this.db
+      .query("SELECT json_extract(data, '$.cardId') AS cardId, SUM(json_extract(data, '$.usage.estimatedUsd')) AS usd FROM turns WHERE companyId = ? GROUP BY 1")
+      .all(companyId) as { cardId: string | null; usd: number | null }[];
+    return new Map(rows.flatMap(({ cardId, usd }) => (cardId ? [[cardId, usd ?? 0]] : [])));
+  }
   usdSince(companyId: string, since: number): number {
     const row = this.db
       .query(

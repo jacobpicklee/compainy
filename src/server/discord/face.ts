@@ -30,6 +30,9 @@ class Raster {
   getContext() {
     return this;
   }
+  get canvas() {
+    return this;
+  }
 
   private put(x: number, y: number, colour: ArrayLike<number>) {
     if (x >= 0 && y >= 0 && x < this.width && y < this.height) this.pixels.set(colour, (y * this.width + x) * 4);

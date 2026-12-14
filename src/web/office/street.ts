@@ -193,7 +193,7 @@ export class StreetPainter {
       // Nobody's desk reaches into the next window.
       pen.rect(x - own / 2, top, own, height);
       pen.clip();
-      const standing = person.asking || person.role === "janitor" || (works && person.role === "infosec");
+      const standing = person.asking || person.role === "janitor" || person.role === "coach" || (works && person.role === "infosec");
       const muse = person.role === "muse";
       const atDesk = works || person.state === "waiting";
       const pose = standing ? "standing" : works ? "typing" : atDesk ? "seated" : "holding_coffee";

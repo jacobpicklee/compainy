@@ -3,9 +3,9 @@
 
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
-export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux" | "muse" | "janitor";
+export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux" | "muse" | "janitor" | "coach";
 /** Roles a company can do without. The others are needed to finish a card. */
-export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux", "muse", "janitor"] as const satisfies readonly Role[];
+export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux", "muse", "janitor", "coach"] as const satisfies readonly Role[];
 export type OptionalRole = (typeof OPTIONAL_ROLES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -170,12 +170,14 @@ export interface Card {
   updatedAt: number;
 }
 
-/** Something that Muse thinks the project could have. Only the owner makes it a card. */
+/** Something that Muse thinks the project could have, or that the Coach would change in it. Only the owner makes it a card. */
 export interface Idea {
   id: string;
   companyId: string;
   /** 1, 2, 3… within the company. */
   number: number;
+  /** Missing: it's Muse's. */
+  by?: "coach";
   title: string;
   /** Markdown: what it is, and why it would be good. */
   body: string;

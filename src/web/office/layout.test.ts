@@ -99,6 +99,19 @@ describe("the office", () => {
     }
   });
 
+  test("the Coach and their flip chart are in full sight, and nobody stands in front", () => {
+    for (const { name, layout } of rooms) {
+      const { things, flipchart, board, lift, lights } = layout;
+      const { at } = flipchart.seat;
+      const chart = things.find(({ art }) => art === "flipchart")!;
+      const coach = { x: at.x - 12, y: at.y - 48, w: 24, h: 48 };
+      const others = spotsOf(layout).filter(({ z, pose }) => z > flipchart.seat.z && !pose.startsWith("seated")).map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 }));
+      expect(inside(coach, layout) && !overlap(coach, chart), name).toBe(true);
+      for (const other of [board, lift, lights, ...others, ...deskBoxes(layout), ...onFloor(layout), ...things])
+        for (const box of [coach, chart]) if (other !== chart) expect(overlap(box, other), `${name}: ${"art" in other ? other.art : ""}`).toBe(false);
+    }
+  });
+
   test("everybody can walk to every spot, around all of it", () => {
     for (const { name, layout } of rooms) {
       const floor = new Floor(layout);

@@ -33,6 +33,7 @@ import type { Access, AgentRunner, RunRequest, RunResult, UsageLimit } from "../
 import type { Job, Store } from "../store.ts";
 import { ASIDE_FOLDERS } from "./aside.ts";
 import { chatDue, say, startChat } from "./chat.ts";
+import { coachDue, dismissCoach, startCoach } from "./coach.ts";
 import { scanDependencies } from "./dependencies.ts";
 import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
@@ -52,6 +53,9 @@ const isMerged = (card: Card) => card.column === "deploying" || card.column === 
 
 /** What a card that waits for approval says when there is nothing special about it. */
 export const WORK_IS_FINISHED = "The work is finished. Approve it, or ask for changes.";
+
+/** Who has a turn without a card, once a day or a week. */
+const ERRANDS = [{ due: museDue, start: startMuse }, { due: coachDue, start: startCoach }];
 
 interface Limit extends UsageLimit {
   at: number;
@@ -366,6 +370,7 @@ export class Engine {
       }
       if (role === "muse") dismissMuse(this, agent);
       if (role === "janitor") dismissJanitor(this, agent);
+      if (role === "coach") dismissCoach(this, agent);
       if (!this.isBusy(agent.id)) this.rest(agent.id);
       return store.agent(agent.id)!;
     });
@@ -702,7 +707,7 @@ export class Engine {
       queuedJobs:
         this.store.jobs("queued").length +
         companies.filter((company) => company.decorating?.state === "queued").length +
-        companies.filter((company) => (museDue(this, company) ?? Infinity) <= Date.now()).length,
+        ERRANDS.flatMap(({ due }) => companies.filter((company) => (due(this, company) ?? Infinity) <= Date.now())).length,
       settings: this.settings(),
       usagePause: this.usagePause(),
       planUsage: Object.fromEntries(
@@ -980,11 +985,13 @@ export class Engine {
       if (due > now) wake.push(due);
       else startDesigner(this, company);
     }
-    for (const company of store.companies()) {
-      const due = mayStart.has(company.id) ? museDue(this, company) : null;
-      if (due === null) continue;
-      if (due > now) wake.push(due);
-      else if (this.turnsRunning() < maxConcurrentTurns) startMuse(this, company);
+    for (const { due: dueOf, start } of ERRANDS) {
+      for (const company of store.companies()) {
+        const due = mayStart.has(company.id) ? dueOf(this, company) : null;
+        if (due === null) continue;
+        if (due > now) wake.push(due);
+        else if (this.turnsRunning() < maxConcurrentTurns) start(this, company);
+      }
     }
     for (const company of store.companies()) {
       giveWay(this, company);

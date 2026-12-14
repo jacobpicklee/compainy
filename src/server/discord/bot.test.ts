@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DiscordAPIError } from "@discordjs/rest";
 import { newMessage } from "../engine/index.ts";
-import { ok, until, World } from "../engine/testing.ts";
+import { call, ok, until, World } from "../engine/testing.ts";
 import { png } from "../png.ts";
 import type { Discord, Hook, Interaction, Post, Said } from "./api.ts";
 import { Bot } from "./bot.ts";
@@ -535,6 +535,56 @@ test("ideas and decisions from while the line was down are told later, once, and
   world.engine.makeCard(second!.id);
   await until("the new post says so", () => ideaPosts()[2]!.content.includes("On the board"));
   expect(two!.buttons).toHaveLength(2);
+});
+
+// ---- The Coach --------------------------------------------------------------------
+
+test("the Coach's weekly words and suggestion are in the PM's channel, once, with buttons that work", async () => {
+  await create({ muse: true });
+  const coach = world.agent("coach");
+  const card = world.add("One");
+  world.store.updateCard(card.id, { column: "done" });
+  world.store.putMessage(newMessage({ companyId: card.companyId, cardId: card.id, from: world.agent("infosec").id, to: world.agent("pm").id, kind: "report", body: "Fine" }));
+  world.script = (request) =>
+    request.role === "coach"
+      ? call(request, "submit_coaching", { week: "**2 of 3** tasks were sent back.", suggestion: { title: "A check", body: "It repeats." }, bubble: "b" }).then(() => ok())
+      : undefined;
+  // Told later, and not again after that.
+  discord.offline = true;
+  world.now += 7 * 24 * 3_600_000;
+  world.now = new Date(world.now).setHours(8);
+  world.engine.poke();
+  const idea = await until("there is a suggestion", () => world.store.ideas(card.companyId)[0]);
+  await world.quiet();
+  discord.offline = false;
+  const post = await posted("**Idea 1: A check**\n\nIt repeats.");
+  await bot.stop();
+  await world.restart();
+  connect();
+  await bot.idle();
+  const theirs = () => discord.posts.filter(({ as }) => as === coach.name);
+  expect(theirs()).toMatchObject([
+    { channel: channel(), content: "**2 of 3** tasks were sent back." },
+    { channel: channel(), buttons: [{ label: "Make it a card" }, { label: "Pass" }] },
+  ]);
+  expect(tree()).toEqual(["Testers", "Testers/pm", "Testers/muse"]);
+
+  await bot.pressed(press, OWNER, post.id, `pass:${idea.id}`);
+  expect(discord.asked).toEqual([`send-pass:${idea.id}`]);
+  await bot.submitted(press, OWNER, `send-pass:${idea.id}`, "Not now");
+  await until("the post says so", () => post.content.endsWith("-# Passed."));
+  expect(post.buttons).toBeUndefined();
+  expect(theirs()).toHaveLength(2);
+});
+
+test("an open suggestion is shown again when the PM's channel was removed", async () => {
+  await create();
+  world.store.putIdea({ id: "i1", companyId: world.company.id, number: 1, by: "coach", title: "A check", body: "It repeats.", status: "open", reason: null, cardId: null, createdAt: 1, updatedAt: 1 });
+  await posted("It repeats.");
+  discord.places = discord.places.filter(({ name }) => name !== "pm");
+  bot.ready();
+  await until("it's in the new channel", () => ideaPosts().length === 2);
+  expect(ideaPosts()[1]).toMatchObject({ as: world.agent("coach").name, channel: channel(), buttons: { length: 2 } });
 });
 
 test("what the Janitor tells is only for the website", async () => {

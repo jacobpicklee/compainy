@@ -4,7 +4,7 @@ import { decorations } from "./art/christmas.ts";
 import { blank, drawn, type Look, type Outfit, type Picture } from "./art/art.ts";
 import { shade } from "./colour.ts";
 import type { Layout } from "./layout.ts";
-import { UNIFORM } from "./looks.ts";
+import { UNIFORMS } from "./looks.ts";
 import { cut, worn, type Drawing } from "./props.ts";
 
 type Pen = CanvasRenderingContext2D;
@@ -32,7 +32,8 @@ const OUTFITS: Record<Role, Outfit> = {
   infosec: { name: "green scarf", scarf: garment("scarf", "#3f8f45") },
   uiux: { name: "santa and blue scarf", hat: santa, scarf: garment("scarf", "#3f74b8") },
   muse: { name: "nightcap and pink scarf", hat: nightcap, scarf: garment("scarf", "#e58fc0") },
-  janitor: { name: "blue santa", hat: { ...santa, palette: { ...santa.palette, a: "#86acdd", b: "#4f7ab8", c: "#365a8f" } }, overalls: UNIFORM.overalls, scarf: garment("scarf", "#d8402f") },
+  janitor: { name: "blue santa", hat: { ...santa, palette: { ...santa.palette, a: "#86acdd", b: "#4f7ab8", c: "#365a8f" } }, overalls: UNIFORMS.janitor.overalls, scarf: garment("scarf", "#d8402f") },
+  coach: { name: "santa and whistle", hat: santa, overalls: UNIFORMS.coach.overalls },
 };
 
 const festive = new WeakMap<Look, Look>();

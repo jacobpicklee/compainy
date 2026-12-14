@@ -88,6 +88,7 @@ test("Muse suggests ideas once a day from nine, also after a restart or when the
 test("Muse waits while the company is paused, over budget or held back by a plan limit", async () => {
   await create();
   const { id } = world.company;
+  world.engine.staff(id, { role: "coach", hired: false });
   await world.engine.updateCompany(id, { paused: true });
   at(nine());
   await quietly();
@@ -269,7 +270,7 @@ test("Muse acts on the owner's word: more ideas, a card with their remarks, and 
       return ok();
     })();
   await said("Build it, with music");
-  expect(refusals).toEqual(["There is no idea 7.", "Idea 1 is on the board already, as card 1.", expect.stringContaining("wasn't called correctly")]);
+  expect(refusals).toEqual(["You have no idea 7.", "Idea 1 is on the board already, as card 1.", expect.stringContaining("wasn't called correctly")]);
   expect(world.store.cards(world.company.id)).toMatchObject([{ title: "A postcard from yesterday", body: "With music" }]);
 });
 
@@ -354,7 +355,7 @@ test("data from before there was a Muse works as it did, and the PM still answer
   db.close();
   world.now = nine();
   await world.boot();
-  expect(world.engine.snapshot(world.company.id)).toMatchObject({ ideas: [], agents: { length: 9 } });
+  expect(world.engine.snapshot(world.company.id)).toMatchObject({ ideas: [], agents: { length: 10 } });
   await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 5 } });
   await until("the PM answered", () => answersTo(id)[0]);
   expect(world.requests.at(-1)!.prompt).not.toContain("Muse");

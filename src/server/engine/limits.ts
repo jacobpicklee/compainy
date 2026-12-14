@@ -36,6 +36,15 @@ export const MAX_IDEAS = 3;
 /** With this many undecided ideas, the owner needs no more. */
 export const MAX_OPEN_IDEAS = 9;
 
+/** The Coach reads what was sent back, and the code it was about. */
+export const COACHING_LIMITS = { access: "read", maxTurns: 150, maxUsd: 5 } as const;
+/** When the Coach's weekly turn may start on a Monday, on this Mac's clock. */
+export const COACHING_HOUR = 8;
+/** The cards that the Coach looks back at: those worked on in this many days. */
+export const COACHING_DAYS = 60;
+/** The most that the Coach gets to read about them, in characters. */
+export const MAX_COACHING_MATERIAL = 120_000;
+
 /** When the Janitor's daily round may start, on this Mac's clock. */
 export const CLEANING_HOUR = 4;
 

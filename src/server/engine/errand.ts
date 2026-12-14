@@ -33,6 +33,12 @@ interface Work extends Omit<Aside, "beside"> {
   failed: (problem: string) => void;
 }
 
+/** Nobody wants it any more, so its turn stops. Call inside a transaction. */
+export function dropErrand(engine: Engine, key: string) {
+  engine.store.set(key, null);
+  engine.running.get(key)?.abort.abort();
+}
+
 /** Starts the turn for the errand that is stored under `key`. */
 export function startErrand(engine: Engine, company: Company, { who, what, request, carryOn, again, failed, ...aside }: Work) {
   const { store } = engine;

@@ -5,7 +5,7 @@ import type { ActivityState, DESIGNER, Effort, Role, TurnOutcome, TurnUsage } fr
 
 /**
  * What an agent may do in its working folder.
- * - read: read files only (Architect, Code Reviewer, Muse, designer)
+ * - read: read files only (Architect, Code Reviewer, Muse, Coach, designer)
  * - docs: read, and edit Markdown files (PM)
  * - code: read, edit, and run sandboxed commands (developers)
  * - test: read and run sandboxed commands, no edit tools (QA, InfoSec)

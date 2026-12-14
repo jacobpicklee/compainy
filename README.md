@@ -7,8 +7,9 @@ board; a Project Manager, an Architect, two developers and a QA tester turn them
 into code for you to approve. A UI/UX Engineer shows you a mock-up before a new screen is
 built, and builds what people see. A Code Reviewer keeps the code small, and InfoSec looks
 for ways to misuse it. Muse suggests ideas for the project, up to three every morning, and
-talks about them with you. The Janitor throws away old build leftovers. A company can do without
-these five.
+talks about them with you. The Janitor throws away old build leftovers. The Coach reads every Monday
+why work was sent back, tells you how the week went, and may suggest one change to the project that
+keeps a mistake from happening again. A company can do without these six.
 
 The website is an office building. Every floor is a company, and you watch its people
 at work. Click on things to use them: the board has the cards, your computer the
@@ -81,6 +82,7 @@ its Project Manager answers you. Ask for something and they add a card; ask how 
 they tell you. A card that needs you gets a thread with the question, or with buttons to approve it.
 Mock-ups and pictures of the finished work are shown there too. If the company has a Muse, they have
 a channel called `muse`, where you talk about ideas, and make one a card or pass on it with a button.
+What the Coach says and suggests every week is in `pm`, with the same buttons.
 
 ```sh
 bun run discord
