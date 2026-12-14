@@ -12,7 +12,7 @@ import { Ago, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../u
 import { CleaningUp } from "./cleaning.tsx";
 import { MessageItem } from "./conversation.tsx";
 import { UpClose } from "./face.tsx";
-import { Near, PutBack } from "./near.tsx";
+import { Near, PutBack, Scroll } from "./near.tsx";
 import { Needs } from "./needs.tsx";
 
 export function Talk({ agent, state, close }: Close & { agent: Agent }) {
@@ -31,25 +31,26 @@ export function Talk({ agent, state, close }: Close & { agent: Agent }) {
   return (
     <Near kind="talk" label={`Talking to ${agent.name}`} close={close} talking>
       <div className="talker"><UpClose agent={agent} /></div>
-      <div className="words" ref={words} tabIndex={-1}>
-        <div className="rail"><PutBack close={close} /></div>
-        <h2>{agent.name} <span>{role}</span></h2>
-        {card ? (
-          <>
-            <p className="help">
-              About <Link to={urls.card(card.companyId, card.number)}>{card.title}</Link>
-              {about.length > 1 && `, ${(skipped % about.length) + 1} of ${about.length}`}
-            </p>
-            <Needs key={card.id} card={card} state={state} done={about.length === 1 ? close : undefined} />
-            <div className="buttons">
-              {card.needsYou!.reason === "approval" && <Link to={urls.card(card.companyId, card.number)} className="ink">Let me see</Link>}
-              {about.length > 1 && <button type="button" className="quiet" onClick={() => setSkipped(skipped + 1)}>What else?</button>}
-              {agent.role === "pm" && <button type="button" className="quiet" onClick={() => setAside(true)}>Talk about something else</button>}
-            </div>
-          </>
-        ) : (
-          <Chat agent={agent} state={state} close={close} />
-        )}
+      <div className="words">
+        <div className="head"><h2>{agent.name} <span>{role}</span></h2><PutBack close={close} /></div>
+        <Scroll className="body" ref={words} label={`What ${agent.name} says`}>
+          {card ? (
+            <>
+              <p className="help">
+                About <Link to={urls.card(card.companyId, card.number)}>{card.title}</Link>
+                {about.length > 1 && `, ${(skipped % about.length) + 1} of ${about.length}`}
+              </p>
+              <Needs key={card.id} card={card} state={state} done={about.length === 1 ? close : undefined} />
+              <div className="buttons">
+                {card.needsYou!.reason === "approval" && <Link to={urls.card(card.companyId, card.number)} className="ink">Let me see</Link>}
+                {about.length > 1 && <button type="button" className="quiet" onClick={() => setSkipped(skipped + 1)}>What else?</button>}
+                {agent.role === "pm" && <button type="button" className="quiet" onClick={() => setAside(true)}>Talk about something else</button>}
+              </div>
+            </>
+          ) : (
+            <Chat agent={agent} state={state} close={close} />
+          )}
+        </Scroll>
       </div>
     </Near>
   );

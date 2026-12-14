@@ -88,7 +88,7 @@ function Held({ route, state, close }: Close & { route: Route }) {
   switch (route.page) {
     case "card": {
       const card = Object.values(state.cards).find(({ number }) => number === route.number);
-      if (!card) return <Near kind="sheet slim" label="Card not found" close={close}><h2>There's no card {route.number} here</h2><p>It may belong to another company, or the link may be wrong.</p></Near>;
+      if (!card) return <Near kind="sheet slim" label="Card not found" close={close} head={<h2>There's no card {route.number} here</h2>}><p>It may belong to another company, or the link may be wrong.</p></Near>;
       // Back to the board, the shelf or wherever the card was found.
       const from = cameFrom();
       const found = from?.startsWith(`${urls.company(card.companyId)}/`) && !from.includes("/cards/") ? from : null;
@@ -96,7 +96,7 @@ function Held({ route, state, close }: Close & { route: Route }) {
     }
     case "person": {
       const agent = state.agents[route.agentId];
-      if (!agent || agent.away) return <Near kind="sheet slim" label="Nobody here" close={close}><h2>Nobody here by that name</h2></Near>;
+      if (!agent || agent.away) return <Near kind="sheet slim" label="Nobody here" close={close} head={<h2>Nobody here by that name</h2>}><p>They may have left, or the link may be wrong.</p></Near>;
       return <Talk key={agent.id} agent={agent} state={state} close={close} />;
     }
     case "company-settings": return <Computer state={state} close={close} />;

@@ -7,16 +7,13 @@ import { Near } from "./near.tsx";
 export function Tray({ state, close }: Close) {
   const cards = cardsIn(state, "approval");
   return (
-    <Near kind="sheet slim" label="Your tray" close={close}>
+    <Near kind="sheet slim" label="Your tray" close={close} head={<h2>{cards.length === 0 ? "Nothing to look at" : "For you to approve"}</h2>}>
       {cards.length === 0 ? (
-        <><h2>Nothing to look at</h2><p>When the team finishes something, it lands here for you to approve.</p></>
+        <p>When the team finishes something, it lands here for you to approve.</p>
       ) : (
-        <>
-          <h2>For you to approve</h2>
-          <ul className="pile">
-            {cards.map((card) => <li key={card.id}><Link to={urls.card(card.companyId, card.number)}>{card.title}</Link><p className="help">{card.needsYou?.text}</p></li>)}
-          </ul>
-        </>
+        <ul className="pile">
+          {cards.map((card) => <li key={card.id}><Link to={urls.card(card.companyId, card.number)}>{card.title}</Link><p className="help">{card.needsYou?.text}</p></li>)}
+        </ul>
       )}
     </Near>
   );

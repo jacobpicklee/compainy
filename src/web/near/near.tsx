@@ -1,9 +1,23 @@
 // Something from the world, held close: a board, a sheet of paper, a screen.
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
-/** Clicking next to it or pressing Escape puts it back. */
-export function Near({ kind, label, close, back = "Back to the office", children, talking }: {
-  kind: string; label: string; close(): void; back?: string; children: ReactNode;
+/**
+ * Always fits in the window: only what's between the head and the foot scrolls.
+ * Clicking next to it or pressing Escape puts it back.
+ */
+export function Near({ kind, label, close, back = "Back to the office", head, foot, split, children, talking }: {
+  /** Its classes in near.css. One with a `height` there is always that tall, otherwise it's as tall as what's in it. */
+  kind: string;
+  label: string;
+  close(): void;
+  back?: string;
+  /** Stays at the top, next to the ×. */
+  head?: ReactNode;
+  /** Stays at the bottom. */
+  foot?: ReactNode;
+  /** The children are `Scroll`s that each scroll by themselves, such as columns, instead of all of it at once. */
+  split?: boolean;
+  children: ReactNode;
   /** Somebody stands in front of the room, instead of something in the hand. */
   talking?: boolean;
 }) {
@@ -15,8 +29,8 @@ export function Near({ kind, label, close, back = "Back to the office", children
     const dialog = ref.current!;
     held.current = true;
     if (!dialog.open) dialog.showModal();
-    // Taking the focus scrolls to the middle of something tall.
-    dialog.scrollTop = 0;
+    // So that the arrow keys scroll right away.
+    dialog.querySelector<HTMLElement>(".scroll")?.focus({ preventScroll: true, focusVisible: false });
     return () => {
       held.current = false;
       dialog.close();
@@ -36,13 +50,22 @@ export function Near({ kind, label, close, back = "Back to the office", children
       onClick={(event) => event.target === event.currentTarget && pressed.current === event.currentTarget && close()}
     >
       <div className={`prop ${kind}`} tabIndex={-1}>
-        {/* Stays in sight while something long scrolls by. */}
-        {!talking && <div className="rail"><PutBack close={close} label={back} /></div>}
-        {children}
+        {talking ? children : (
+          <>
+            <header className="head"><div>{head}</div><PutBack close={close} label={back} /></header>
+            {split ? <div className="body split">{children}</div> : <Scroll className="body" label={label}>{children}</Scroll>}
+            {foot && <footer className="foot">{foot}</footer>}
+          </>
+        )}
       </div>
     </dialog>
   );
 }
+
+/** A part that scrolls by itself, also with the arrow keys. */
+export const Scroll = ({ className = "", label, ...rest }: ComponentProps<"div"> & { label: string }) => (
+  <div {...rest} className={`scroll ${className}`} tabIndex={0} role="group" aria-label={label} />
+);
 
 export const PutBack = ({ close, label = "Back to the office" }: { close(): void; label?: string }) => (
   <button type="button" className="put-back" onClick={close} aria-label={label}>×</button>

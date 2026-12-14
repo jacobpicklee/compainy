@@ -14,8 +14,7 @@ export function Lease({ first, close }: { first: boolean; close(): void }) {
   const [branch, setBranch] = useState("");
   const { busy, error, run } = useAction();
   return (
-    <Near kind="sheet slim" label="Start a company" close={close} back="Back to the street">
-      <h2>{first ? "Start your first company" : "Start a company"}</h2>
+    <Near kind="sheet slim" label="Start a company" close={close} back="Back to the street" head={<h2>{first ? "Start your first company" : "Start a company"}</h2>}>
       <p>This floor is empty. Give it a name and a project to work on, and a team of eleven moves in.</p>
       {first && (
         <ol className="steps">

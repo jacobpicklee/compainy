@@ -12,8 +12,7 @@ import { PlanLimits } from "./plan.tsx";
 export function FrontDesk({ close }: { close(): void }) {
   const { status } = useApp();
   return (
-    <Near kind="sheet slim clipboard" label="Front desk" close={close} back="Back to the street">
-      <h2>Front desk</h2>
+    <Near kind="sheet slim clipboard" label="Front desk" close={close} back="Back to the street" head={<h2>Front desk</h2>}>
       {status ? (
         <>
           <p>
