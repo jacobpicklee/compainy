@@ -45,6 +45,17 @@ the entrance of the building, choose "Open on another device", and scan the code
 The address stays until you run `bun run share --off`. If a phone asks you to sign in
 again, scan a new code: Safari forgets the key of a site you haven't used for a week.
 
+## Putting work live
+
+Approving a card merges it. If the project runs somewhere, give the company a deploy command
+too: click the computer on your desk, then "Company". From then on, approving also runs that
+command in the project folder, and the card is done once it's live. If that goes wrong, the
+card comes back to you with the reason and a button to try again.
+
+The command runs outside the sandbox, so it only ever follows your own approval. It should
+exit with 0 only when the new version works, say what went wrong in its last line, and be safe
+to run again.
+
 ## On Discord
 
 Every company can have a channel on your own Discord server, where its Project Manager

@@ -12,6 +12,7 @@ export function CompanyForm({ company }: { company: Company }) {
     name: company.name,
     branch: company.defaultBranch,
     autoMerge: company.settings.autoMerge,
+    deployCommand: company.settings.deployCommand ?? "",
     maxQaFailures: String(company.settings.maxQaFailures),
     hosts: company.settings.allowedDomains.join("\n"),
     readPaths: company.settings.readPaths.join("\n"),
@@ -32,6 +33,7 @@ export function CompanyForm({ company }: { company: Company }) {
             defaultBranch: values.branch.trim() === company.defaultBranch ? undefined : values.branch.trim(),
             settings: {
               autoMerge: values.autoMerge,
+              deployCommand: values.deployCommand.trim(),
               maxQaFailures: Number(values.maxQaFailures),
               allowedDomains: values.hosts.split(/[\s,]+/).filter(Boolean),
               readPaths: toLines(values.readPaths),
@@ -56,7 +58,13 @@ export function CompanyForm({ company }: { company: Company }) {
         <input type="checkbox" checked={values.autoMerge} aria-describedby="merge-help" onChange={(event) => set({ autoMerge: event.target.checked })} />
         Merge finished cards without asking me
       </label>
-      <p className="help" id="merge-help">Work that passes QA and the Architect's check goes straight to {company.defaultBranch}.</p>
+      <p className="help" id="merge-help">Work that passes QA and the Architect's check goes straight to {company.defaultBranch}. Not possible with a deploy command.</p>
+
+      <label>
+        Deploy command
+        <input value={values.deployCommand} maxLength={2000} placeholder="scripts/deploy.sh" autoComplete="off" autoCapitalize="off" spellCheck={false} aria-describedby="deploy-help" onChange={(event) => set({ deployCommand: event.target.value })} />
+      </label>
+      <p className="help" id="deploy-help">Runs in the project folder after you approve a card, to put it live. It isn't held back by the sandbox. Leave it empty if approving should only merge.</p>
 
       <label>
         QA failures before the Architect steps in

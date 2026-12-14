@@ -19,6 +19,9 @@ export function Board({ state, close }: Close) {
   const { company, cards } = state;
   const [showCancelled, setShowCancelled] = useState(false);
   const cancelled = cardsIn(state, "cancelled").length;
+  const columns = [...BOARD, ...(showCancelled ? (["cancelled"] as const) : [])].flatMap((column) =>
+    column === "done" && cardsIn(state, "deploying").length ? (["deploying", column] as const) : [column],
+  );
   const lanes = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const last = lastCard && lanes.current!.querySelector<HTMLElement>(`[data-card="${CSS.escape(lastCard)}"]`);
@@ -33,7 +36,7 @@ export function Board({ state, close }: Close) {
   return (
     <Near kind="cork" label="Task board" close={close}>
       <div ref={lanes} className="lanes" tabIndex={0} role="group" aria-label="Task board, scroll sideways for more">
-        {[...BOARD, ...(showCancelled ? (["cancelled"] as const) : [])].map((column) => (
+        {columns.map((column) => (
           <Lane key={column} column={column} cards={cardsIn(state, column)} tasks={Object.values(state.tasks)} agents={Object.values(state.agents)}>
             {column === "inbox" && <NewCard companyId={company!.id} isFirst={Object.keys(cards).length === 0} />}
           </Lane>

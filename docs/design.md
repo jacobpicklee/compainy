@@ -28,6 +28,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Store | `src/server/store.ts` | SQLite tables and the event log |
 | Git | `src/server/git.ts` | Branches, worktrees, commits, merges |
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
+| Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
@@ -70,7 +71,8 @@ like. A theme with mistakes goes back to it with the drawing and the row to fix.
 | (QA) | `architect.sign_off` | Architect checks the combined result: signs off, or adds tasks |
 | (QA) | `pm.wrap_up` | PM updates the docs on the card's branch and calls `submit_report` |
 | Approval | none | Owner approves (skipped when `autoMerge` is on), or asks for changes |
-| Done | none | The card's branch is merged into the default branch |
+| Deploying | none | The company's deploy command has put it live. Only in companies that have one |
+| Done | none | The card's branch is merged into the default branch, and live if there is a deploy command |
 
 - **Requests for changes** by the owner start a new `architect.design` job with
   the owner's words. Existing merged tasks stay; new tasks are added.
@@ -81,6 +83,31 @@ like. A theme with mistakes goes back to it with the drawing and the row to fix.
   rewrites the task with `revise_task` (optionally for the other developer),
   which resets the count, or asks the owner. A second escalation of the same task
   goes straight to the owner.
+
+## Deploying
+
+Agents can't deploy: the sandbox keeps them away from Docker and everything else that runs on
+this Mac. So the server does it, with the company's `deployCommand`, say `scripts/deploy.sh`.
+
+- **Only the owner's approval leads to it.** The command runs the team's code outside the
+  sandbox, with the owner's rights. So it can't be combined with `autoMerge`, and neither the PM
+  nor anybody else on the team can start it.
+- **It runs in the owner's checkout,** where warm build folders are, and only if that has the
+  default branch checked out with nothing uncommitted. While it runs, no other card can be
+  approved, because merging would change the files under it.
+- **One deploy is for every card merged by then.** It takes a place among the
+  `maxConcurrentTurns`, because it builds too, but a paused company, the budget and plan limits
+  don't hold it back.
+- **When it fails,** the card stays in Deploying and needs the owner (`failed`), with the last
+  line of the output. All of it is in `~/.compainy/deploys/<company id>.log`. Trying again runs the
+  command again. Taking the command away from the company ends the wait.
+- **The command has to be safe to repeat.** A deploy that the server's own stop cut off gets
+  SIGTERM and runs again at the next start. It's in a process group of its own, so one that is
+  in the middle of swapping versions can ignore the signal and finish. After an hour it's
+  stopped. Putting the old version back after a failure is the command's own job, because only
+  the project knows how.
+
+Without a deploy command, the PM's report says that approving doesn't put the work live.
 
 ## Talking
 
@@ -197,7 +224,7 @@ companies go on working.
 - On a pass, the server merges the task branch into the card branch. A conflict goes
   back to the developer as a fix: the server merges the card branch into the task
   branch, leaves the conflict markers, and the developer resolves them.
-- Approval merges the card branch into the default branch. If the owner has that
+- Approval merges the card branch into the default branch. While a deploy runs, it's refused. If the owner has that
   branch checked out with uncommitted changes, the merge is refused and nothing is
   touched. If another branch is checked out, the owner's checkout isn't touched.
 - `defaultBranch` is the branch checked out when the company was created, unless the

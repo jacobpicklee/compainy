@@ -29,6 +29,13 @@ export interface CompanySettings {
    * Servers a command starts itself need no entry. Default [].
    */
   localPorts?: number[];
+  /**
+   * Run by the server in `repoPath` after the owner approved a card and it was merged, e.g.
+   * "scripts/deploy.sh". Exit code 0 means it's live; otherwise the owner gets the last line it
+   * printed. Not together with autoMerge, because it runs the team's code outside the sandbox.
+   * Default "": merging is the end.
+   */
+  deployCommand?: string;
 }
 
 export interface Company {
@@ -86,6 +93,7 @@ export type Column =
   | "in_progress"
   | "qa"
   | "approval"
+  | "deploying" // merged, and not live yet. Only in companies with a deploy command
   | "done"
   | "cancelled"; // not shown on the board by default
 
@@ -113,6 +121,8 @@ export interface Card {
   /** Markdown progress report written by the PM when the work is finished. */
   report: string | null;
   branch: string | null;
+  /** The server has put it live. Otherwise done means merged. */
+  deployed?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -370,8 +380,8 @@ export interface Addresses {
 // Also, with no request body:
 //   GET  /api/status                      -> EngineStatus
 //   PATCH /api/settings (Partial<Settings>) -> EngineStatus
-//   POST /api/cards/:id/approve           -> Card   merge the branch
-//   POST /api/cards/:id/retry             -> Card   run the failed job again
+//   POST /api/cards/:id/approve           -> Card   merge the branch, and deploy it if there is a deploy command
+//   POST /api/cards/:id/retry             -> Card   run the failed job, or the deploy, again
 //   POST /api/cards/:id/cancel            -> Card
 //   GET  /api/companies/:id/events?after=<seq>&limit=<n> -> CompanyEvent[]
 

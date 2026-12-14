@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { call, ok, ownerGit, until, World } from "./testing.ts";
@@ -62,6 +62,110 @@ test("autoMerge finishes without the owner, but a dirty checkout still brings it
   const card = await world.needs(world.add("Two").id, "approval");
   expect(card.needsYou!.text).toContain("uncommitted changes");
   expect(await readFile(join(world.repo, "README.md"), "utf8")).toBe("# Half an idea\n");
+});
+
+/** A company whose deploy copies what is in its checkout, unless `broken` is there. */
+async function createDeploying(options?: Partial<EngineOptions>) {
+  await create(options);
+  await writeFile(
+    join(world.root, "deploy.sh"),
+    `echo x >> "$1/runs"; if [ -e "$1/broken" ]; then echo "Warming up"; printf '\\033[31mThe oven is cold.\\033[0m\\n'; exit 3; fi; while [ -e "$1/slow" ]; do sleep 0.05; done; rm -rf "$1/live"; cp -R . "$1/live"\n`,
+  );
+  await world.engine.updateCompany(world.company.id, { settings: { deployCommand: `sh '${world.root}/deploy.sh' '${world.root}'` } });
+}
+const at = (name: string) => join(world.root, name);
+const deploysRun = async () => (existsSync(at("runs")) ? (await readFile(at("runs"), "utf8")).length / 2 : 0);
+
+test("with a deploy command, approving puts the card live before it's done", async () => {
+  await createDeploying();
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "approval");
+  expect(existsSync(at("live"))).toBe(false);
+  expect((await world.engine.approve(id)).column).toBe("deploying");
+  expect(await world.inColumn(id, "done")).toMatchObject({ deployed: true, needsYou: null });
+  expect(existsSync(at("live/fake-work"))).toBe(true);
+  expect(await deploysRun()).toBe(1);
+  await world.quiet();
+  expect(await branches()).toBe("main");
+});
+
+test("a deploy that fails comes to the owner with its last line, through a restart, and can be tried again", async () => {
+  await createDeploying();
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "approval");
+  await writeFile(at("broken"), "");
+  await world.engine.approve(id);
+  const card = await world.needs(id, "failed");
+  expect(card.column).toBe("deploying");
+  expect(card.needsYou!.text).toStartWith("It's merged, but deploying it didn't work. The oven is cold.\n");
+  const log = card.needsYou!.text.match(/output is in (.*)$/)![1]!;
+  expect(await readFile(log, "utf8")).toContain("Warming up");
+  expect((await world.engine.diff(id)).patch).toContain("fake-work/");
+  expect(world.engine.cancel(id)).rejects.toThrow("merged already");
+
+  // It waits for the owner, not for the next start.
+  await world.restart();
+  await Bun.sleep(100);
+  expect(await deploysRun()).toBe(1);
+  await rm(at("broken"));
+  expect(world.engine.retry(id).needsYou).toBeNull();
+  expect(await world.inColumn(id, "done")).toMatchObject({ deployed: true });
+  expect(() => world.engine.retry(id)).toThrow("Nothing on this card has failed");
+});
+
+test("a deploy needs the merged code in the owner's folder, and without the command the card is just done", async () => {
+  await createDeploying();
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "approval");
+  await ownerGit(world.repo, "checkout", "--quiet", "-b", "mine");
+  await world.engine.approve(id);
+  expect((await world.needs(id, "failed")).needsYou!.text).toContain("has mine checked out. Check out main there");
+  await ownerGit(world.repo, "checkout", "--quiet", "main");
+  await writeFile(join(world.repo, "idea.txt"), "Hm");
+  world.engine.retry(id);
+  await until("it says why again", () => world.card(id).needsYou?.text.includes("uncommitted changes"));
+  expect(world.card(id).needsYou!.text).toContain("idea.txt");
+  expect(await deploysRun()).toBe(0);
+
+  await world.engine.updateCompany(world.company.id, { settings: { deployCommand: "" } });
+  expect(await world.inColumn(id, "done")).toMatchObject({ deployed: false, needsYou: null });
+});
+
+test("a deploy takes a turn's place, holds back approvals, and runs again after a crash", async () => {
+  await createDeploying();
+  world.engine.updateSettings({ maxConcurrentTurns: 1 });
+  const { id } = world.add("One");
+  await world.needs(id, "approval");
+  const two = world.add("Two").id;
+  await world.needs(two, "approval");
+  await writeFile(at("slow"), "");
+  await world.engine.approve(id);
+  await until("it runs", () => existsSync(at("runs")));
+  expect(world.engine.approve(two)).rejects.toThrow("being deployed right now");
+
+  const turns = world.requests.length;
+  world.add("Three");
+  await Bun.sleep(150);
+  expect(world.requests).toHaveLength(turns);
+
+  await world.restart();
+  await until("it runs again", () => readFileSync(at("runs"), "utf8").length === 4);
+  await rm(at("slow"));
+  await world.inColumn(id, "done");
+  // Both made the same files, so this conflicts. It isn't approved again by itself.
+  expect((await world.engine.approve(two)).column).toBe("in_progress");
+  await world.needs(two, "approval");
+  expect((await world.engine.approve(two)).column).toBe("deploying");
+  await world.inColumn(two, "done");
+});
+
+test("nothing is deployed without the owner's approval", async () => {
+  await createDeploying();
+  const { id } = world.company;
+  expect(world.engine.updateCompany(id, { settings: { autoMerge: true } })).rejects.toThrow("needs your approval");
+  await world.engine.updateCompany(id, { settings: { deployCommand: "" } });
+  await world.engine.updateCompany(id, { settings: { autoMerge: true } });
+  expect(world.engine.updateCompany(id, { settings: { deployCommand: "true" } })).rejects.toThrow("needs your approval");
 });
 
 test("what QA leaves behind after a failure isn't handed in by the developer", async () => {

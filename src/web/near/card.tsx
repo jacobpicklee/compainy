@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Card } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
-import { COLUMN_NAMES, isOpen, needsOwner, type CompanyState } from "../lib/state.ts";
+import { COLUMN_NAMES, isUnmerged, needsOwner, type CompanyState } from "../lib/state.ts";
 import { visitorFor } from "../lib/room.ts";
 import { DOING } from "../lib/text.ts";
 import { Ago, Confirm, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
@@ -39,19 +39,20 @@ export function CardSheet({ card, state, close, back, done }: {
           <Needs card={card} state={state} />
         </div>
       )}
+      {card.column === "deploying" && !asks && <p className="now">You approved it, and it's going live now.</p>}
       {card.report && <><h3>The report</h3><Prose text={card.report} /></>}
       {reviewing && needsOwner(card) && (
         <>
           {!card.report && <p className="note-line">{card.needsYou!.text}</p>}
-          <Stamps card={card} approved={() => { done(); celebrate(); }} sentBack={done} />
+          <Stamps card={card} deploys={Boolean(state.company?.settings.deployCommand)} approved={() => { done(); celebrate(); }} sentBack={done} />
         </>
       )}
 
       <div className="folders">
         {card.requirements && <Doc title="Requirements" closed={tasks.length > 0}><Prose text={card.requirements} /></Doc>}
-        {card.design && <Doc title="Design" closed={reviewing || card.column === "done"}><Prose text={card.design} /></Doc>}
+        {card.design && <Doc title="Design" closed={reviewing || !isUnmerged(card)}><Prose text={card.design} /></Doc>}
         {tasks.length > 0 && (
-          <Doc title="Tasks" closed={card.column === "done"} note={`${passed} of ${tasks.length} passed`}>
+          <Doc title="Tasks" closed={!isUnmerged(card)} note={`${passed} of ${tasks.length} passed`}>
             <ol className="tasks">{tasks.map((task) => <TaskItem key={task.id} task={task} tasks={tasks} state={state} turns={turns} />)}</ol>
           </Doc>
         )}
@@ -60,12 +61,12 @@ export function CardSheet({ card, state, close, back, done }: {
         {turns.length > 0 && <WorkLog card={card} turns={turns} tasks={tasks} state={state} />}
       </div>
       <Conversation card={card} messages={messages} state={state} />
-      {isOpen(card) && <CancelButton card={card} branch={state.company?.defaultBranch} />}
+      {isUnmerged(card) && <CancelButton card={card} branch={state.company?.defaultBranch} />}
     </Near>
   );
 }
 
-function Stamps({ card, approved, sentBack }: { card: Card; approved(): void; sentBack(): void }) {
+function Stamps({ card, deploys, approved, sentBack }: { card: Card; /** Approving also puts it live. */ deploys: boolean; approved(): void; sentBack(): void }) {
   const { live } = useApp();
   const [text, setText] = useDraft(`changes:${card.id}`);
   const [asking, setAsking] = useState(text !== "");
@@ -105,7 +106,7 @@ function Stamps({ card, approved, sentBack }: { card: Card; approved(): void; se
             approved();
           })}
         >
-          {busy ? "Merging…" : "Approve"}
+          {busy ? "Merging…" : deploys ? "Approve and deploy" : "Approve"}
         </button>
         <button type="button" className="stamp no" disabled={busy} onClick={() => setAsking(true)}>Ask for changes</button>
       </div>

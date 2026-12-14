@@ -29,6 +29,7 @@ import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
 import type { Access, AgentRunner, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
 import type { Job, Store } from "../store.ts";
 import { chatDue, recoverChat, say, startChat } from "./chat.ts";
+import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
 import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
@@ -38,6 +39,9 @@ import { toolsFor } from "./tools.ts";
 import { finishJob } from "./workflow.ts";
 
 const MINUTE = 60_000;
+
+/** Its branch is part of the default branch now. */
+const isMerged = (card: Card) => card.column === "deploying" || card.column === "done";
 
 /** What a card that waits for approval says when there is nothing special about it. */
 export const WORK_IS_FINISHED = "The work is finished. Approve it, or ask for changes.";
@@ -99,6 +103,8 @@ export const newMessage = (
 export class Engine {
   readonly store: Store;
   readonly running = new Map<string, Run>();
+  /** Deploys going on, by company. */
+  private deploys = new Map<string, { abort: AbortController; done: Promise<void> }>();
   private runner: AgentRunner;
   private home: string;
   private fake: boolean;
@@ -186,9 +192,9 @@ export class Engine {
     if (this.timer) clearTimeout(this.timer);
     if (this.watchdog) clearInterval(this.watchdog);
     const runs = [...this.running.values()];
-    for (const run of runs) run.abort.abort();
+    for (const run of [...runs, ...this.deploys.values()]) run.abort.abort();
     await Promise.race([
-      Promise.all([...runs.map((run) => run.done), ...this.background]),
+      Promise.all([...[...runs, ...this.deploys.values()].map((run) => run.done), ...this.background]),
       Bun.sleep(10_000),
     ]);
   }
@@ -248,7 +254,7 @@ export class Engine {
     const card = this.card(cardId);
     const repo = this.repo(card.companyId);
     const merged = this.store.get<{ base: string; head: string }>(`merged:${cardId}`);
-    if (card.column === "done" && merged) return repo.diff(merged.base, merged.head, 1_000_000);
+    if (isMerged(card) && merged) return repo.diff(merged.base, merged.head, 1_000_000);
     if (!card.branch || !(await repo.branchExists(card.branch))) return { patch: "", truncated: false };
     const head = await repo.tip(card.branch);
     const base = await repo.mergeBase(await repo.tip(this.company(card.companyId).defaultBranch), head);
@@ -293,6 +299,9 @@ export class Engine {
         }
       }
       const next = { ...company, ...patch, settings: { ...company.settings, ...settings } };
+      if (next.settings.autoMerge && next.settings.deployCommand) {
+        throw new Refusal("A company with a deploy command can't merge without asking you, because deploying needs your approval. Turn one of them off.", 400);
+      }
       // The owner has settled how it looks, so an old failure is no news any more.
       if (patch.theme !== undefined && next.decorating?.state === "failed") next.decorating = null;
       this.store.putCompany(next);
@@ -386,6 +395,8 @@ export class Engine {
     const { companyId } = this.card(cardId);
     return this.repo(companyId).lock(async () => {
       if (this.card(cardId).column !== "approval") throw new Refusal("This card isn't waiting for approval.");
+      // The command builds from the folder that this would change.
+      if (this.deploys.has(companyId)) throw new Refusal("Another card is being deployed right now. Approve this one once it's live. Nothing was merged.");
       await this.mergeCard(cardId);
       return this.card(cardId);
     });
@@ -413,7 +424,7 @@ export class Engine {
     store.tx(() => {
       alsoInTx();
       if (result.status !== "conflict") {
-        store.updateCard(cardId, { column: "done" });
+        store.updateCard(cardId, { column: company.settings.deployCommand ? "deploying" : "done" });
         store.set(`note:${cardId}`, null);
         store.set(`cleanup:${cardId}`, true);
         this.log(card, `Card ${card.number} was merged into ${company.defaultBranch}.`);
@@ -495,7 +506,9 @@ export class Engine {
         return this.refreshNeedsYou(cardId, this.isOverBudget(this.company(card.companyId)));
       }
       const failed = this.store.cardJobs(cardId).filter((job) => job.state === "failed");
-      if (!failed.length) throw new Refusal("Nothing on this card has failed.");
+      const deploys = deployProblem(this, cardId) !== null;
+      if (deploys) retryDeploy(this, cardId);
+      if (!failed.length && !deploys) throw new Refusal("Nothing on this card has failed.");
       for (const job of failed) {
         this.store.updateJob(job.id, {
           state: "queued",
@@ -519,12 +532,13 @@ export class Engine {
       for (const run of this.running.values()) if (run.cardId === cardId) run.abort.abort();
     };
     // Cloning a large folder is the one slow step that would keep the owner waiting below.
-    if (column !== "done" && column !== "cancelled") stopRuns();
+    if (!["deploying", "done", "cancelled"].includes(column)) stopRuns();
     // Waits for a git step in progress, so a card is never both merged and cancelled.
     return this.repo(companyId).lock(async () => {
       const card = store.tx(() => {
         const { column } = this.card(cardId);
         if (column === "done") throw new Refusal("This card is already done.");
+        if (column === "deploying") throw new Refusal("This card is merged already, so it can't be cancelled any more.");
         if (column === "cancelled") throw new Refusal("This card is already cancelled.");
         for (const job of store.cardJobs(cardId)) {
           if (job.state !== "done" && job.state !== "cancelled") store.updateJob(job.id, { state: "cancelled" });
@@ -594,7 +608,7 @@ export class Engine {
   status(): EngineStatus {
     return {
       fake: this.fake,
-      runningTurns: [...this.running.values()].filter((run) => run.turnId).length,
+      runningTurns: [...this.running.values()].filter((run) => run.turnId).length + this.deploys.size,
       queuedJobs: this.store.jobs("queued").length + this.store.companies().filter((company) => company.decorating?.state === "queued").length,
       settings: this.settings(),
       usagePause: this.usagePause(),
@@ -735,6 +749,8 @@ export class Engine {
       const name = this.store.agent(failed.agentId)?.name ?? "An agent";
       return { reason: "failed", text: `${name} couldn't finish. ${failed.error}`, messageId: null };
     }
+    const problem = deployProblem(this, card.id);
+    if (problem) return { reason: "failed", text: deployFailed(problem), messageId: null };
     if (card.column === "approval") {
       const note = this.store.get<string>(`note:${card.id}`);
       return { reason: "approval", text: note ?? WORK_IS_FINISHED, messageId: null };
@@ -779,7 +795,22 @@ export class Engine {
   }
 
   private turnsRunning(): number {
-    return [...this.running.values()].filter((run) => run.turnId && !run.beside).length;
+    return [...this.running.values()].filter((run) => run.turnId && !run.beside).length + this.deploys.size;
+  }
+
+  /** Takes a place among the turns, because it builds too. The owner has approved it, so nothing else holds it back. */
+  private startDeploy(company: Company) {
+    if (this.deploys.has(company.id)) return;
+    if (!company.settings.deployCommand) return settleDeploy(this, company.id, false);
+    if (!deployDue(this, company.id) || this.turnsRunning() >= this.settings().maxConcurrentTurns) return;
+    const abort = new AbortController();
+    const done = deploy(this, company, this.home, abort.signal)
+      .catch((error) => console.error("A deploy went wrong:", error))
+      .finally(() => {
+        this.deploys.delete(company.id);
+        this.poke();
+      });
+    this.deploys.set(company.id, { abort, done });
   }
 
   private tick() {
@@ -802,6 +833,8 @@ export class Engine {
       mayStart.add(company.id);
       this.startNextCard(company);
     }
+
+    for (const company of store.companies()) this.startDeploy(company);
 
     const queued = store.jobs("queued");
     for (const job of [...queued.filter((job) => job.kind === "answer"), ...queued.filter((job) => job.kind !== "answer")]) {
@@ -1128,7 +1161,7 @@ export class Engine {
     const repo = this.repo(company.id);
     let card = this.card(job.cardId);
     const path = this.cardPath(card);
-    const isOver = card.column === "done" || card.column === "cancelled";
+    const isOver = isMerged(card) || card.column === "cancelled";
     run.cwd = path;
 
     if (isOver) {
@@ -1210,7 +1243,7 @@ export class Engine {
     const { store } = this;
     const card = this.card(cardId);
     const repo = this.repo(card.companyId);
-    const isOver = card.column === "done" || card.column === "cancelled";
+    const isOver = isMerged(card) || card.column === "cancelled";
     const inUse = (path: string) => [...this.running.values()].some((run) => run.cwd === path || (run.cwd === null && run.cardId === cardId));
     let complete = true;
     const remove = async (path: string, branch: string | null) => {

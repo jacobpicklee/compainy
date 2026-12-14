@@ -88,7 +88,7 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
           done();
           const { column } = engine.card(cardId);
           // Answering a question about a finished card needed a folder again.
-          if (column === "done" || column === "cancelled") store.set(`cleanup:${cardId}`, true);
+          if (["deploying", "done", "cancelled"].includes(column)) store.set(`cleanup:${cardId}`, true);
         });
     }
   });
@@ -216,7 +216,7 @@ async function wrapUp(engine: Engine, job: Job, done: () => void) {
   const { store } = engine;
   const { settings } = engine.company(job.companyId);
   let note: string | null = null;
-  if (settings.autoMerge) {
+  if (settings.autoMerge && !settings.deployCommand) {
     if ((store.get<number>(`conflicts:${job.cardId}`) ?? 0) >= MAX_AUTO_CONFLICTS) {
       note = "The default branch keeps changing in ways that conflict with this card, so it wasn't merged by itself. Approve it to try once more.";
     } else {
