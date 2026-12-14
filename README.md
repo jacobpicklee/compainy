@@ -58,9 +58,9 @@ to run again.
 
 ## On Discord
 
-Every company can have a channel on your own Discord server, where its Project Manager
-answers you. Ask for something and they add a card; ask how it's going and they tell you.
-A card that needs you gets a thread with the question, or with buttons to approve it.
+Every company can have a category on your own Discord server, with a channel called `pm` where
+its Project Manager answers you. Ask for something and they add a card; ask how it's going and
+they tell you. A card that needs you gets a thread with the question, or with buttons to approve it.
 
 ```sh
 bun run discord

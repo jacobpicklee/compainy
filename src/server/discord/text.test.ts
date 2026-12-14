@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Agent, Company } from "../../shared/types.ts";
 import { faceOf } from "./face.ts";
-import { channelName, pieces, toDiscord } from "./text.ts";
+import { pieces, toDiscord } from "./text.ts";
 
 test("turns what Discord doesn't know into something it does", () => {
   expect(toDiscord("#### Small\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] Done\n- [ ] Open")).toBe("**Small**\n\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n```\n\n- ☑ Done\n- ☐ Open");
@@ -24,10 +24,6 @@ test("long texts are cut between paragraphs, and code stays code", () => {
   expect(code.at(-1)).toEndWith("That's it.");
   expect(pieces("x".repeat(50_000)).at(-1)).toContain("on the website");
   expect(pieces("")).toEqual([]);
-});
-
-test("names channels after companies", () => {
-  expect(["Kitty Co.", "Café & Söhne", "!!!"].map(channelName)).toEqual(["kitty-co", "cafe-sohne", "company"]);
 });
 
 test("draws a face", () => {

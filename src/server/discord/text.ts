@@ -47,7 +47,3 @@ export function pieces(markdown: string, max = MAX_MESSAGE): string[] {
   if (cut) all.push("-# There's more. The whole text is on the website.");
   return all;
 }
-
-/** The name of a company as Discord writes channels. */
-export const channelName = (company: string) =>
-  company.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 90) || "company";
