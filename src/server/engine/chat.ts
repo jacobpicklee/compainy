@@ -246,7 +246,7 @@ function chatTools(engine: Engine, run: Run, agent: Agent, messages: Message[]):
       const names = new Map(store.agents(companyId).map(({ id, name }) => [id, name]));
       const said = store.cardMessages(found.id).slice(-12).map((message) => `${message.from === "user" ? "The owner" : (names.get(message.from) ?? "The server")} (${message.kind}): ${cap(message.body, 1500)}`);
       const parts: [string, string | null][] = [
-        ["What was asked", found.body], ["Requirements", found.requirements], ["Agreed mock-up", found.mockup?.text ?? null], ["Design", found.design], ["Tasks", tasks.join("\n\n")], ["InfoSec's verdict", found.security ?? null], ["Report", found.report],
+        ["What was asked", found.body], ["Requirements", found.requirements], ["Reproducing the bug", found.reproduction ?? null], ["Agreed mock-up", found.mockup?.text ?? null], ["Design", found.design], ["Tasks", tasks.join("\n\n")], ["InfoSec's verdict", found.security ?? null], ["Report", found.report],
         ["Waiting for the owner", found.needsYou && found.needsYou.text], ["Latest messages", said.join("\n\n")],
       ];
       return [`# Card ${found.number}: ${found.title}`, `In ${found.column.replace("_", " ")}.`, ...parts.flatMap(([title, body]) => (body ? [`## ${title}\n\n${cap(body, 12_000)}`] : []))].join("\n\n");

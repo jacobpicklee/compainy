@@ -33,12 +33,14 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
           done();
           store.updateCard(cardId, { column: "design" });
           const uiux = result.type === "submitted" && result.mockup && engine.hired(companyId, "uiux");
-          if (uiux) engine.enqueue({ kind: "uiux.mockup", agentId: uiux.id, cardId });
+          if (result.type === "submitted" && result.bug) engine.enqueue({ kind: "qa.reproduce", agentId: engine.byRole(companyId, "qa").id, cardId });
+          else if (uiux) engine.enqueue({ kind: "uiux.mockup", agentId: uiux.id, cardId });
           else toDesign(engine, job);
         });
         return;
 
       case "uiux.mockup":
+      case "qa.reproduce":
         await putBack(engine, companyId, engine.cardPath(engine.card(cardId)));
         store.tx(() => {
           done();

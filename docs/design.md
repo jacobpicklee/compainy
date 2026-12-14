@@ -57,7 +57,7 @@ vulnerabilities in `vulnerabilities/`.
 | Junior Developer | Sonnet 5.5, low | code | `submit_work`, `ask_architect` |
 | UI/UX Engineer (optional) | Opus 5.5, medium | code | `submit_mockup`, `finish_mockup`, `submit_work`, `ask_architect`, `ask_owner` |
 | Code Reviewer (optional) | Opus 5.5, medium | read | `submit_review` |
-| QA | Sonnet 5.5, medium | test | `submit_qa` |
+| QA | Sonnet 5.5, medium | test | `submit_reproduction`, `submit_qa`, `ask_owner` |
 | InfoSec (optional) | Opus 5.5, high | test | `submit_security`, `ask_owner` |
 | Muse (optional) | Opus 5.5, medium | read | `suggest_ideas`, `make_card`, `pass_on_idea`, `reply` |
 | Janitor (optional) | none | none | none: they are ordinary code |
@@ -65,6 +65,11 @@ vulnerabilities in `vulnerabilities/`.
 New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
 that job.
+
+**How they work.** Every role that has turns gets rules of its own in its system prompt (`CRAFT` in
+`engine/prompts.ts`), and each job adds what only that job needs. They are based on
+[pstack](https://github.com/cursor/plugins/tree/main/pstack), which isn't installed: it is made
+for one agent that does everything, starts helpers and commits, and here the server does that.
 
 **Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer, InfoSec, Muse and the Janitor go, and hire them, at any time.
 Companies from before these roles existed start without them. Whoever is let go is only marked
@@ -113,6 +118,7 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 | Inbox | none | The PM is free; cards start in order |
 | PM Review | `pm.review` | PM calls `submit_requirements`, or asks the owner |
 | Design | `uiux.mockup` | The owner agrees to a mock-up. Only if the PM asked for one |
+| Design | `qa.reproduce` | QA has tried to make the bug happen. Only if the PM says the card reports one |
 | Design | `architect.design` | Architect calls `submit_design` with a design and 1 to 8 tasks |
 | In Progress | `dev.work`, `dev.fix` | The developer hands the task in |
 | In Progress | `reviewer.review` | The Code Reviewer approves it, or sends it back |
@@ -131,6 +137,12 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
   from the owner. Without a browser, they describe it in words with `ask_owner`. The agreed mock-up
   goes to the Architect, to the UI/UX Engineer, the Code Reviewer and QA for the UI/UX Engineer's tasks,
   and its text to the PM for the report. Changes the owner asks for later need no new one.
+- **A bug** is made to happen before anybody designs the fix. The PM sets `bug` in
+  `submit_requirements`, and not together with a mock-up. QA calls `submit_reproduction` with the
+  exact steps, or with what they tried, and the card goes on either way. `card.reproduction` goes to the
+  Architect, the developers, QA and the PM. If the bug didn't happen, the Architect may not design a fix
+  on a guess, and the owner's report says so. Files QA leaves behind are discarded. Changes the owner asks for later
+  don't start this again.
 - **The UI/UX Engineer's tasks** are whatever changes what people see or how they use it. The
   Architect gives them out like any other (`assignee: "uiux"`), and they go through review and QA.
 - **The code review and the security check** are left out when nobody has that job, or when
@@ -255,7 +267,7 @@ can retry. **After a restart**, running jobs go back in the queue and resume the
 session if they have one.
 
 **Sessions.** The PM, the Architect and InfoSec keep one session per card. The
-developers, the Code Reviewer and QA keep one per task. The UI/UX Engineer has one for the
+developers, the Code Reviewer and QA keep one per task, and QA one more for reproducing a bug. The UI/UX Engineer has one for the
 mock-up and one per task. Agents share knowledge through
 stored documents and the repo, never through each other's transcripts.
 

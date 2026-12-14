@@ -8,6 +8,7 @@ import type { OfficeTool } from "../runner/types.ts";
 import type { Job, JobKind, JobResult } from "../store.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
 import { MAX_QUESTIONS, MAX_SECURITY_ROUNDS, MAX_SIGN_OFF_ROUNDS } from "./limits.ts";
+import { REPRODUCED } from "./prompts.ts";
 import { needsReview } from "./workflow.ts";
 
 /** Nobody sees what an agent writes after its last tool call, so a summary there is wasted. */
@@ -40,7 +41,7 @@ const pictureInput = z.object({
 const findingInput = z.object({
   where: text(500).describe("File and line, or the name of what it is about."),
   problem: text(4000),
-  instead: text(4000).describe("The smaller alternative, concretely."),
+  instead: text(4000).describe("What to do instead, concretely."),
 });
 
 const holeInput = z.object({
@@ -54,6 +55,7 @@ const JOB_TOOLS: Record<JobKind, string[]> = {
   "pm.review": ["submit_requirements", "ask_owner"],
   "pm.wrap_up": ["submit_report", "ask_owner"],
   "uiux.mockup": ["submit_mockup", "finish_mockup", "ask_owner"],
+  "qa.reproduce": ["submit_reproduction", "ask_owner"],
   "architect.design": ["submit_design", "ask_pm", "ask_owner"],
   "architect.sign_off": ["sign_off", "ask_pm", "ask_owner"],
   "architect.escalation": ["revise_task", "ask_pm", "ask_owner"],
@@ -209,15 +211,18 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
       "Stores the requirements and hands them on. Ends the job.",
       {
         requirements: text(60_000).describe("Markdown."),
+        bug: z.boolean().default(false).describe("Whether the card reports something that is broken. QA makes it happen first."),
         ...(uiux && { mockup: z.boolean().default(false).describe("Whether the owner should see a mock-up first. Only for a new screen or a big change to a layout.") }),
         bubble,
       },
       inTx((input) => {
-        store.updateCard(start.cardId, { requirements: input.requirements });
+        const { bug } = input;
         const mockup = input.mockup === true;
-        const next = (mockup && uiux) || architect;
+        if (bug && mockup) throw new Error("A card can't have both bug and mockup. Choose one: a fix rarely needs a mock-up.");
+        store.updateCard(start.cardId, { requirements: input.requirements });
+        const next = bug ? qa : (mockup && uiux) || architect;
         say(next.id, "handoff", input.requirements, input.bubble);
-        record({ type: "submitted", mockup });
+        record({ type: "submitted", mockup, bug });
         return `The requirements are with ${next.name}. ${STOP}`;
       }),
     ),
@@ -254,6 +259,23 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         say(architect.id, "handoff", input.agreed, input.bubble);
         record({ type: "submitted" });
         return `The mock-up is with the Architect. ${STOP}`;
+      }),
+    ),
+
+    tool(
+      "submit_reproduction",
+      "Hands what you found out about the bug on to the Architect. Ends the job.",
+      {
+        reproduced: z.boolean().describe("Whether you made the bug happen."),
+        report: text(40_000).describe("Markdown."),
+        bubble,
+      },
+      inTx((input) => {
+        const reproduction = `${input.reproduced ? REPRODUCED : "**Not reproduced.**"}\n\n${input.report}`;
+        store.updateCard(start.cardId, { reproduction });
+        say(architect.id, "report", reproduction, input.bubble);
+        record({ type: "submitted" });
+        return `Your report is with the Architect. ${STOP}`;
       }),
     ),
 

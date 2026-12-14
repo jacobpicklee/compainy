@@ -58,6 +58,7 @@ export function CardSheet({ card, state, close, back, done }: {
       <div className="folders">
         {card.requirements && <Doc title="Requirements" closed={tasks.length > 0}><Prose text={card.requirements} /></Doc>}
         {card.mockup && <Doc title="Mock-up" closed={tasks.length > 0}><Prose text={card.mockup.text} /><Pictures pictures={card.mockup.pictures} /></Doc>}
+        {card.reproduction && <Doc title="Reproducing the bug" closed={tasks.length > 0}><Prose text={card.reproduction} /></Doc>}
         {card.design && <Doc title="Design" closed={reviewing || !isUnmerged(card)}><Prose text={card.design} /></Doc>}
         {tasks.length > 0 && (
           <Doc title="Tasks" closed={!isUnmerged(card)} note={`${passed} of ${tasks.length} passed`}>
