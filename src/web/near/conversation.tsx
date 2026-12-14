@@ -14,8 +14,7 @@ export function Conversation({ card, messages, state }: { card: Card; messages: 
   const [all, setAll] = useState(false);
   const shown = all ? messages : messages.slice(-LATEST);
   return (
-    <section className="conversation" aria-labelledby="conversation">
-      <h3 id="conversation">What was said</h3>
+    <div className="conversation">
       {messages.length > shown.length && <button type="button" className="quiet" onClick={() => setAll(true)}>Show all {messages.length} messages</button>}
       {messages.length === 0 ? (
         <p className="help">Nobody has said anything about this card yet.</p>
@@ -23,7 +22,7 @@ export function Conversation({ card, messages, state }: { card: Card; messages: 
         <ol>{shown.map((message) => <MessageItem key={message.id} message={message} state={state} />)}</ol>
       )}
       <Composer card={card} state={state} />
-    </section>
+    </div>
   );
 }
 
