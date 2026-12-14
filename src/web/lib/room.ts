@@ -4,7 +4,7 @@ import type { Agent, Card, Company, EngineStatus, Message, Role } from "../../sh
 import { lookOf } from "../office/looks.ts";
 import type { Teammate } from "../office/room.tsx";
 import { BOARD, isUnmerged, needsOwner, shorten, type CompanyState } from "./state.ts";
-import { byRole, DOING, ROLE_NAMES } from "./text.ts";
+import { DOING, ROLE_NAMES, teamOf } from "./text.ts";
 
 const NOTES = ["#f6d55c", "#f2a0b5", "#9fd0ea", "#b5d98a", "#f5b87f", "#cbb5ea"];
 /** A card keeps its colour wherever it hangs. */
@@ -29,7 +29,7 @@ type Known = Pick<CompanyState, "agents" | "cards" | "messages" | "turns">;
 
 /** Who comes to the owner's desk about a card. */
 export function visitorFor(card: Card, state: Known): Agent | undefined {
-  const agents = Object.values(state.agents);
+  const agents = teamOf(Object.values(state.agents));
   const pm = agents.find(({ role }) => role === "pm");
   const { reason, messageId, text } = card.needsYou!;
   // Nobody on the team deploys, so nobody else can have failed at it.
@@ -37,12 +37,12 @@ export function visitorFor(card: Card, state: Known): Agent | undefined {
   if (messageId) {
     const asked = state.messages[messageId];
     // Old messages aren't loaded. Whoever waits on this card is the one who asked.
-    return (asked && state.agents[asked.from]) ?? agents.find(({ activity }) => activity.state === "waiting" && activity.cardId === card.id) ?? pm;
+    return agents.find(({ id }) => id === asked?.from) ?? agents.find(({ activity }) => activity.state === "waiting" && activity.cardId === card.id) ?? pm;
   }
   // The explanation starts with the name. Otherwise it's whoever had the last bad turn.
   const named = agents.find(({ name }) => text.startsWith(`${name} `));
   const turn = Object.values(state.turns).filter((turn) => turn.cardId === card.id && turn.outcome && turn.outcome !== "completed").sort((a, b) => b.startedAt - a.startedAt)[0];
-  return named ?? (turn && state.agents[turn.agentId]) ?? pm;
+  return named ?? agents.find(({ id }) => id === turn?.agentId) ?? pm;
 }
 
 /** The cards each person comes for, oldest card first. */
@@ -75,7 +75,7 @@ export interface RoomState {
 export function roomOf(state: CompanyState, now: number): RoomState {
   const asking = visits(state);
   return {
-    team: Object.values(state.agents).sort(byRole).map((agent) => ({
+    team: teamOf(Object.values(state.agents)).map((agent) => ({
       id: agent.id, role: agent.role, name: agent.name, look: lookOf(agent), state: agent.activity.state, asking: agent.id in asking,
       about: `${agent.name}, ${ROLE_NAMES[agent.role]}. ${agent.id in asking ? "Waiting for you at your desk" : doing(agent, state.cards)}`,
     })),

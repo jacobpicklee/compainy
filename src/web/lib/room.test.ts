@@ -52,6 +52,13 @@ describe("the room", () => {
     expect(team[0]?.about).toBe("Mabel, Project Manager. Free right now");
   });
 
+  test("has nobody in it who left, and nobody who left comes to the owner", () => {
+    const left = person("reviewer", "Odile", { away: true });
+    const state = office({ agents: [...agents, left, person("infosec", "Bram")], cards: [needing(1, { reason: "failed", text: "Odile couldn't finish." })] });
+    expect(roomOf(state, 0).team.map(({ role }) => role)).toEqual(["pm", "architect", "senior_dev", "junior_dev", "qa", "infosec"]);
+    expect(who(state)).toEqual({ pm: [1] });
+  });
+
   test("hangs every card that isn't cancelled on the board, and counts the papers in the tray", () => {
     const cards = [
       needing(1, { reason: "approval" }, { column: "approval" }), card({ id: "c2", number: 2 }), card({ id: "c3", number: 3, column: "cancelled" }),

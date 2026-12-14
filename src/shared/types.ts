@@ -3,7 +3,10 @@
 
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
-export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa";
+export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec";
+/** Roles a company can do without. The others are needed to finish a card. */
+export const OPTIONAL_ROLES = ["reviewer", "infosec"] as const satisfies readonly Role[];
+export type OptionalRole = (typeof OPTIONAL_ROLES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface CompanySettings {
@@ -83,6 +86,8 @@ export interface Agent {
   effort: Effort;
   /** Picks the look of the pixel sprite. */
   spriteSeed: number;
+  /** Doesn't work here any more. Kept, because old cards and messages name them. */
+  away?: boolean;
   activity: Activity;
 }
 
@@ -120,6 +125,8 @@ export interface Card {
   design: string | null;
   /** Markdown progress report written by the PM when the work is finished. */
   report: string | null;
+  /** Markdown. InfoSec's verdict on the work as it is now. Null or missing: not checked. */
+  security?: string | null;
   branch: string | null;
   /** The server has put it live. Otherwise done means merged. */
   deployed?: boolean;
@@ -130,6 +137,7 @@ export interface Card {
 export type TaskStatus =
   | "todo"
   | "in_progress"
+  | "review" // with the Code Reviewer
   | "qa"
   | "changes_requested"
   | "merged" // passed QA and merged into the card's branch
@@ -156,6 +164,10 @@ export interface Task {
   summary: string | null;
   /** QA's latest report. */
   qaReport: string | null;
+  /** The Code Reviewer's latest report, Markdown. */
+  review?: string | null;
+  /** Times the Code Reviewer has sent it back since it was written. */
+  reviewRounds?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -338,6 +350,11 @@ export interface UpdateAgentRequest {
   name?: string;
   model?: string;
   effort?: Effort;
+}
+/** POST /api/companies/:id/staff -> Agent. Hires somebody for an optional role, or lets them go. */
+export interface StaffRequest {
+  role: OptionalRole;
+  hired: boolean;
 }
 
 /** POST /api/companies/:id/cards -> Card */

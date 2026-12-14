@@ -191,7 +191,7 @@ export class RoomPainter {
     const style = (this.style = styleOf(theme));
     const key = `${w} ${floor} ${hour} ${style.outside} ${christmas}`;
     if (key !== this.viewKey) [this.view, this.viewKey] = [outside(w, floor, hour, style.outside, christmas), key];
-    const roomKey = `${christmas} ${Object.values(style).slice(0, 9).join()}`;
+    const roomKey = `${christmas} ${world.people.length} ${Object.values(style).slice(0, 9).join()}`;
     if (layout !== this.roomOf || roomKey !== this.roomKey) {
       [this.room, this.roomOf, this.roomKey] = [drawRoom(layout, style, theme !== null, christmas), layout, roomKey];
       this.festive = christmas ? wallDecorations(layout, style.accent, world.people.map(({ id }) => view.looks[id]?.paint.B ?? "#d8402f")) : null;

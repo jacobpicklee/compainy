@@ -26,6 +26,7 @@ export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Tas
   const waitsFor = tasks.filter((other) => task.dependsOn.includes(other.id) && other.status !== "merged");
   const passed = task.status === "merged";
   const used = usedBy(turns.filter((turn) => turn.taskId === task.id));
+  const sentBack = task.qaFailures + (task.reviewRounds ?? 0);
   // With many tasks, only the ones being worked on start open.
   const [open] = useState(tasks.length <= 3 || (task.status !== "todo" && !passed && task.status !== "cancelled"));
   return (
@@ -37,7 +38,7 @@ export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Tas
             <span className={`status ${task.status}`}>{TASK_STATUS[task.status]}</span>
             <span><Who id={task.assigneeId} agents={state.agents} start /></span>
             {used > 0 && <span>About {money(used)} used</span>}
-            {task.qaFailures > 0 && <span>Sent back {count(task.qaFailures, "time")}</span>}
+            {sentBack > 0 && <span>Sent back {count(sentBack, "time")}</span>}
             {task.status === "todo" && waitsFor.length > 0 && <span>Starts after task {waitsFor.map((other) => other.number).join(" and ")}</span>}
           </span>
         </summary>
@@ -50,6 +51,7 @@ export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Tas
             </>
           )}
           {task.summary && <><h5>What was done</h5><Prose text={task.summary} /></>}
+          {task.review && <><h5>Code review</h5><Prose text={task.review} /></>}
           {task.qaReport && <><h5>QA result</h5><Prose text={task.qaReport} /></>}
         </div>
       </details>

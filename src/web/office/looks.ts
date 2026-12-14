@@ -7,16 +7,18 @@ import { lightness, mix, shade, tame } from "./colour.ts";
 const HAIRSTYLES: Look["hair"][] = ["bun", "long", "side_part", "crop", "curls", "shaggy", "messy", "mop", "ponytail"];
 const HAIR = ["#8a3b1c", "#2b2730", "#1d120c", "#c8642e", "#a8a8b0", "#c7a34a", "#5b3a29", "#523210"];
 const SKIN = ["#f1c7a3", "#e3ad84", "#8a5a3c", "#f4c79a", "#c98d62"];
-const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa"];
+const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa", "reviewer", "infosec"];
 const CLOTHES: Record<Role, [shirt: string, trousers: string]> = {
   pm: ["#b8436f", "#3a2b3d"],
   architect: ["#3f74b8", "#2a334a"],
   senior_dev: ["#4a8a43", "#3d3a30"],
   junior_dev: ["#d09a35", "#33415c"],
   qa: ["#8461bd", "#2e2a40"],
+  reviewer: ["#2f9a94", "#2c3b40"],
+  infosec: ["#2b3350", "#1b1f2e"],
 };
 
-/** Colleagues get different hairstyles, whatever their seeds are. */
+/** Each role picks from two hairstyles, so that few colleagues have the same. */
 export function lookOf({ role, spriteSeed }: { role: Role; spriteSeed: number }): Look {
   const seed = Math.abs(Math.trunc(spriteSeed));
   const place = ROLES.indexOf(role);

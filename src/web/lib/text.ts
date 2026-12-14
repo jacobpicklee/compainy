@@ -6,9 +6,13 @@ export const ROLE_NAMES: Record<Role, string> = {
   senior_dev: "Senior Developer",
   junior_dev: "Junior Developer",
   qa: "QA",
+  reviewer: "Code Reviewer",
+  infosec: "InfoSec",
 };
 const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
 export const byRole = (a: Agent, b: Agent) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role);
+/** Who works here now, in order. */
+export const teamOf = (agents: Agent[]) => agents.filter(({ away }) => !away).sort(byRole);
 
 export const DOING: Record<ActivityState, string> = {
   idle: "Free right now", thinking: "Thinking", reading: "Reading", typing: "Writing", running: "Running a command", talking: "Talking", waiting: "Waiting for an answer",
@@ -32,9 +36,12 @@ const JOBS: Record<string, string> = {
   "architect.design": "Planning the work",
   "architect.sign_off": "Checking the result",
   "architect.escalation": "Reworking the task",
+  "architect.settle": "Settling a review",
   "dev.work": "Building",
-  "dev.fix": "Fixing what QA found",
+  "dev.fix": "Fixing what was found",
+  "reviewer.review": "Reviewing the code",
   "qa.test": "Testing",
+  "infosec.check": "Checking the security",
   chat: "Talking with you",
 };
 

@@ -26,6 +26,8 @@ const OUTFITS: Record<Role, Outfit> = {
   senior_dev: { name: "gold scarf", scarf: garment("scarf", "#e0a12c") },
   junior_dev: { name: "elf", hat: elf, scarf: garment("scarf", "#d8402f") },
   qa: { name: "santa and scarf", hat: santa, scarf: garment("scarf", "#3f8f45") },
+  reviewer: { name: "elf and scarf", hat: elf, scarf: garment("scarf", "#e0a12c") },
+  infosec: { name: "green scarf", scarf: garment("scarf", "#3f8f45") },
 };
 
 const festive = new WeakMap<Look, Look>();

@@ -5,7 +5,7 @@ import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { COLUMN_NAMES, isUnmerged, needsOwner, type CompanyState } from "../lib/state.ts";
 import { visitorFor } from "../lib/room.ts";
-import { DOING } from "../lib/text.ts";
+import { DOING, teamOf } from "../lib/text.ts";
 import { Ago, Confirm, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
 import { Conversation } from "./conversation.tsx";
 import { Near } from "./near.tsx";
@@ -41,6 +41,10 @@ export function CardSheet({ card, state, close, back, done }: {
       )}
       {card.column === "deploying" && !asks && <p className="now">You approved it, and it's going live now.</p>}
       {card.report && <><h3>The report</h3><Prose text={card.report} /></>}
+      {card.security && <><h3>Security</h3><Prose text={card.security} /></>}
+      {reviewing && !card.security && teamOf(Object.values(state.agents)).some(({ role }) => role === "infosec") && (
+        <p className="note-line">Security wasn't checked. That's normal for a card that only changes Markdown.</p>
+      )}
       {reviewing && needsOwner(card) && (
         <>
           {!card.report && <p className="note-line">{card.needsYou!.text}</p>}

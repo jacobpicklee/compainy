@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PROP_SIZES, type OfficeProp, type OfficeTheme } from "../../shared/theme.ts";
 import { THEMES } from "../dev/themes.ts";
 import { decorations } from "./art/christmas.ts";
-import { arrange, type Box, type Layout } from "./layout.ts";
+import { arrange, spotsOf, type Box, type Layout } from "./layout.ts";
 import { Floor } from "./path.ts";
 import { footprint, overlap, type Placed } from "./place.ts";
 import { cut, propsOf, steady } from "./props.ts";
@@ -24,7 +24,6 @@ const themes: Record<string, OfficeTheme | null> = { none: null, ...THEMES, huge
 const rooms = Object.entries(themes).flatMap(([name, theme]) =>
   [false, true].flatMap((christmas) => SIZES.map(([w, h]) => ({ name: `${name} ${w}x${h}${christmas ? " at Christmas" : ""}`, theme, christmas, layout: arrange(w, h, christmas, theme) }))),
 );
-const spotsOf = ({ desks, owner, whiteboard, breaks }: Layout) => [...Object.values(desks).flatMap(({ seat, visit }) => [seat, visit]), ...owner.visits, whiteboard, ...breaks];
 const inside = ({ x, y, w, h }: Box, room: Layout) => x >= 0 && y >= 0 && x + w <= room.w && y + h <= room.h;
 const deskBoxes = ({ desks, owner }: Layout): Box[] => [...Object.values(desks), { ...owner, facing: "north" }].map(({ x, y, facing }) => ({ x, y, w: 56, h: facing === "south" ? 36 : 44 }));
 const onFloor = ({ props }: Layout) => props.filter(({ prop }) => prop.place === "floor");
@@ -57,6 +56,20 @@ describe("the office", () => {
         // Nor anybody who waits for the owner.
         for (const { at } of owner.visits) expect(overlap(box, { x: at.x - 12, y: at.y - 46, w: 24, h: 46 }), name).toBe(false);
       });
+    }
+  });
+
+  test("the furniture leaves room for every desk, and InfoSec and their visitor stand free", () => {
+    for (const { name, layout } of rooms) {
+      const { things, post, lift, lights } = layout;
+      const desks = deskBoxes(layout);
+      desks.forEach((box, i) => {
+        expect(inside(box, layout), name).toBe(true);
+        for (const other of [...desks.slice(i + 1), ...things]) expect(overlap(box, other), name).toBe(false);
+      });
+      const [guard, visitor] = [post.seat, post.visit].map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 })) as [Box, Box];
+      expect(inside(guard, layout) && overlap(guard, lift) && !overlap(guard, visitor), name).toBe(true);
+      for (const other of [...desks, ...things, lights]) for (const box of [guard, visitor]) expect(overlap(box, other), name).toBe(false);
     }
   });
 

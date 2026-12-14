@@ -9,6 +9,7 @@ import { ROLE_NAMES } from "./lib/text.ts";
 export const TASK_STATUS: Record<TaskStatus, string> = {
   todo: "To do",
   in_progress: "In progress",
+  review: "In code review",
   qa: "In QA",
   changes_requested: "Needs fixing",
   merged: "Passed",
