@@ -351,11 +351,6 @@ export interface UpdateAgentRequest {
   model?: string;
   effort?: Effort;
 }
-/** POST /api/companies/:id/staff -> Agent. Hires somebody for an optional role, or lets them go. */
-export interface StaffRequest {
-  role: OptionalRole;
-  hired: boolean;
-}
 
 /** POST /api/companies/:id/staff -> Agent. Hires somebody for an optional role, or lets them go. */
 export interface StaffRequest {
