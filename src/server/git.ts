@@ -1,6 +1,7 @@
 // Every git command compAIny runs. The repository belongs to the owner, so:
 // nothing here pushes, stashes, or changes the owner's own checkout, except for
-// the fast-forward at approval when their checkout is clean and on that branch.
+// the fast-forward at approval when their checkout is clean and on that branch, and
+// for ignored files that the Janitor may throw away.
 import { constants, existsSync } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,7 +11,7 @@ import { PICTURES_FOLDER } from "./pictures.ts";
 
 const MB = 1024 * 1024;
 const BRANCH_PREFIX = "compainy/";
-/** Folders that are on their way out, next to the worktrees. */
+/** What is on its way out, next to the worktrees. */
 const TRASH_PREFIX = "trash-";
 
 /**
@@ -184,6 +185,39 @@ export async function isIgnored(repoPath: string, path: string): Promise<boolean
   return false;
 }
 
+/** Everything git tracks, also what isn't on the disk right now. */
+export const trackedFiles = async (repoPath: string) => splitZ((await git(["ls-files", "-z"], { cwd: repoPath })).out);
+
+/** Which of these paths git ignores. It doesn't say whether something in them is tracked. */
+export async function ignoredAmong(repoPath: string, paths: string[]): Promise<Set<string>> {
+  if (!paths.length) return new Set();
+  // With "./", a path that starts with ":" is only a path.
+  const { out } = await git(["check-ignore", "-z", "--stdin"], { cwd: repoPath, ok: [0, 1], input: paths.map((path) => `./${path}\0`).join("") });
+  return new Set(splitZ(out).map((path) => path.slice(2)));
+}
+
+/** What git ignores: whole folders where it can, and single files elsewhere. */
+export async function ignoredThings(repoPath: string): Promise<string[]> {
+  const { out } = await git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: repoPath });
+  return splitZ(out).map((path) => path.replace(/\/$/, ""));
+}
+
+/** Lines of tracked files that hold one of these words, in any case, as checked out and as on the branch. Markdown doesn't count. */
+export async function linesWith(repoPath: string, branch: string, words: string[]): Promise<{ file: string; text: string }[]> {
+  if (!words.length) return [];
+  // An accented letter can be written in two ways.
+  const input = words.flatMap((word) => [word.normalize("NFC"), word.normalize("NFD")]).join("\n");
+  const search = async (where: string[]) => {
+    const args = ["grep", "-z", "--text", "--ignore-case", "--fixed-strings", "--no-color", "--no-line-number", "--no-column", "-f", "-"];
+    const { out } = await git([...args, ...where, "--", ".", ":(exclude,icase)*.md"], { cwd: repoPath, ok: [0, 1], input });
+    return out.split("\n").filter(Boolean).map((line) => {
+      const end = line.indexOf("\0");
+      return { file: line.slice(where[0] ? where[0].length + 1 : 0, end), text: line.slice(end + 1) };
+    });
+  };
+  return [...(await search([])), ...(await search([ref(branch)]))];
+}
+
 export const expandHome = (path: string) => (path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path);
 
 /** True if `path`, below `root`, can be reached without going through a symlink. */
@@ -328,7 +362,13 @@ export class Repo {
     if (registered) await this.git(["worktree", "remove", "--force", "--force", path]);
   }
 
-  /** Deletes the folders of removed worktrees. Needs no lock. */
+  /** Takes something out of the owner's checkout, into the trash. Whether it may go is for the caller to know. */
+  async throwAway(path: string): Promise<void> {
+    await mkdir(this.worktreeRoot, { recursive: true });
+    await rename(join(this.path, path), join(this.worktreeRoot, `${TRASH_PREFIX}${crypto.randomUUID()}`));
+  }
+
+  /** Deletes what is in the trash. Needs no lock. */
   async emptyTrash(): Promise<void> {
     for (const name of await readdir(this.worktreeRoot).catch(() => [])) {
       if (name.startsWith(TRASH_PREFIX)) await rm(join(this.worktreeRoot, name), { recursive: true, force: true });

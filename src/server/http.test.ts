@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { chmodSync, statSync } from "node:fs";
+import { chmodSync, existsSync, statSync, utimesSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { KEY_PATTERN, KEY_PROTOCOL, SOCKET_PROTOCOL } from "../shared/auth.ts";
@@ -154,6 +154,37 @@ test("somebody can be hired and let go, but only for a role the company can do w
   expect(await (await post(path, { role: "reviewer", hired: true })).json()).toMatchObject({ role: "reviewer", away: false });
   expect((await post(path, { role: "qa", hired: false })).status).toBe(400);
   expect((await post("/api/companies/nope/staff", { role: "reviewer", hired: true })).status).toBe(404);
+});
+
+test("the Janitor's list is kept, and what's on it can be looked at and thrown away", async () => {
+  const path = `/api/companies/${world.company.id}`;
+  const list = (cleaning: unknown) => fetch(base + path, { method: "PATCH", body: JSON.stringify({ settings: { cleaning } }), headers: signedIn });
+  await Bun.write(join(world.repo, ".git/info/exclude"), "target/\n");
+  const build = join(world.repo, "target/old/out.bin");
+  await Bun.write(build, "x");
+  const long = new Date(Date.now() - 30 * 24 * 3_600_000);
+  for (const thing of [build, join(world.repo, "target/old")]) utimesSync(thing, long, long);
+  const rule = { path: "target/old", keep: 0, days: 14, overGb: null };
+  expect(await (await list([rule])).json()).toMatchObject({ settings: { cleaning: [rule], autoMerge: false } });
+  for (const [bad, text] of [[{ ...rule, path: "../x" }, "inside the repository"], [{ ...rule, path: "README.md" }, "git tracks"], [{ ...rule, keep: -1 }, "0 or more"], [{ path: "target" }, "keep"], [{ ...rule, overGb: "1" }, "overGb"]] as const) {
+    const response = await list([rule, bad]);
+    expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([400, expect.stringContaining(text)]);
+  }
+  expect(world.engine.company(world.company.id).settings.cleaning).toEqual([rule]);
+
+  expect(await (await get(`${path}/cleaning`)).json()).toEqual({ going: [{ path: "target/old", bytes: 4096, changedAt: expect.any(Number) }], staying: [], found: [], blocked: null, last: null });
+  for (const method of ["GET", "POST"]) {
+    expect((await fetch(`${base}${path}/cleaning`, { method })).status).toBe(401);
+    expect((await fetch(`${base}/api/companies/nope/cleaning`, { method, headers: signedIn })).status).toBe(404);
+  }
+  expect(existsSync(build)).toBe(true);
+  // The website sends nothing with it.
+  const clean = () => fetch(`${base}${path}/cleaning`, { method: "POST", headers: signedIn });
+  expect(await (await clean()).json()).toEqual({ going: [], staying: [], found: [], blocked: null, last: { at: expect.any(Number), bytes: 4096 } });
+  expect(existsSync(build)).toBe(false);
+  await post(`${path}/staff`, { role: "janitor", hired: false });
+  const refused = await clean();
+  expect([refused.status, await refused.json()]).toEqual([409, { error: "Nobody has the job of Janitor here." }]);
 });
 
 test("a picture is served to whoever has the key, and nothing else is", async () => {

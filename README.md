@@ -7,7 +7,8 @@ board; a Project Manager, an Architect, two developers and a QA tester turn them
 into code for you to approve. A UI/UX Engineer shows you a mock-up before a new screen is
 built, and builds what people see. A Code Reviewer keeps the code small, and InfoSec looks
 for ways to misuse it. Muse suggests ideas for the project, up to three every morning, and
-talks about them with you. A company can do without these four.
+talks about them with you. The Janitor throws away old build leftovers. A company can do without
+these five.
 
 The website is an office building. Every floor is a company, and you watch its people
 at work. Click on things to use them: the board has the cards, your computer the
@@ -63,6 +64,15 @@ card comes back to you with the reason and a button to try again.
 The command runs outside the sandbox, so it only ever follows your own approval. It should
 exit with 0 only when the new version works, say what went wrong in its last line, and be safe
 to run again.
+
+## Old build leftovers
+
+Every night from 4:00 the Janitor cleans the project folder, while no card is in progress. They
+throw away only what is on the company's own list, which starts out empty, and only what git
+ignores. Each line of the list names a file or folder such as `target/debug`, or several with
+`target/content/*`, and says how old they must be, how many of the newest always stay, and from which
+size on it matters. You can see beforehand what would go, and have it cleaned at once. Whatever
+looks like a backup, a database or a file with secrets always stays. This uses nothing of your plan.
 
 ## On Discord
 

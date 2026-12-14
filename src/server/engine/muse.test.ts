@@ -354,7 +354,7 @@ test("data from before there was a Muse works as it did, and the PM still answer
   db.close();
   world.now = nine();
   await world.boot();
-  expect(world.engine.snapshot(world.company.id)).toMatchObject({ ideas: [], agents: { length: 8 } });
+  expect(world.engine.snapshot(world.company.id)).toMatchObject({ ideas: [], agents: { length: 9 } });
   await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 5 } });
   await until("the PM answered", () => answersTo(id)[0]);
   expect(world.requests.at(-1)!.prompt).not.toContain("Muse");

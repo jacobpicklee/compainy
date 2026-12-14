@@ -35,6 +35,9 @@ export const MAX_IDEAS = 3;
 /** With this many undecided ideas, the owner needs no more. */
 export const MAX_OPEN_IDEAS = 9;
 
+/** When the Janitor's daily round may start, on this Mac's clock. */
+export const CLEANING_HOUR = 4;
+
 /** Answering the owner, who is waiting. */
 export const CHAT_LIMITS = { access: "read", maxTurns: 60, maxUsd: 3 } as const;
 
@@ -81,4 +84,5 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   copyPaths: [],
   localPorts: [],
   deployCommand: "",
+  cleaning: [],
 };

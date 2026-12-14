@@ -36,6 +36,7 @@ import { chatDue, say, startChat } from "./chat.ts";
 import { scanDependencies } from "./dependencies.ts";
 import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
+import { dismissJanitor, giveWay, janitorDue, startCleaning } from "./janitor.ts";
 import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
 import { dismissMuse, museDue, startMuse } from "./muse.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
@@ -205,7 +206,7 @@ export class Engine {
     ]);
   }
 
-  private inBackground(work: Promise<void>) {
+  inBackground(work: Promise<void>) {
     const tracked = work.catch((error) => console.warn("Tidying up failed:", messageOf(error)));
     this.background.add(tracked);
     void tracked.finally(() => this.background.delete(tracked));
@@ -364,6 +365,7 @@ export class Engine {
         }
       }
       if (role === "muse") dismissMuse(this, agent);
+      if (role === "janitor") dismissJanitor(this, agent);
       if (!this.isBusy(agent.id)) this.rest(agent.id);
       return store.agent(agent.id)!;
     });
@@ -481,7 +483,7 @@ export class Engine {
     return this.repo(companyId).lock(async () => {
       if (this.card(cardId).column !== "approval") throw new Refusal("This card isn't waiting for approval.");
       // The command builds from the folder that this would change.
-      if (this.deploys.has(companyId)) throw new Refusal("Another card is being deployed right now. Approve this one once it's live. Nothing was merged.");
+      if (this.isDeploying(companyId)) throw new Refusal("Another card is being deployed right now. Approve this one once it's live. Nothing was merged.");
       await this.mergeCard(cardId);
       return this.card(cardId);
     });
@@ -905,13 +907,17 @@ export class Engine {
     return false;
   }
 
+  isDeploying(companyId: string): boolean {
+    return this.deploys.has(companyId);
+  }
+
   private turnsRunning(): number {
     return [...this.running.values()].filter((run) => run.turnId && !run.beside).length + this.deploys.size;
   }
 
   /** Takes a place among the turns, because it builds too. The owner has approved it, so nothing else holds it back. */
   private startDeploy(company: Company) {
-    if (this.deploys.has(company.id)) return;
+    if (this.isDeploying(company.id)) return;
     if (!company.settings.deployCommand) return settleDeploy(this, company.id, false);
     if (!deployDue(this, company.id) || this.turnsRunning() >= this.settings().maxConcurrentTurns) return;
     const abort = new AbortController();
@@ -979,6 +985,13 @@ export class Engine {
       if (due === null) continue;
       if (due > now) wake.push(due);
       else if (this.turnsRunning() < maxConcurrentTurns) startMuse(this, company);
+    }
+    for (const company of store.companies()) {
+      giveWay(this, company);
+      const due = janitorDue(this, company);
+      if (due === null) continue;
+      if (due > now) wake.push(due);
+      else startCleaning(this, company).catch(() => {}); // What went wrong is in the log already.
     }
 
     this.cleanUp();

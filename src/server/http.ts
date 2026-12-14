@@ -6,6 +6,7 @@ import { z } from "zod";
 import { SOCKET_PROTOCOL } from "../shared/auth.ts";
 import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatus, OPTIONAL_ROLES, type ServerMessage } from "../shared/types.ts";
 import type { Engine } from "./engine/index.ts";
+import { cleaning, cleanNow } from "./engine/janitor.ts";
 import { messageOf, Refusal } from "./errors.ts";
 import { hasKey } from "./key.ts";
 import { pictureFile } from "./pictures.ts";
@@ -31,6 +32,8 @@ const companySettings = z
     copyPaths: paths,
     localPorts: z.array(z.number().int().min(1).max(65_535)).max(50),
     deployCommand: z.string().trim().max(2000),
+    // Whether they make sense is checked with the repository at hand.
+    cleaning: z.array(z.object({ path: z.string().trim().min(1).max(4000), keep: z.number(), days: z.number(), overGb: z.number().nullable() })).max(50),
   })
   .partial();
 
@@ -145,6 +148,10 @@ export function startServer({ engine, port, key, website, addresses, development
       POST: route<"/api/companies/:id/staff">(async (request) =>
         engine.staff(request.params.id, await read(request, schemas.staff)),
       ),
+    },
+    "/api/companies/:id/cleaning": {
+      GET: route<"/api/companies/:id/cleaning">((request) => cleaning(engine, request.params.id)),
+      POST: route<"/api/companies/:id/cleaning">((request) => cleanNow(engine, request.params.id)),
     },
     "/api/companies/:id/cards": {
       POST: route<"/api/companies/:id/cards">(async (request) =>

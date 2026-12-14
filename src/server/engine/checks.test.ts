@@ -297,8 +297,8 @@ test.each([
 test("people are hired and let go, and it's the same person who comes back", async () => {
   await create();
   const team = world.store.agents(world.company.id);
-  expect(team).toHaveLength(9);
-  expect(new Set(team.map(({ name }) => name)).size).toBe(9);
+  expect(team).toHaveLength(10);
+  expect(new Set(team.map(({ name }) => name)).size).toBe(10);
   const reviewer = world.agent("reviewer");
   expect(reviewer).toMatchObject({ model: "claude-opus-5-5", effort: "medium" });
   expect(world.agent("infosec")).toMatchObject({ model: "claude-opus-5-5", effort: "high" });
@@ -308,7 +308,7 @@ test("people are hired and let go, and it's the same person who comes back", asy
   expect(world.store.lastSeq()).toBe(seq);
   expect(staff("reviewer", false)).toMatchObject({ id: reviewer.id, away: true });
   expect(staff("reviewer", false)).toMatchObject({ id: reviewer.id, away: true });
-  expect(world.engine.snapshot(world.company.id).agents).toHaveLength(9);
+  expect(world.engine.snapshot(world.company.id).agents).toHaveLength(10);
   expect(staff("reviewer", true)).toMatchObject({ id: reviewer.id, name: reviewer.name, away: false });
 });
 

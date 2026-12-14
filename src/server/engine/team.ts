@@ -10,6 +10,8 @@ const DEFAULTS: Record<Role, { model: string; effort: Effort }> = {
   infosec: { model: "claude-opus-5-5", effort: "high" },
   uiux: { model: "claude-opus-5-5", effort: "medium" },
   muse: { model: "claude-opus-5-5", effort: "medium" },
+  // Never used, because the Janitor has no turns.
+  janitor: { model: "claude-sonnet-5-5", effort: "low" },
 };
 
 const NAMES = [

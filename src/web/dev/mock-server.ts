@@ -202,6 +202,7 @@ function startTurn(agent: Agent, card: Card | null, task: Task | null) {
     infosec: "infosec.check",
     uiux: card?.column === "design" ? "uiux.mockup" : "dev.work",
     muse: "chat",
+    janitor: "cleaning",
   }[agent.role];
   addTurn(agent, card, task, job === "dev.work" && (task?.qaFailures || task?.reviewRounds) ? "dev.fix" : job);
 }
