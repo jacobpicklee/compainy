@@ -181,6 +181,23 @@ test("a card that failed can be tried again, and one that merges by itself is an
   expect(await posted("is finished and merged into main")).toMatchObject({ channel: channel() });
 });
 
+test("a card that goes live after approval says so, and a failed deploy can be tried again", async () => {
+  await create();
+  const flag = `${world.root}/ready`;
+  await world.engine.updateCompany(world.company.id, { settings: { deployCommand: `test -e '${flag}' || { echo No oven.; exit 1; }` } });
+  const { id } = world.add("Add a thing");
+  const ready = await until("it can be approved", () => discord.posts.find(({ buttons }) => buttons?.[0]?.label === "Approve and deploy"));
+  const place = ready.channel;
+  await bot.pressed(press, OWNER, ready.id, `approve:${id}`);
+  const failed = await until("it can be tried again", () => discord.posts.find(({ buttons }) => buttons?.[0]?.label === "Try again"));
+  expect(failed.content).toContain("No oven.");
+  await Bun.write(flag, "");
+  await bot.pressed(press, OWNER, failed.id, `retry:${id}`);
+  expect(await posted("It's live.")).toMatchObject({ channel: place });
+  await bot.idle();
+  expect(discord.posts.filter(({ content }) => content.includes("going live now"))).toHaveLength(1);
+});
+
 test("what happened while the line was down is told later, once, and missed messages are read", async () => {
   await create();
   discord.offline = true;

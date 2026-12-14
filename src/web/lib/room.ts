@@ -3,7 +3,7 @@
 import type { Agent, Card, Company, EngineStatus, Message, Role } from "../../shared/types.ts";
 import { lookOf } from "../office/looks.ts";
 import type { Teammate } from "../office/room.tsx";
-import { BOARD, isOpen, needsOwner, shorten, type CompanyState } from "./state.ts";
+import { BOARD, isUnmerged, needsOwner, shorten, type CompanyState } from "./state.ts";
 import { byRole, DOING, ROLE_NAMES } from "./text.ts";
 
 const NOTES = ["#f6d55c", "#f2a0b5", "#9fd0ea", "#b5d98a", "#f5b87f", "#cbb5ea"];
@@ -32,7 +32,8 @@ export function visitorFor(card: Card, state: Known): Agent | undefined {
   const agents = Object.values(state.agents);
   const pm = agents.find(({ role }) => role === "pm");
   const { reason, messageId, text } = card.needsYou!;
-  if (reason === "approval") return pm;
+  // Nobody on the team deploys, so nobody else can have failed at it.
+  if (reason === "approval" || card.column === "deploying") return pm;
   if (messageId) {
     const asked = state.messages[messageId];
     // Old messages aren't loaded. Whoever waits on this card is the one who asked.
@@ -78,7 +79,8 @@ export function roomOf(state: CompanyState, now: number): RoomState {
       id: agent.id, role: agent.role, name: agent.name, look: lookOf(agent), state: agent.activity.state, asking: agent.id in asking,
       about: `${agent.name}, ${ROLE_NAMES[agent.role]}. ${agent.id in asking ? "Waiting for you at your desk" : doing(agent, state.cards)}`,
     })),
-    notes: BOARD.map((column) => cardsIn(state, column).map(colourOf)),
+    // The wall has room for the usual columns, so what is being deployed hangs with what was just approved.
+    notes: BOARD.map((column) => [...cardsIn(state, column), ...(column === "approval" ? cardsIn(state, "deploying") : [])].map(colourOf)),
     papers: cardsIn(state, "approval").filter(isWaiting).length,
     paperwork: paperwork(state, now),
   };
@@ -100,7 +102,7 @@ function paperwork({ agents, turns }: CompanyState, now: number): RoomState["pap
 export function currentPlans(state: CompanyState): Card[] {
   const order = ["design", "in_progress", "qa", "approval"];
   return Object.values(state.cards)
-    .filter((card) => card.design && isOpen(card))
+    .filter((card) => card.design && isUnmerged(card))
     .sort((a, b) => order.indexOf(a.column) - order.indexOf(b.column) || newestFirst(a, b));
 }
 

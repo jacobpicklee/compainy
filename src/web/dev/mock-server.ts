@@ -543,6 +543,12 @@ async function api(request: Request, url: URL): Promise<unknown> {
         card.body += "​"; // refuse once, so the error can be seen
         throw new Refused("You have uncommitted changes on main in ~/code/pocket-garden. Commit or stash them, then approve again. Nothing was merged.", 409);
       }
+      if (find(companies, card.companyId, "company").settings.deployCommand) {
+        setCard(card, { column: "deploying", needsYou: null });
+        // The first try goes wrong, so that can be seen too.
+        setTimeout(() => setCard(card, { needsYou: { reason: "failed", text: "It's merged, but deploying it didn't work. deploy.sh: Docker isn't running. Start it and try again.", messageId: null } }), 6000 / speed);
+        return card;
+      }
       setCard(card, { column: "done", needsYou: null });
       decisions.get(card.id)?.("approve");
       return card;
@@ -552,8 +558,12 @@ async function api(request: Request, url: URL): Promise<unknown> {
       decisions.get(card.id)?.((await body<RequestChangesRequest>()).body);
       return card;
     }
-    case "POST cards/:id/retry":
-      return setCard(find(cards, id, "card"), { needsYou: null, column: "inbox" });
+    case "POST cards/:id/retry": {
+      const card = find(cards, id, "card");
+      if (card.column !== "deploying") return setCard(card, { needsYou: null, column: "inbox" });
+      setTimeout(() => setCard(card, { column: "done", deployed: true }), 6000 / speed);
+      return setCard(card, { needsYou: null });
+    }
     case "POST cards/:id/cancel": {
       const card = setCard(find(cards, id, "card"), { column: "cancelled", needsYou: null });
       for (const agent of of(agents, find(companies, card.companyId, "company"))) if (agent.activity.cardId === card.id) act(agent, "idle");

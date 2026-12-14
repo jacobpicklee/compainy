@@ -34,6 +34,10 @@ export const RETRY_DELAY_MS = 10_000;
 /** How long to hold back when a plan limit doesn't say when it resets. */
 export const UNKNOWN_RESET_MS = 30 * MINUTE;
 
+/** How long a deploy may take before it's told to stop, and then how long until it's made to. */
+export const DEPLOY_MS = 60 * MINUTE;
+export const DEPLOY_KILL_MS = 10 * MINUTE;
+
 /** Questions between two colleagues on one task (or card) before they have to settle it. */
 export const MAX_QUESTIONS = 5;
 /** Times the Architect may add tasks at sign-off before the owner is asked. */
@@ -59,4 +63,5 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   writePaths: [],
   copyPaths: [],
   localPorts: [],
+  deployCommand: "",
 };

@@ -112,7 +112,7 @@ export function applyReply(state: CompanyState, body: EventBody): CompanyState {
 /** The feed for events that happened before the snapshot, newest first. */
 export const feedFromHistory = (events: CompanyEvent[]): FeedItem[] => events.reduce(applyEvent, EMPTY).feed;
 
-/** From left to right on the task board. Cancelled cards have their own place. */
+/** From left to right on the task board. Cancelled cards have their own place, and so does what is being deployed. */
 export const BOARD: Column[] = ["inbox", "pm_review", "design", "in_progress", "qa", "approval", "done"];
 
 export const COLUMN_NAMES: Record<Column, string> = {
@@ -122,11 +122,14 @@ export const COLUMN_NAMES: Record<Column, string> = {
   in_progress: "In progress",
   qa: "QA",
   approval: "Approval",
+  deploying: "Deploying",
   done: "Done",
   cancelled: "Cancelled",
 };
 
 export const isOpen = (card: Card) => card.column !== "done" && card.column !== "cancelled";
+/** The team can still work on it. */
+export const isUnmerged = (card: Card) => isOpen(card) && card.column !== "deploying";
 export const needsOwner = (card: Card) => card.needsYou !== null && isOpen(card);
 
 /** One line for the feed, or null when the change isn't worth a line. */
@@ -142,7 +145,7 @@ function describe(before: CompanyState, { seq, at, body }: CompanyEvent): FeedIt
         return item("system", card.needsYou.text, card.id, { tone: "needs" });
       if (!old) return Math.abs(at - card.createdAt) < 5000 ? item("user", "added a card", card.id) : null;
       if (old.column === card.column) return null;
-      if (card.column === "done") return item("system", "Finished and merged", card.id, { tone: "good" });
+      if (card.column === "done") return item("system", card.deployed ? "Finished and live" : "Finished and merged", card.id, { tone: "good" });
       if (card.column === "cancelled") return item("user", "cancelled the card", card.id);
       return item("system", `Moved to ${COLUMN_NAMES[card.column]}`, card.id);
     }

@@ -31,6 +31,8 @@ interface Thread {
   shown: string | null;
   buttons: { agentId: string; message: string } | null;
   closed: boolean;
+  /** It has said that the card was merged, and is going live. */
+  merged?: boolean;
 }
 
 const CATEGORY = "discord:category";
@@ -382,7 +384,7 @@ export class Bot {
       const buttons: Post["buttons"] = question
         ? undefined
         : need.reason === "approval"
-          ? [{ id: `approve:${card.id}`, label: "Approve", look: "good" }, { id: `changes:${card.id}`, label: "Request changes", look: "plain" }]
+          ? [{ id: `approve:${card.id}`, label: company.settings.deployCommand ? "Approve and deploy" : "Approve", look: "good" }, { id: `changes:${card.id}`, label: "Request changes", look: "plain" }]
           : [{ id: `retry:${card.id}`, label: "Try again", look: "plain" }];
       const parts = pieces(text, MAX_MESSAGE - 50);
       for (const [i, part] of parts.entries()) {
@@ -395,12 +397,16 @@ export class Bot {
       return;
     }
     if (thread && !need && thread.shown) change({ shown: null });
+    if (thread && card.column === "deploying" && !thread.merged) {
+      change({ merged: true });
+      await this.postAs(company, pm, { content: `Merged into ${plain(company.defaultBranch)}. It's going live now.`, thread: thread.id });
+    }
     if (!isOver || thread?.closed) return;
 
     const merged = `${nameOfCard(card).replace("c", "C")}, is finished and merged into ${plain(company.defaultBranch)}.`;
     if (thread) {
       change({ closed: true });
-      await this.postAs(company, pm, { content: card.column === "done" ? `Merged into ${plain(company.defaultBranch)}.` : "This card was cancelled.", thread: thread.id });
+      await this.postAs(company, pm, { content: card.column === "cancelled" ? "This card was cancelled." : card.deployed ? "It's live." : `Merged into ${plain(company.defaultBranch)}.`, thread: thread.id });
       await this.discord.archive(thread.id);
     } else if (card.column === "done" && this.store.get(`discord:told:${cardId}`) === null) {
       // It was merged by itself, so this is the first the owner hears of it.

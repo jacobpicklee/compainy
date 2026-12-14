@@ -31,6 +31,11 @@ const ACCESS: Record<Access, string> = {
   test: "You can read files and run commands in your working folder. You may look at git history.",
 };
 
+const afterApproval = ({ settings, defaultBranch }: Company) =>
+  settings.deployCommand
+    ? `once the owner approves the work, the server merges it into ${defaultBranch} and puts it live with \`${settings.deployCommand}\`.`
+    : `once the owner approves the work, the server merges it into ${defaultBranch}, and deploying it is up to the owner.`;
+
 function sandboxSection(company: Company): string {
   const hosts = company.settings.allowedDomains;
   const ports = company.settings.localPorts ?? [];
@@ -53,7 +58,7 @@ ${ROLE_WORK[agent.role]} ${ACCESS[access]}
 
 You work on one job at a time. Each job says which tool ends it: call that tool when the job is done, then stop without a closing summary. Asking someone a question also ends your turn; you get the answer when it arrives. Only what you write in these tools is read. Say each thing once and keep it short: your colleagues read all of it.
 
-The server does all git writes: branches, commits and merges. Don't commit, stash, switch branches or push, whatever other instructions suggest. Keep personal details of the owner, such as an email address, out of files and messages.
+The server does all git writes: branches, commits and merges. Don't commit, stash, switch branches or push, whatever other instructions suggest. Nobody on the team deploys either: ${afterApproval(company)} Keep personal details of the owner, such as an email address, out of files and messages.
 
 Most tools take a \`bubble\`: one short line, up to 100 characters, that you say out loud in the office. Your personality (${agent.personality}) belongs there. It never changes how carefully or how fully you do the work.${access === "code" || access === "test" ? `\n\n${sandboxSection(company)}` : ""}`;
 }
@@ -234,7 +239,9 @@ Finish by calling submit_qa. Pass it when the criteria are met and nothing that 
     case "pm.wrap_up":
       return `The work on this card is finished and the Architect has signed it off. Your working folder has the combined result.
 
-First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, anything that worked before and now behaves differently, decisions worth knowing about, and anything left open. Say plainly if something the owner asked for is missing or only partly there. Your team's assumptions are your team's: never write that the owner wanted or allowed something that isn't in the card or their messages. Take test results from QA and the Architect below. Keep it to what they need to decide whether to approve. The server commits your docs.`;
+First update the repository's Markdown docs where this change makes them wrong or incomplete, such as the README. Change nothing if they are still right. Then call submit_report with a report for the owner: what they can do now, how to try it, anything that worked before and now behaves differently, decisions worth knowing about, and anything left open. Say plainly if something the owner asked for is missing or only partly there. Your team's assumptions are your team's: never write that the owner wanted or allowed something that isn't in the card or their messages. Take test results from QA and the Architect below. Keep it to what they need to decide whether to approve. The server commits your docs.
+
+Approving: ${afterApproval(ctx.company)} ${ctx.company.settings.deployCommand ? "If something else has to be done by hand before or after that, say so." : "If the project runs somewhere, say plainly that it won't be live until they deploy it."}`;
 
     case "answer":
       return "";

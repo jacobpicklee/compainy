@@ -598,6 +598,15 @@ export class Repo {
     return { status: "merged" };
   }
 
+  /** Why the owner's checkout isn't what was merged, or null when a deploy can build from it. */
+  async notReadyToDeploy(branch: string): Promise<string | null> {
+    const current = (await this.git(["symbolic-ref", "--quiet", "--short", "HEAD"], { ok: [0, 1] })).out.trim();
+    if (current !== branch) return `${this.path} has ${current || "no branch"} checked out. Check out ${branch} there, then try again.`;
+    const changed = (await this.git(["status", "--porcelain"])).out.trimEnd();
+    if (!changed) return null;
+    return `You have uncommitted changes in ${this.path} (${list(changed.split("\n").map((line) => line.slice(3)))}). Commit or stash them, then try again.`;
+  }
+
   /** Points a worktree whose branch has no work yet at the newest `base`. */
   async restart(path: string, base: string): Promise<void> {
     await this.inWorktree(path, ["reset", "--quiet", "--hard", await this.tip(base)]);
