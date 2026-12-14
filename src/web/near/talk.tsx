@@ -89,7 +89,10 @@ function Discuss({ agent, state }: { agent: Agent; state: CompanyState }) {
   const { live } = useApp();
   const [text, setText] = useDraft(`tell:${agent.id}`);
   const { busy, error, run } = useAction();
-  const said = Object.values(state.messages).filter(({ cardId, from, to }) => cardId === null && (from === agent.id || to === agent.id)).sort((a, b) => a.createdAt - b.createdAt).slice(-LATEST);
+  const said = Object.values(state.messages)
+    // An answer may come from the server, when they can't give one.
+    .filter((message) => message.cardId === null && [message, state.messages[message.replyTo ?? ""]].some((one) => one?.from === agent.id || one?.to === agent.id))
+    .sort((a, b) => a.createdAt - b.createdAt).slice(-LATEST);
   const last = said.at(-1);
   const list = useRef<HTMLOListElement>(null);
   useLayoutEffect(() => {

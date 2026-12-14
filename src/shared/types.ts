@@ -261,7 +261,7 @@ export interface Turn {
   agentId: string;
   cardId: string | null;
   taskId: string | null;
-  /** The kind of job, e.g. "pm.review", "chat" for the PM talking with the owner, or "decorate" for a designer. */
+  /** The kind of job, e.g. "pm.review", "chat" for the PM or Muse talking with the owner, "ideas" for Muse, or "decorate" for a designer. */
   job: string;
   startedAt: number;
   endedAt: number | null;
