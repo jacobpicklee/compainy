@@ -2,6 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DiscordAPIError } from "@discordjs/rest";
+import type { Idea } from "../../shared/types.ts";
 import { newMessage } from "../engine/index.ts";
 import { call, ok, until, World } from "../engine/testing.ts";
 import { png } from "../png.ts";
@@ -761,7 +762,7 @@ test("ideas have buttons until they are decided, here or elsewhere", async () =>
   const [one, two] = await until("both are posted", () => ideaPosts().length === 2 && ideaPosts());
   expect(one).toMatchObject({ channel: await museChannel(), buttons: [{ label: "Make it a card" }, { label: "Pass" }] });
   expect(one!.mention).toBeUndefined();
-  expect(one!.content).toStartWith("**Idea 1: A postcard from yesterday**\n\nA small card");
+  expect(one!.content).toStartWith("**Idea 1: A postcard from yesterday**\n\nThe nicest thing from the day before greets you when you come back.\n\nA small card");
 
   await bot.pressed(press, "666", one!.id, `make-card:${first!.id}`);
   expect(discord.whispers.at(-1)).toContain("Only the owner");
@@ -823,6 +824,23 @@ test("ideas and decisions from while the line was down are told later, once, and
   expect(two!.buttons).toHaveLength(2);
 });
 
+test("an idea from before there were summaries looks as it did, and the longest fits in one message", async () => {
+  await create({ muse: true });
+  const add = (number: number, more: Partial<Idea>) =>
+    world.store.putIdea({ id: `${number}`, companyId: world.company.id, number, title: "T", body: "B", status: "open", reason: null, cardId: null, createdAt: 1, updatedAt: 1, ...more });
+  add(1, {});
+  add(2, { title: "t".repeat(60), summary: "s".repeat(140), body: `${"b".repeat(1499)}!` });
+  const [old, long] = await until("both are posted", () => ideaPosts().length === 2 && ideaPosts());
+  expect(old!.content).toBe("**Idea 1: T**\n\nB");
+  expect(long!.content).toEndWith("b!");
+  // Posted without its summary, and not again because it has one now.
+  add(1, { summary: "S" });
+  bot.ready();
+  await bot.idle();
+  expect(ideaPosts()).toHaveLength(2);
+  expect(old!.content).toBe("**Idea 1: T**\n\nB");
+});
+
 // ---- The Coach --------------------------------------------------------------------
 
 test("the Coach's weekly words and suggestion are in their channel, once, with buttons that work", async () => {
@@ -833,7 +851,7 @@ test("the Coach's weekly words and suggestion are in their channel, once, with b
   world.store.putMessage(newMessage({ companyId: card.companyId, cardId: card.id, from: world.agent("infosec").id, to: world.agent("pm").id, kind: "report", body: "Fine" }));
   world.script = (request) =>
     request.role === "coach"
-      ? call(request, "submit_coaching", { week: "**2 of 3** tasks were sent back.", suggestion: { title: "A check", body: "It repeats." }, bubble: "b" }).then(() => ok())
+      ? call(request, "submit_coaching", { week: "**2 of 3** tasks were sent back.", suggestion: { title: "A check", summary: "No more wrong_dates.", body: "It repeats." }, bubble: "b" }).then(() => ok())
       : undefined;
   // Told later, and not again after that.
   discord.offline = true;
@@ -843,7 +861,7 @@ test("the Coach's weekly words and suggestion are in their channel, once, with b
   const idea = await until("there is a suggestion", () => world.store.ideas(card.companyId)[0]);
   await world.quiet();
   discord.offline = false;
-  const post = await posted("**Idea 1: A check**\n\nIt repeats.");
+  const post = await posted("**Idea 1: A check**\n\nNo more wrong\\_dates.\n\nIt repeats.");
   await bot.stop();
   await world.restart();
   connect();

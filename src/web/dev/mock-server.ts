@@ -141,10 +141,10 @@ function setCard(card: Card, change: Partial<Card>) {
   return card;
 }
 
-function addIdea(companyId: string, title: string, body: string, hours: number, more: Partial<Idea> = {}) {
+function addIdea(companyId: string, title: string, summary: string | undefined, body: string, hours: number, more: Partial<Idea> = {}) {
   const number = [...ideas.values()].filter((idea) => idea.companyId === companyId).length + 1;
   const at = minutesAgo(hours * 60);
-  const idea: Idea = { id: crypto.randomUUID(), companyId, number, title, body, status: "open", reason: null, cardId: null, createdAt: at, updatedAt: at, ...more };
+  const idea: Idea = { id: crypto.randomUUID(), companyId, number, title, ...(summary && { summary }), body, status: "open", reason: null, cardId: null, createdAt: at, updatedAt: at, ...more };
   ideas.set(idea.id, idea);
   emit(companyId, { type: "idea.updated", idea }, at);
 }
@@ -387,6 +387,38 @@ Let people choose, and surprise nobody.
 
 - Choosing a different setting per device.`;
 
+/** As long as an idea gets. */
+const HOLIDAY_LIST = `Before a holiday, people write a note for whoever waters their plants, and they always forget one. The app knows all of it already, so it could write that note.
+
+## What you'd see
+
+You pick the days you're away and press **Print**. Out comes one page:
+
+1. A line for every day, with the plants that need water then.
+2. How much each one gets, in cups, because nobody has a measuring jug in a strange kitchen.
+3. A small drawing of the room, with a number where each plant stands.
+4. Your phone number at the bottom, if you want it there.
+
+Days on which nothing has to be done are left out, so the page stays short:
+
+\`\`\`
+Mon 3 Aug   Fern (1 cup), Basil (half a cup)
+Thu 6 Aug   Fern (1 cup), Monstera (2 cups), all the cacti on the windowsill in the study (a sip)
+Sun 9 Aug   Basil (half a cup)
+\`\`\`
+
+## Why it fits
+
+- It works without an account or a link, which you didn't want.
+- The dates come from \`nextWatering()\` in \`src/plants.ts\`, so there is nothing new to work out.
+- People who water for a friend see the app's name on paper, and may want it for their own plants.
+
+## What I'm not sure about
+
+- **The drawing** is the most work. The first card could leave it out and list the plants by room.
+- A plant that you water "when it feels dry" has no date. The page could say to touch the soil on the first and the last day.
+- Two weeks fit on one page with up to about 20 plants. With more, it needs a second one.`;
+
 const DESIGN = `## Approach
 
 Keep the choice next to the other settings in \`src/settings.ts\`, and read it in one place.
@@ -546,18 +578,26 @@ if (process.env.MOCK !== "empty") {
   answers.set(mockup.id, () => setCard(look, { mockup: { text: MOCKUP, pictures: AGREED } }));
   addCard(garden.id, "Gentler colours in the evening", "The app is too bright at night. Make it easier on the eyes after sunset.");
   addCard(garden.id, "Let me undo deleting a plant", "I deleted my fern by accident. An undo for a few seconds would have saved it.");
-  addIdea(garden.id, "Show when a plant was last watered", "You keep the date already, but nobody can see it.", 98, { status: "card", cardId: watered.id });
-  addIdea(garden.id, "Share a garden with friends", "Give every garden a link, so that somebody can water it while you're away.\n\nPeople ask each other for this anyway.", 74, { status: "passed", reason: "I don't want accounts or links. It should stay on one device." });
-  addIdea(garden.id, "Badges for watering on time", "A small leaf for every week without a dry plant.", 73, { status: "passed" });
-  addIdea(garden.id, "Warn before a frost", "Say the evening before which plants should come inside.\n\n- The app already knows which ones are on the balcony.\n- It would be the first reason to open it in winter.", 26);
-  addIdea(garden.id, "A plant of the day", "Open with one plant that needs you today, instead of the whole list. Most days that's **all you need to see**, and the list is one tap away.", 2);
-  addIdea(garden.id, "One place that writes dates", "QA sent work back three times in two weeks because a date was a day off: on cards 1 and 3, and in the reminder. Each time somebody turned a date into text by hand, in their own time zone.\n\nPut the one right way into `src/dates.ts`, and add a lint rule that refuses `toISOString().slice` anywhere else and says to use it. That would have caught all three.", 1, { by: "coach" });
+  // Two are from before there were summaries.
+  addIdea(garden.id, "Show when a plant was last watered", undefined, "You keep the date already, but nobody can see it.", 98, { status: "card", cardId: watered.id });
+  addIdea(garden.id, "Share a garden", "Send friends a link, so they can water your plants while you're away.", "Every garden gets a link that opens it without an account. Whoever has it sees what is thirsty and can tick it off.\n\nPeople ask each other for this anyway.", 74, { status: "passed", reason: "I don't want accounts or links. It should stay on one device." });
+  addIdea(garden.id, "Watering badges", "Earn a small leaf for every week without a dry plant.", "The leaves collect on a branch at the top of the list, and a full branch starts a new one. Nothing is lost after a bad week.", 73, { status: "passed" });
+  addIdea(garden.id, "Plant birthdays", "See how long each plant has been with you, with a little party once a year.", "You already enter the day you got a plant. On that day, its picture wears a paper hat.", 72, { status: "passed", reason: "Cute, but not now." });
+  addIdea(garden.id, "Weather in the corner", "See today's weather next to your plants.", "A small sun or cloud in the corner of the list, from the same place as the frost data.", 71, { status: "passed", reason: "My phone shows that already." });
+  addIdea(garden.id, "A plant of the day", undefined, "Open with one plant that needs you today, instead of the whole list. Most days that's **all you need to see**, and the list is one tap away.\n\nIt would be the one that has waited longest for water.", 50);
+  addIdea(garden.id, "Frost warning", "Hear the evening before a frost which plants should come inside.", "One message at six in the evening, and only when it will freeze.\n\n- The app already knows which plants are on the balcony.\n- It would be the first reason to open it in winter.", 49);
+  addIdea(garden.id, "Holiday list", "Print one page that tells whoever looks after your plants what to do, day by day.", HOLIDAY_LIST, 48);
+  addIdea(garden.id, "Leaf doctor", "Tap what a sick leaf looks like, and find out what your plant is missing.", "Six drawings of leaves: yellow, brown at the tip, spotted, curled, pale and drooping. Each leads to the two most likely reasons and what to do.\n\nI'm not sure that six are enough.", 26);
+  addIdea(garden.id, "Repotting reminder", "Find out in spring which plants have outgrown their pot.", "Most plants want a bigger pot every two years. The app would ask once in March, for all of them together, and you tick the ones you did.", 25);
+  addIdea(garden.id, "Water by room", "See thirsty plants room by room, so you walk through your home only once.", "The list is sorted by name today, so people go back and forth. Every plant gets a room, and the rooms come in the order you drag them into.", 3);
+  addIdea(garden.id, "Before and after", "Slide between a plant's first photo and its newest to see how it has grown.", "It shows up on a plant's page once there are two photos a month apart.", 2);
+  addIdea(garden.id, "One way to write dates", "Dates were a day off three times. One shared way to write them stops that.", "QA sent work back three times in two weeks because a date was a day off: on cards 1 and 3, and in the reminder. Each time somebody turned a date into text by hand, in their own time zone.\n\nPut the one right way into `src/dates.ts`, and add a lint rule that refuses `toISOString().slice` anywhere else and says to use it. That would have caught all three.", 1, { by: "coach" });
   tell(garden.id, { from: team(garden.id, "coach").id, to: "user", kind: "report", createdAt: minutesAgo(60), bubble: "Good hustle this week, everybody!", body: "**4 of 9 tasks** were sent back this week, after 5 of 8 the week before. With so few, that can still be chance. Three of the four were about dates, so I pinned a suggestion to the board." });
   addLeftovers(garden);
   tell(garden.id, { from: team(garden.id, "janitor").id, to: "user", kind: "report", createdAt: minutesAgo(26 * 60), bubble: "All swept! 6.4 GB lighter.", body: "I threw away 6.4 GB:\n\n- `target/debug`\n- `target/content/2026-10-19`\n\nI also found `tools/old-exporter/dist/bundles`, 3.1 GB. It isn't on your list, so I left it alone." });
   const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
   for (const role of OPTIONAL_ROLES) agents.delete(team(tools.id, role).id);
-  addIdea(tools.id, "A dark terminal theme", "Half of the people who use it have a dark terminal, and the grey is hard to read there.", 400);
+  addIdea(tools.id, "A dark terminal theme", undefined, "Half of the people who use it have a dark terminal, and the grey is hard to read there.", 400);
   addBigCompany();
   setTimeout(() => runInbox(garden.id), 1500 / speed);
 }

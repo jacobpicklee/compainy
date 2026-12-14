@@ -276,8 +276,8 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
   if (tool("suggest_ideas")) {
     await step("reading", "Reading README.md");
     const ideas = [
-      { title: "A postcard from yesterday", body: "A small card greets people with the nicest thing that happened the day before. It fits because they come back every day. They'd see it slide in, once, with a stamp on it." },
-      { title: "Night mode after sunset", body: "The colours turn warm and dark when the sun sets where you are. People use it in the evening. They'd see lamps come on one by one." },
+      { title: "A postcard from yesterday", summary: "The nicest thing from the day before greets you when you come back.", body: "A small card greets people with the nicest thing that happened the day before. It fits because they come back every day. They'd see it slide in, once, with a stamp on it." },
+      { title: "Night mode after sunset", summary: "The colours turn warm and dark when the sun sets where you are.", body: "The colours turn warm and dark when the sun sets where you are. People use it in the evening. They'd see lamps come on one by one." },
     ];
     if (!tool("reply")) return call("suggest_ideas", { ideas, bubble: "I had the strangest dream!" });
     // Only what was said just now, because the prompt also has what was said before.
@@ -294,7 +294,7 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
     const isSentBack = /: (the Code Reviewer|QA) sent it back/.test(prompt);
     return call("submit_coaching", {
       week: isSentBack ? "Work was sent back this week. With so few cards, that can be chance." : "Nothing was sent back this week.",
-      suggestion: isSentBack ? { title: "A check for what is in the files", body: "Files were handed in with the wrong text. A test that reads every file would have caught that before QA did." } : undefined,
+      suggestion: isSentBack ? { title: "Check the files' text", summary: "A test reads every file, so wrong text is caught before QA sees it.", body: "Files were handed in with the wrong text. A test that reads every file would have caught that before QA did." } : undefined,
       bubble: "Good effort, everybody!",
     });
   }

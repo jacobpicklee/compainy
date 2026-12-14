@@ -179,6 +179,8 @@ export interface Idea {
   /** Missing: it's Muse's. */
   by?: "coach";
   title: string;
+  /** One or two short sentences, plain text. Ideas from before there were summaries have none. */
+  summary?: string;
   /** Markdown: what it is, and why it would be good. */
   body: string;
   status: "open" | "card" | "passed";

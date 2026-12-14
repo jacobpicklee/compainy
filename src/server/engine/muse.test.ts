@@ -3,8 +3,10 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Idea } from "../../shared/types.ts";
 import type { RunRequest, RunResult } from "../runner/types.ts";
 import type { EngineOptions } from "./index.ts";
+import { ideasPrompt } from "./prompts.ts";
 import { call, ok, ownerGit, until, World } from "./testing.ts";
 
 setDefaultTimeout(40_000);
@@ -58,7 +60,7 @@ test("Muse suggests ideas once a day from nine, also after a restart or when the
   const muse = world.agent("muse");
   expect(daily()[0]).toMatchObject({ role: "muse", model: "claude-opus-5-5", effort: "medium", access: "read" });
   expect(daily()[0]!.prompt).toContain("This is a game about frogs.");
-  expect(ideas()).toMatchObject([{ number: 1, status: "open", title: "A postcard from yesterday" }, { number: 2 }]);
+  expect(ideas()).toMatchObject([{ number: 1, status: "open", title: "A postcard from yesterday", summary: "The nicest thing from the day before greets you when you come back." }, { number: 2 }]);
   expect(world.engine.snapshot(world.company.id)).toMatchObject({ ideas: ideas(), todayUsd: 0.01 });
   expect(world.store.recentMessages(world.company.id, 1)).toMatchObject([{ from: muse.id, to: "user", bubble: "I had the strangest dream!" }]);
   expect(world.agent("muse").activity.state).toBe("idle");
@@ -168,7 +170,7 @@ test("a second try isn't made up for on another day", async () => {
 
 test("at most three ideas, at least none, and only once", async () => {
   await create();
-  const idea = { title: "T", body: "B" };
+  const idea = { title: "T", summary: "S", body: "B" };
   const refusals: string[] = [];
   const refused = (error: Error) => void refusals.push(error.message);
   world.script = (request) =>
@@ -188,6 +190,36 @@ test("at most three ideas, at least none, and only once", async () => {
   expect(daily()).toHaveLength(1);
   expect(ideas()).toEqual([]);
   expect(world.store.recentMessages(world.company.id, 5)).toEqual([]);
+});
+
+test("a title or summary that's too long or missing is refused, and Muse hears which and how long it may be", async () => {
+  await create();
+  const refusals: string[] = [];
+  const fits = { title: "t".repeat(60), summary: "s".repeat(140), body: "B" };
+  world.script = (request) =>
+    isDaily(request)
+      ? (async () => {
+          for (const wrong of [{ title: "t".repeat(61) }, { summary: "s".repeat(141) }, { summary: undefined }]) {
+            await call(request, "suggest_ideas", { ideas: [{ ...fits, ...wrong }], bubble: "b" }).catch((error) => refusals.push(error.message));
+          }
+          await call(request, "suggest_ideas", { ideas: [fits], bubble: "b" });
+          return ok();
+        })()
+      : undefined;
+  at(nine());
+  await until("there is an idea", () => ideas().length);
+  expect(refusals).toEqual([
+    expect.stringMatching(/<=60 characters[^]*ideas\[0\]\.title/),
+    expect.stringMatching(/<=140 characters[^]*ideas\[0\]\.summary/),
+    expect.stringMatching(/expected string[^]*ideas\[0\]\.summary/),
+  ]);
+  expect(ideas()).toMatchObject([fits]);
+});
+
+test("Muse sees their older ideas in short", () => {
+  const idea = (number: number, more: Partial<Idea> = {}): Idea => ({ id: `${number}`, companyId: "co", number, title: `T${number}`, summary: `Summary ${number}.`, body: `Body ${number}.`, status: "passed", reason: null, cardId: null, createdAt: 1, updatedAt: 1, ...more });
+  const prompt = ideasPrompt([], [idea(1), idea(2, { summary: undefined }), ...Array.from({ length: 20 }, (_, i) => idea(i + 3))], []);
+  expect(prompt).toContain('- Idea 1, "T1": the owner passed on it\n  Summary 1.\n- Idea 2, "T2": the owner passed on it\n- Idea 3, "T3": the owner passed on it\n  Body 3.\n');
 });
 
 // ---- Deciding --------------------------------------------------------------------
@@ -222,6 +254,7 @@ test("the owner talks with Muse and the PM at the same time, also while paused",
   await world.engine.updateCompany(world.company.id, { paused: true });
   addIdea();
   addIdea();
+  world.store.putIdea({ ...addIdea(), summary: "Frogs sing." });
   let release = () => {};
   const hold = new Promise<void>((resolve) => (release = resolve));
   world.script = (request) => (isTurn(request, "create_card") ? hold.then(() => call(request, "reply", { message: "Hi", bubble: "b" })).then(() => ok()) : undefined);
@@ -237,9 +270,9 @@ test("the owner talks with Muse and the PM at the same time, also while paused",
   expect(muse!.tools.map(({ name }) => name)).toEqual(["read_card", "suggest_ideas", "make_card", "pass_on_idea", "reply"]);
   expect(muse!.prompt).toContain('- Idea 1, "Idea 1": open\n  Body 1');
   expect(muse!.prompt).toContain(`that is for ${world.agent("pm").name}, the Project Manager`);
-  // The PM gets the titles and nothing more, and only Muse's own chat has what was said to them.
+  // The PM gets only the titles and summaries, and only Muse's own chat has what was said to them.
   const pm = world.requests.find((request) => isTurn(request, "create_card"))!;
-  expect(pm.prompt).toContain('- Idea 1, "Idea 1"\n- Idea 2, "Idea 2"');
+  expect(pm.prompt).toContain('- Idea 1, "Idea 1"\n- Idea 2, "Idea 2"\n- Idea 3, "Idea 3": Frogs sing.');
   expect(pm.prompt).not.toContain("Body 1");
   const next = tell("Thanks");
   await until("Muse answered again", () => answersTo(next.id)[0]);
@@ -314,7 +347,7 @@ test("letting Muse go stops both of their turns, answers what is open, and keeps
   const { name } = staff(false);
   expect(turns.every(({ signal }) => signal.aborted)).toBe(true);
   expect(answersTo(id)).toMatchObject([{ from: "system", body: `${name} couldn't answer. They don't work here any more.` }]);
-  for (const turn of turns) await expect(call(turn, "suggest_ideas", { ideas: [{ title: "T", body: "B" }], bubble: "b" })).rejects.toThrow("End your turn now");
+  for (const turn of turns) await expect(call(turn, "suggest_ideas", { ideas: [{ title: "T", summary: "S", body: "B" }], bubble: "b" })).rejects.toThrow("End your turn now");
   await quietly();
   expect(turns).toHaveLength(2);
   expect(world.agent("muse").activity.state).toBe("idle");

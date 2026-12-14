@@ -17,13 +17,16 @@ export const isMuses = ({ by }: Idea) => !by;
 
 export const ideaInput = (body: string) =>
   z.object({
-    title: text(200).describe("Short."),
-    // Has to fit in one message on Discord.
-    body: text(1500).describe(body),
+    title: text(60).describe('Two to five words for a small note, at most 60 characters. Plain text, like "Death recap".'),
+    summary: text(140).describe(
+      'What it would do, in one or two short sentences of at most 140 characters together. Somebody who doesn\'t know the code understands it at a glance. Plain text, no Markdown, like "Tap a death in the journal to see what killed you, and fix it with one tap."',
+    ),
+    // Has to fit in one message on Discord, together with the rest.
+    body: text(1500).describe(`${body} This is the full story, and all that a card made from it says. It has to make sense without the summary, but don't just repeat that.`),
   });
 
 /** Puts an idea on the board. Call inside a transaction. */
-export function addIdea({ store }: Engine, companyId: string, idea: Pick<Idea, "title" | "body" | "by">): Idea {
+export function addIdea({ store }: Engine, companyId: string, idea: Pick<Idea, "title" | "summary" | "body" | "by">): Idea {
   const now = Date.now();
   const added: Idea = { id: crypto.randomUUID(), companyId, number: store.lastIdeaNumber(companyId) + 1, ...idea, status: "open", reason: null, cardId: null, createdAt: now, updatedAt: now };
   store.putIdea(added);

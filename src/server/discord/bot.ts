@@ -96,7 +96,7 @@ const MAX_ATTACHMENT = 200_000;
 /** The most that Discord takes in one message. */
 const MAX_PICTURES = 10;
 
-const plain = (title: string) => title.replace(/[\\*_~`|<>]/g, "\\$&");
+const plain = (text: string) => text.replace(/[\\*_~`|<>]/g, "\\$&");
 const nameOfCard = (card: Card) => `card ${card.number}, **${plain(card.title)}**`;
 
 export interface BotOptions {
@@ -539,7 +539,7 @@ export class Bot {
     const post = store.get<IdeaPost>(ideaKey(ideaId));
     const room = post && this.roomsOf(company.id).find(({ channel }) => channel === post.channel);
     // Ideas are short enough for one message.
-    const content = pieces(`**Idea ${idea.number}: ${plain(idea.title)}**\n\n${idea.body}`, MAX_MESSAGE - 100)[0]!;
+    const content = pieces([`**Idea ${idea.number}: ${plain(idea.title)}**`, idea.summary && plain(idea.summary), idea.body].filter(Boolean).join("\n\n"), MAX_MESSAGE - 100)[0]!;
     if (idea.status === "open") {
       if (room || !this.roomOf(agent)) return;
       const buttons: Post["buttons"] = [{ id: `make-card:${ideaId}`, label: "Make it a card", look: "good" }, { id: `pass:${ideaId}`, label: "Pass", look: "plain" }];
