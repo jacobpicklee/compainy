@@ -19,6 +19,7 @@ import type {
   NeedsYou,
   SendMessageRequest,
   Settings,
+  StaffRequest,
   Task,
   UpdateAgentRequest,
   UpdateCompanyRequest,
@@ -29,12 +30,13 @@ import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
 import type { Access, AgentRunner, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
 import type { Job, Store } from "../store.ts";
 import { chatDue, recoverChat, say, startChat } from "./chat.ts";
+import { scanDependencies } from "./dependencies.ts";
 import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
 import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
 import { checkPaths } from "./settings.ts";
-import { newTeam } from "./team.ts";
+import { newAgent, newTeam } from "./team.ts";
 import { toolsFor } from "./tools.ts";
 import { finishJob } from "./workflow.ts";
 
@@ -256,8 +258,7 @@ export class Engine {
     const merged = this.store.get<{ base: string; head: string }>(`merged:${cardId}`);
     if (isMerged(card) && merged) return repo.diff(merged.base, merged.head, 1_000_000);
     if (!card.branch || !(await repo.branchExists(card.branch))) return { patch: "", truncated: false };
-    const head = await repo.tip(card.branch);
-    const base = await repo.mergeBase(await repo.tip(this.company(card.companyId).defaultBranch), head);
+    const { base, head } = await this.changesOf(card, null);
     return repo.diff(base, head, 1_000_000);
   }
 
@@ -320,6 +321,35 @@ export class Engine {
       const next = { ...agent, ...patch };
       this.store.putAgent(next);
       return next;
+    });
+  }
+
+  /**
+   * Hires somebody for an optional role, or lets them go. A job they haven't finished is
+   * stopped, and the card goes on without it. That step is a job's last one, so it waits
+   * until their turn is really over, and a restart in between does no harm.
+   */
+  staff(companyId: string, { role, hired }: StaffRequest): Agent {
+    const { store } = this;
+    return store.tx(() => {
+      this.company(companyId);
+      const team = store.agents(companyId);
+      const known = team.find((member) => member.role === role);
+      if (!known && !hired) throw new Refusal("Nobody has that job here.", 404);
+      if (known && !known.away === hired) return known;
+      const agent = { ...(known ?? newAgent(companyId, role, team)), away: !hired };
+      store.putAgent(agent);
+      if (hired) return agent;
+      for (const state of ["queued", "running", "waiting", "failed"] as const) {
+        for (const job of store.jobs(state)) {
+          if (job.agentId !== agent.id) continue;
+          store.updateJob(job.id, { state: "queued", result: { type: "skipped" }, waitingOn: null });
+          this.running.get(job.id)?.abort.abort();
+          this.refreshNeedsYou(job.cardId);
+        }
+      }
+      if (!this.isBusy(agent.id)) this.rest(agent.id);
+      return store.agent(agent.id)!;
     });
   }
 
@@ -438,13 +468,7 @@ export class Engine {
   }
 
   private createConflictTask(card: Card, company: Company, files: string[]) {
-    const tasks = this.store.tasks(card.id);
-    const now = Date.now();
-    const task: Task = {
-      id: crypto.randomUUID(),
-      companyId: card.companyId,
-      cardId: card.id,
-      number: Math.max(0, ...tasks.map((other) => other.number)) + 1,
+    const task = this.addServerTask(card.id, {
       title: `Bring in the latest ${company.defaultBranch}`,
       description: `${company.defaultBranch} has changed since this card started, and the changes conflict in ${files.join(", ")}. Merge them so that both sides keep working.`,
       acceptance: [
@@ -452,7 +476,23 @@ export class Engine {
         `What changed on ${company.defaultBranch} still works`,
         "No conflict markers are left",
       ],
-      assigneeId: this.byRole(card.companyId, "senior_dev").id,
+    });
+    // Whatever InfoSec said was about the work without this.
+    this.store.updateCard(card.id, { column: "in_progress", security: null });
+    this.enqueue({ kind: "dev.work", agentId: task.assigneeId, cardId: card.id, taskId: task.id, data: { mergeFrom: "default" } });
+  }
+
+  /** A task that the Architect had no part in, for the Senior Developer. Call inside a transaction. */
+  addServerTask(cardId: string, fields: Pick<Task, "title" | "description" | "acceptance">): Task {
+    const { companyId } = this.card(cardId);
+    const now = Date.now();
+    const task: Task = {
+      ...fields,
+      id: crypto.randomUUID(),
+      companyId,
+      cardId,
+      number: Math.max(0, ...this.store.tasks(cardId).map((other) => other.number)) + 1,
+      assigneeId: this.byRole(companyId, "senior_dev").id,
       dependsOn: [],
       status: "todo",
       branch: null,
@@ -464,19 +504,10 @@ export class Engine {
       updatedAt: now,
     };
     this.store.putTask(task);
-    this.store.updateCard(card.id, { column: "in_progress" });
     this.store.putMessage(
-      newMessage({
-        companyId: card.companyId,
-        cardId: card.id,
-        taskId: task.id,
-        from: "system",
-        to: task.assigneeId,
-        kind: "handoff",
-        body: task.description,
-      }),
+      newMessage({ companyId, cardId, taskId: task.id, from: "system", to: task.assigneeId, kind: "handoff", body: task.description }),
     );
-    this.enqueue({ kind: "dev.work", agentId: task.assigneeId, cardId: card.id, taskId: task.id, data: { mergeFrom: "default" } });
+    return task;
   }
 
   requestChanges(cardId: string, body: string): Card {
@@ -490,6 +521,7 @@ export class Engine {
       );
       store.set(`note:${cardId}`, null);
       store.set(`rounds:${cardId}`, null);
+      store.set(`security-rounds:${cardId}`, null);
       store.set(`conflicts:${cardId}`, null);
       store.updateCard(cardId, { column: "design" });
       this.enqueue({ kind: "architect.design", agentId: architect.id, cardId, data: { changes: body } });
@@ -648,6 +680,25 @@ export class Engine {
     return agent;
   }
 
+  /** Whoever has an optional role now, or null. */
+  hired(companyId: string, role: StaffRequest["role"]): Agent | null {
+    return this.store.agents(companyId).find((member) => member.role === role && !member.away) ?? null;
+  }
+
+  /** What is new in a task compared with its card, or in a card compared with the default branch. */
+  async changesOf(card: Card, task: Task | null): Promise<{ base: string; head: string }> {
+    const repo = this.repo(card.companyId);
+    const head = await repo.tip((task ?? card).branch!);
+    const from = task ? card.branch! : this.company(card.companyId).defaultBranch;
+    return { base: await repo.mergeBase(await repo.tip(from), head), head };
+  }
+
+  /** Whether there is more to check than Markdown. */
+  async changesCode(card: Card, task: Task | null): Promise<boolean> {
+    const { base, head } = await this.changesOf(card, task);
+    return (await this.repo(card.companyId).changedFiles(base, head)).some((file) => !/\.md$/i.test(file));
+  }
+
   enqueue(fields: Pick<Job, "kind" | "agentId" | "cardId"> & Partial<Job>): Job {
     const job: Job = {
       id: crypto.randomUUID(),
@@ -703,6 +754,7 @@ export class Engine {
     });
     const answeredByOwner = this.store.message(messageId)?.from === "user";
     if (job.kind === "architect.sign_off" && answeredByOwner) this.store.set(`rounds:${job.cardId}`, null);
+    if (job.kind === "infosec.check" && answeredByOwner) this.store.set(`security-rounds:${job.cardId}`, null);
     if (!this.isBusy(job.agentId)) this.rest(job.agentId);
   }
 
@@ -989,12 +1041,13 @@ export class Engine {
     const agent = store.agent(start.agentId)!;
     const scope = this.sessionScope(start);
     const session = store.session(agent.id, scope);
-    const context = await this.promptContext(start, agent, cwd, conflicts);
+    const context = await this.promptContext(start, agent, cwd, conflicts, run.abort.signal);
     const knowsJob = session !== null && session === start.promptedSession;
     const prompt = knowsJob
       ? followUpPrompt(context, tools.filter((tool) => !tool.name.startsWith("ask_")).map((tool) => tool.name))
       : fullPrompt(context) + (start.nudge?.type === "continue" ? `\n\n## Note\n\n${start.nudge.why} Some of this may be done already; check before you start.` : "");
     if (this.stopped) throw new Error("The server is stopping.");
+    if (run.abort.signal.aborted) throw new Error("The turn was stopped before it began.");
 
     const isLive = () => !this.stopped && this.running.get(run.jobId) === run && store.job(run.jobId)?.state === "running";
     return this.runAgent(run, company, limits, {
@@ -1057,7 +1110,7 @@ export class Engine {
     return Promise.race([turn, this.givesUp(run)]);
   }
 
-  /** The PM and the Architect keep one session per card, developers and QA one per task. */
+  /** The PM, the Architect and InfoSec keep one session per card, the others one per task. */
   private sessionScope(job: Job): string {
     const role = this.store.agent(job.agentId)!.role;
     return job.taskId && role !== "architect" && role !== "pm" ? job.taskId : job.cardId;
@@ -1176,7 +1229,9 @@ export class Engine {
     await this.worktree(run, path, card.branch!, company.defaultBranch, [company.repoPath]);
     // Nothing has been built yet. A message to the Architect may have made the branch long ago, from an older state.
     if (job.kind === "pm.review") await repo.restart(path, company.defaultBranch);
-    if (!job.taskId || !["dev.work", "dev.fix", "qa.test"].includes(job.kind)) return { cwd: path, conflicts: [] };
+    // What InfoSec's commands leave here would end up in the PM's commit. See finishJob for afterwards.
+    if (job.kind === "infosec.check" && !job.promptedSession) await repo.discardChanges(path);
+    if (!job.taskId || !["dev.work", "dev.fix", "reviewer.review", "qa.test"].includes(job.kind)) return { cwd: path, conflicts: [] };
 
     let task = store.task(job.taskId)!;
     const taskPath = this.taskPath(card, task);
@@ -1265,7 +1320,7 @@ export class Engine {
 
   // ---- Prompt material
 
-  private async promptContext(job: Job, agent: Agent, cwd: string, conflicts: string[]): Promise<PromptContext> {
+  private async promptContext(job: Job, agent: Agent, cwd: string, conflicts: string[], signal: AbortSignal): Promise<PromptContext> {
     const { store } = this;
     const card = this.card(job.cardId);
     const task = job.taskId ? store.task(job.taskId) : null;
@@ -1280,20 +1335,22 @@ export class Engine {
       messages: store.cardMessages(card.id),
       repoInstructions: await this.repoInstructions(cwd),
       diff: await this.promptDiff(job, card, task),
+      vulnerabilities: job.kind === "infosec.check" ? await this.scanCard(card, signal) : null,
       conflicts,
     };
   }
 
   private async promptDiff(job: Job, card: Card, task: Task | null): Promise<string | null> {
-    const repo = this.repo(card.companyId);
-    let from: string, to: string;
-    if (job.kind === "qa.test" || job.kind === "architect.escalation") [from, to] = [card.branch!, task!.branch!];
-    else if (job.kind === "architect.sign_off" || job.kind === "pm.wrap_up") {
-      [from, to] = [this.company(card.companyId).defaultBranch, card.branch!];
-    } else return null;
-    const head = await repo.tip(to);
-    const { patch, truncated } = await repo.diff(await repo.mergeBase(await repo.tip(from), head), head, 60_000);
+    const ofTask = ["reviewer.review", "qa.test", "architect.escalation", "architect.settle"].includes(job.kind);
+    if (!ofTask && !["architect.sign_off", "infosec.check", "pm.wrap_up"].includes(job.kind)) return null;
+    const { base, head } = await this.changesOf(card, ofTask ? task : null);
+    const { patch, truncated } = await this.repo(card.companyId).diff(base, head, 60_000);
     return truncated ? `${patch}\n[Cut here. Look at the files for the rest.]` : patch;
+  }
+
+  private async scanCard(card: Card, signal: AbortSignal): Promise<string | null> {
+    const { base, head } = await this.changesOf(card, null);
+    return scanDependencies(this.repo(card.companyId), base, head, join(this.home, "vulnerabilities"), signal);
   }
 
   /** The repository's CLAUDE.md and AGENTS.md. Often one is a copy of the other, or a link to it. */

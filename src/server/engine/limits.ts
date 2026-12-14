@@ -13,9 +13,12 @@ export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; max
   "architect.design": { access: "read", maxTurns: 300, maxUsd: 15 },
   "architect.sign_off": { access: "read", maxTurns: 200, maxUsd: 10 },
   "architect.escalation": { access: "read", maxTurns: 200, maxUsd: 10 },
+  "architect.settle": { access: "read", maxTurns: 200, maxUsd: 10 },
   "dev.work": { access: "code", maxTurns: 500, maxUsd: 20 },
   "dev.fix": { access: "code", maxTurns: 500, maxUsd: 20 },
+  "reviewer.review": { access: "read", maxTurns: 250, maxUsd: 10 },
   "qa.test": { access: "test", maxTurns: 250, maxUsd: 10 },
+  "infosec.check": { access: "test", maxTurns: 200, maxUsd: 10 },
   answer: { access: "read", maxTurns: 100, maxUsd: 5 },
 };
 
@@ -42,6 +45,10 @@ export const DEPLOY_KILL_MS = 10 * MINUTE;
 export const MAX_QUESTIONS = 5;
 /** Times the Architect may add tasks at sign-off before the owner is asked. */
 export const MAX_SIGN_OFF_ROUNDS = 2;
+/** Times the Code Reviewer may send a task back before the Architect decides. */
+export const MAX_REVIEW_ROUNDS = 2;
+/** Times InfoSec may send a card back before the owner is asked. */
+export const MAX_SECURITY_ROUNDS = 2;
 /** Conflicts with the default branch that are sorted out without the owner when autoMerge is on. */
 export const MAX_AUTO_CONFLICTS = 2;
 

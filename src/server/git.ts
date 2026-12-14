@@ -643,6 +643,16 @@ export class Repo {
     return (await this.git(["merge-base", a, b])).out.trim();
   }
 
+  async changedFiles(from: string, to: string): Promise<string[]> {
+    return splitZ((await this.git(["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", from, to])).out);
+  }
+
+  /** A file as it was in a commit, or null if it wasn't there. */
+  async fileAt(commit: string, path: string): Promise<string | null> {
+    const { out, code } = await this.git(["cat-file", "blob", `${commit}:${path}`], { ok: [0, 128] });
+    return code === 0 ? out : null;
+  }
+
   async diff(from: string, to: string, maxChars: number): Promise<{ patch: string; truncated: boolean }> {
     const { out } = await this.git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", from, to]);
     return { patch: out.slice(0, maxChars), truncated: out.length > maxChars };

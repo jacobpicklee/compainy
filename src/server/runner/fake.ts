@@ -6,6 +6,9 @@
 //   [ask-architect]    each developer asks the Architect a question first
 //   [fail-qa]          QA fails each task once
 //   [fail-qa-forever]  QA fails every time: the Architect rewrites the task, then the owner is asked
+//   [fail-review]      the Code Reviewer sends each task back once
+//   [fail-review-forever]  the Code Reviewer never approves: the Architect settles it
+//   [insecure]         InfoSec finds something once
 //   [add-task]         the Architect adds a task at sign-off
 //   [limit]            the PM's first turn hits a plan limit that resets after 10 seconds
 //   [card]             said to the PM: they add a card
@@ -171,6 +174,34 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
     }
     await step("running", "Running the tests");
     return call("submit_work", { summary: "Wrote the file and checked it.", bubble: "Done and dusted!" });
+  }
+
+  if (tool("submit_review")) {
+    await step("reading", "Reading the changes");
+    const firstLook = !prompt.includes("## Your previous review");
+    const approved = !(has("fail-review-forever") || (has("fail-review") && firstLook));
+    return call("submit_review", {
+      approved,
+      findings: approved ? [] : [{ where: "fake-work/", problem: "The file says the same thing twice.", instead: "Say it once." }],
+      bubble: approved ? "Not a line too many." : "This could be half as long.",
+    });
+  }
+
+  if (tool("settle_review")) {
+    await step("reading", "Reading the review");
+    return call("settle_review", { bubble: "It's fine as it is, you two." });
+  }
+
+  if (tool("submit_security")) {
+    await step("running", "Trying to break in");
+    // Like QA, they leave things behind that the server must not keep.
+    await writeFile(join(cwd, "security-scratch.txt"), "InfoSec was here\n");
+    const isHole = has("insecure") && !prompt.includes("Close the security holes");
+    return call("submit_security", {
+      blocking: isHole ? [{ title: "Anybody can sign in", where: "fake-work/", attack: "Leave the password empty and press Enter.", fix: "Check the password." }] : [],
+      notes: "Looked at sign-in and at what visitors can send.",
+      bubble: isHole ? "The back door is wide open!" : "Locked up tight.",
+    });
   }
 
   if (tool("submit_qa")) {

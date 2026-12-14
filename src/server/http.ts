@@ -4,7 +4,7 @@
 import type { HTMLBundle, Server, ServerWebSocket } from "bun";
 import { z } from "zod";
 import { SOCKET_PROTOCOL } from "../shared/auth.ts";
-import type { Addresses, ClientMessage, CompanyEvent, EngineStatus, ServerMessage } from "../shared/types.ts";
+import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatus, OPTIONAL_ROLES, type ServerMessage } from "../shared/types.ts";
 import type { Engine } from "./engine/index.ts";
 import { messageOf, Refusal } from "./errors.ts";
 import { hasKey } from "./key.ts";
@@ -37,6 +37,7 @@ const schemas = {
   createCompany: z.object({ name, repoPath: z.string().trim().min(1).max(4000), createRepo: z.boolean().optional(), defaultBranch: branch.optional() }),
   updateCompany: z.object({ name: name.optional(), defaultBranch: branch.optional(), paused: z.boolean().optional(), settings: companySettings.optional(), theme: z.unknown().transform((theme) => (theme === null ? null : parseTheme(theme))).optional() }),
   decorate: z.object({ wish: z.string().trim().max(2000).optional() }),
+  staff: z.object({ role: z.enum(OPTIONAL_ROLES), hired: z.boolean() }),
   updateAgent: z.object({
     name: name.optional(),
     model: z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "That isn't a model name.").optional(),
@@ -135,6 +136,11 @@ export function startServer({ engine, port, key, website, addresses, development
     "/api/companies/:id/decorate": {
       POST: route<"/api/companies/:id/decorate">(async (request) =>
         engine.decorate(request.params.id, await read(request, schemas.decorate)),
+      ),
+    },
+    "/api/companies/:id/staff": {
+      POST: route<"/api/companies/:id/staff">(async (request) =>
+        engine.staff(request.params.id, await read(request, schemas.staff)),
       ),
     },
     "/api/companies/:id/cards": {

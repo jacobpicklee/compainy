@@ -2,8 +2,8 @@
 
 A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager, an Architect, two developers and
-a QA tester turn them into merged code. The website is a pixel-art office building
-where you see them at work.
+a QA tester turn them into merged code. A Code Reviewer and InfoSec check it, if the
+company has them. The website is a pixel-art office building where you see them at work.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -28,6 +28,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Store | `src/server/store.ts` | SQLite tables and the event log |
 | Git | `src/server/git.ts` | Branches, worktrees, commits, merges |
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
+| Dependencies | `src/server/engine/dependencies.ts` | Finds known vulnerabilities that a card's lockfiles add |
 | Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
@@ -37,21 +38,30 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 
 Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
 `worktrees/<company id>/…`, the access key in `key`, the running server's port in
-`running.json`, and the Discord bot's token in `discord.json`.
+`running.json`, the Discord bot's token in `discord.json`, and the public databases of known
+vulnerabilities in `vulnerabilities/`.
 
 ## The team
 
 | Role | Model, effort | Access | Tools for changing the company |
 |---|---|---|---|
 | Project Manager | Sonnet 5.5, medium | docs | `submit_requirements`, `submit_report`, `ask_owner`, `reply` |
-| Architect | Opus 5.5, high | read | `submit_design`, `revise_task`, `sign_off`, `ask_pm`, `ask_owner`, `reply` |
+| Architect | Opus 5.5, high | read | `submit_design`, `revise_task`, `settle_review`, `sign_off`, `ask_pm`, `ask_owner`, `reply` |
 | Senior Developer | Opus 5.5, high | code | `submit_work`, `ask_architect` |
 | Junior Developer | Sonnet 5.5, low | code | `submit_work`, `ask_architect` |
+| Code Reviewer (optional) | Opus 5.5, medium | read | `submit_review` |
 | QA | Sonnet 5.5, medium | test | `submit_qa` |
+| InfoSec (optional) | Opus 5.5, high | test | `submit_security`, `ask_owner` |
 
 New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
 that job.
+
+**Hiring.** The owner can let the Code Reviewer and InfoSec go, and hire them, at any time.
+Companies from before these roles existed start without them. Whoever is let go is only marked
+`away`, because old cards name them, and it's the same person who comes back. They get no jobs and
+no prompt names them as a colleague. A job they haven't finished is stopped, and the card goes on
+as if that step didn't exist, so this is also the way past a check that keeps failing.
 
 **The designer** isn't on the team. It makes the theme of the company's office (Opus 5.5,
 medium, read access, only the tool `submit_theme`): colours, the view, pets and a few pixel
@@ -66,14 +76,32 @@ like. A theme with mistakes goes back to it with the drawing and the row to fix.
 | Inbox | none | The PM is free; cards start in order |
 | PM Review | `pm.review` | PM calls `submit_requirements`, or asks the owner |
 | Design | `architect.design` | Architect calls `submit_design` with a design and 1 to 8 tasks |
-| In Progress | `dev.work`, `dev.fix` | Every task is in QA or merged |
+| In Progress | `dev.work`, `dev.fix` | The developer hands the task in |
+| In Progress | `reviewer.review` | The Code Reviewer approves it, or sends it back |
 | QA | `qa.test` | Every task is merged into the card's branch |
 | (QA) | `architect.sign_off` | Architect checks the combined result: signs off, or adds tasks |
+| (QA) | `infosec.check` | InfoSec finds nothing blocking, or the Senior Developer gets a task |
 | (QA) | `pm.wrap_up` | PM updates the docs on the card's branch and calls `submit_report` |
 | Approval | none | Owner approves (skipped when `autoMerge` is on), or asks for changes |
 | Deploying | none | The company's deploy command has put it live. Only in companies that have one |
 | Done | none | The card's branch is merged into the default branch, and live if there is a deploy command |
 
+- **The code review and the security check** are left out when nobody has that job, or when
+  only Markdown files change.
+- **The Code Reviewer** compares the work with what was asked, and sends back what isn't
+  needed: the goal is the least code that is still readable, tested and safe. The developer
+  fixes each point or says why not. When a task was already sent back twice, the next time the
+  Architect decides instead (`architect.settle`): as it is, or with changes of theirs. Then it goes
+  to QA, and isn't reviewed again unless `revise_task` starts over.
+- **InfoSec** looks at the whole card for ways to misuse it. Only what they can show an attack
+  for is blocking. The server makes one task for the Senior Developer out of it, and the card
+  goes through everything again. After two such rounds InfoSec has to ask the owner.
+  `card.security` is their verdict on the work as it is now, so new tasks clear it, and the PM's
+  report says so when nobody checked.
+- **When a card changes a lockfile,** the server runs `osv-scanner` first and tells InfoSec which
+  known vulnerabilities the card adds. It compares copies of the lockfiles with public databases
+  that it downloads whole, so nothing about the project leaves the Mac. If it can't, InfoSec is
+  told that the dependencies weren't scanned, and why.
 - **Requests for changes** by the owner start a new `architect.design` job with
   the owner's words. Existing merged tasks stay; new tasks are added.
 - **A finished task** also sends the Architect a `report` message. This is only a
@@ -160,9 +188,9 @@ A failed job sets `needsYou` (`failed`) with a plain explanation, and the owner
 can retry. **After a restart**, running jobs go back in the queue and resume their
 session if they have one.
 
-**Sessions.** The PM and the Architect keep one session per card. A developer and
-QA keep one per task. Agents share knowledge through stored documents and the repo,
-never through each other's transcripts.
+**Sessions.** The PM, the Architect and InfoSec keep one session per card. The
+developers, the Code Reviewer and QA keep one per task. Agents share knowledge through
+stored documents and the repo, never through each other's transcripts.
 
 **The designer's turn** isn't a job, because it has no card (`engine/designer.ts`). Its
 assignment is stored until the theme is in, so it survives a restart. It starts after the jobs
@@ -221,6 +249,8 @@ companies go on working.
   likely secrets, or files over 5 MB.
 - QA tests in the task's worktree. Anything QA changed in tracked or new files is
   thrown away afterwards.
+- InfoSec works in the card's worktree, where the PM's docs are committed from later. So it is
+  put back to the last commit before the check and after it, also when the check was cut short.
 - On a pass, the server merges the task branch into the card branch. A conflict goes
   back to the developer as a fix: the server merges the card branch into the task
   branch, leaves the conflict markers, and the developer resolves them.
@@ -290,4 +320,4 @@ companies go on working.
 
 ## Later
 
-Hiring, reports and budgets across companies.
+More optional roles, reports and budgets across companies.

@@ -515,7 +515,7 @@ test("a crash between an agent's result and the next step repeats only the step"
   await world.needs(id, "approval");
   expect(world.store.tasks(id)).toHaveLength(1);
   const jobs = world.store.recentTurns(world.company.id, 50).map((turn) => turn.job);
-  expect(jobs).toEqual(["pm.review", "architect.design", "dev.work", "qa.test", "architect.sign_off", "pm.wrap_up"]);
+  expect(jobs).toEqual(["pm.review", "architect.design", "dev.work", "reviewer.review", "qa.test", "architect.sign_off", "infosec.check", "pm.wrap_up"]);
 });
 
 test("work committed just before a crash can still be handed in", async () => {
