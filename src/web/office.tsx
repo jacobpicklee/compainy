@@ -93,7 +93,7 @@ function Held({ route, state, close }: Close & { route: Route }) {
     }
     case "person": {
       const agent = state.agents[route.agentId];
-      if (!agent) return <Near kind="sheet slim" label="Nobody here" close={close}><h2>Nobody here by that name</h2></Near>;
+      if (!agent || agent.away) return <Near kind="sheet slim" label="Nobody here" close={close}><h2>Nobody here by that name</h2></Near>;
       return <Talk key={agent.id} agent={agent} state={state} close={close} />;
     }
     case "company-settings": return <Computer state={state} close={close} />;

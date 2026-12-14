@@ -68,7 +68,7 @@ export class StreetPainter {
     const hour = Math.round(options.hour * 6) / 6;
     const night = nightAt(hour);
     const { christmas } = options;
-    const key = `${w} ${h} ${hour} ${christmas} ${storeys.map(({ id, name, lights, theme }) => `${id} ${name} ${lights} ${theme ? idOf(theme) : ""}`).join()}`;
+    const key = `${w} ${h} ${hour} ${christmas} ${storeys.map(({ id, name, lights, theme, people }) => `${id} ${name} ${lights} ${people.length} ${theme ? idOf(theme) : ""}`).join()}`;
     if (key !== this.key) {
       this.view = outside(w, h - STREET + 8, hour, "city", christmas);
       this.front = this.drawFront(street, storeys, night, christmas);
@@ -100,7 +100,7 @@ export class StreetPainter {
       }
       const storey = storeys.find((storey) => storey.id === id);
       storey?.people.forEach((person, i) => {
-        if (person.asking) question(pen, middleOf(box, i), box.y + 18 + Math.round(Math.sin(time / 350) * 2));
+        if (person.asking) question(pen, middleOf(box, i, storey), box.y + 18 + Math.round(Math.sin(time / 350) * 2));
       });
     }
     // Light from the street lamps and the entrance.
@@ -183,18 +183,19 @@ export class StreetPainter {
     pen.drawImage(this.walls.get(storey.id)!, box.x, top);
     const { woodPaint } = styleOf(storey.theme);
     storey.people.forEach((person, i) => {
-      const x = middleOf(box, i);
+      const x = middleOf(box, i, storey);
       const works = isWorking(person.state);
       const glow = works ? SCREEN[person.state] : undefined;
       pen.save();
       pen.beginPath();
       pen.rect(box.x, top, box.w, height);
       pen.clip();
+      const standing = person.asking || (works && person.role === "infosec");
       const atDesk = works || person.state === "waiting";
-      const pose = person.asking ? "standing" : works ? "typing" : atDesk ? "seated" : "holding_coffee";
+      const pose = standing ? "standing" : works ? "typing" : atDesk ? "seated" : "holding_coffee";
       const figure = figureOf(christmas ? dressed(person.look, person.role) : person.look, pose, works ? Math.floor(now / 140 + i) : 0);
-      pen.drawImage(figure.picture, Math.round(x - figure.x), Math.round(top + (person.asking ? 64 : atDesk ? 48 : 58) - figure.y));
-      if (!person.asking && atDesk) {
+      pen.drawImage(figure.picture, Math.round(x - figure.x), Math.round(top + (standing ? 64 : atDesk ? 48 : 58) - figure.y));
+      if (!standing && atDesk) {
         pen.drawImage(picture("desk", 0, woodPaint), x - 28, top + 33);
         pen.drawImage(picture("desk_front"), x - 28, top + 33);
       }
@@ -275,9 +276,10 @@ export class StreetPainter {
       pen.fillRect(x, box.y + 66, width, 4);
       pen.fillStyle = shade(trim, -3);
       pen.fillRect(x, box.y + 70, width, 1);
-      for (let i = 0; i < 5; i++) {
-        const half = Math.min(27, Math.floor(width / 10) - 3);
-        const left = middleOf(box, i) - half;
+      const windows = windowsOf(storey);
+      for (let i = 0; i < windows; i++) {
+        const half = Math.min(27, Math.floor(width / windows / 2) - 3);
+        const left = middleOf(box, i, storey) - half;
         pen.fillStyle = line;
         pen.fillRect(left - 3, box.y + 15, half * 2 + 6, 52);
         pen.fillStyle = trim;
@@ -397,7 +399,8 @@ function idOf(theme: OfficeTheme): number {
 }
 
 /** The wall, floor and lamps of one company, as far as the windows show them. */
-function drawBehind(w: number, { lights, theme }: Storey, night: number): Picture {
+function drawBehind(w: number, storey: Storey, night: number): Picture {
+  const { lights, theme } = storey;
   const [canvas, pen] = blank(w, 46);
   const style = styleOf(theme);
   // Seen through glass, and in the light of the lamps.
@@ -413,7 +416,7 @@ function drawBehind(w: number, { lights, theme }: Storey, night: number): Pictur
     pen.fillRect(0, 30, w, 16);
   }
   pen.fillStyle = lights ? "#fff0c0" : "#34374e";
-  for (let i = 0; i < 5; i++) pen.fillRect(middleOf({ x: 0, y: 0, w, h: 0 }, i) - 8, 1, 16, 2);
+  for (let i = 0; i < windowsOf(storey); i++) pen.fillRect(middleOf({ x: 0, y: 0, w, h: 0 }, i, storey) - 8, 1, 16, 2);
   return canvas;
 }
 
@@ -431,7 +434,9 @@ function drawFronts(pen: Pen, box: Box, { name, theme }: Storey, christmas: bool
 }
 
 /** The middle of one of a floor's five windows. */
-const middleOf = (box: Box, i: number) => Math.round(box.x + (box.w / 5) * (i + 0.5));
+/** One for everybody. */
+const windowsOf = (storey: Storey | undefined) => Math.max(5, storey?.people.length ?? 0);
+const middleOf = (box: Box, i: number, storey: Storey | undefined) => Math.round(box.x + (box.w / windowsOf(storey)) * (i + 0.5));
 const lampsOf = ({ w, building }: Pick<Street, "w" | "building">) =>
   building.x > 30 ? [building.x - 18, building.x + building.w + 18].concat(w > 560 ? [building.x - 110, building.x + building.w + 110] : []) : [];
 

@@ -1,6 +1,6 @@
 // One company's office, filling the window. Everything in it that does something is
 // a button, laid over its drawing, so it also works with a keyboard or a screen reader.
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { ActivityState, Role } from "../../shared/types.ts";
 import type { Look } from "./art/art.ts";
 import { arrange, scaleFor, type Box, type Use } from "./layout.ts";
@@ -71,14 +71,13 @@ export function Room(props: RoomProps) {
   const layout = useMemo(() => (size ? arrange(Math.ceil(size.width / scale), Math.ceil(size.height / scale), christmas, theme) : null), [size, scale, christmas, theme]);
   if (layout && !world.current) {
     world.current = new World(layout, performance.now(), still);
-    for (const { id, role, state, asking } of team) world.current.add(id, role, state, asking);
+    world.current.setTeam(team);
   }
 
   useEffect(() => void (layout && world.current!.setLayout(layout)), [layout]);
   useEffect(() => void world.current?.setPets(pets.map(({ kind }) => kind)), [pets, layout === null]);
-  useEffect(() => {
-    for (const { id, state, asking } of team) world.current?.set(id, state, asking);
-  }, [team]);
+  // Before the next picture, which knows only their looks.
+  useLayoutEffect(() => world.current?.setTeam(team), [team]);
   const { handoff, saying } = props;
   useEffect(() => void (handoff && world.current?.send(handoff.from, handoff.to, handoff.text)), [handoff]);
   useEffect(() => void (saying && world.current?.say(saying.who, saying.text)), [saying]);

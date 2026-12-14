@@ -1,11 +1,11 @@
 // The computer on the owner's desk: today's usage, the look of the office, and settings.
 import { useState } from "react";
-import type { Company } from "../../shared/types.ts";
+import { OPTIONAL_ROLES, type Agent, type Company, type OptionalRole } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { Link } from "../lib/router.tsx";
 import { overLimit } from "../lib/room.ts";
-import { byRole } from "../lib/text.ts";
+import { ROLE_NAMES, teamOf } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { money, Problem, sendOnEnter, useAction, useDraft } from "../ui.tsx";
 import { SaveRow, useEdits } from "./form.tsx";
@@ -18,6 +18,7 @@ const PROGRAMS = ["Today", "Office", "Team", "Company"] as const;
 export function Computer({ state, close }: Close) {
   const [program, setProgram] = useState<(typeof PROGRAMS)[number]>("Today");
   const company = state.company!;
+  const team = teamOf(Object.values(state.agents));
   return (
     <Near kind="monitor" label="Your computer" close={close}>
       <div className="screen">
@@ -30,11 +31,39 @@ export function Computer({ state, close }: Close) {
         <div hidden={program !== "Office"}><Look company={company} /></div>
         <div hidden={program !== "Team"}>
           <p className="help">A change takes effect the next time they start something.</p>
-          {Object.values(state.agents).sort(byRole).map((agent) => <AgentForm key={agent.id} agent={agent} />)}
+          {team.map((agent) => <AgentForm key={agent.id} agent={agent} />)}
+          {OPTIONAL_ROLES.map((role) => <Staff key={role} role={role} company={company} agent={team.find((agent) => agent.role === role)} />)}
         </div>
         <div hidden={program !== "Company"}><CompanyForm company={company} /></div>
       </div>
     </Near>
+  );
+}
+
+const WORK: Record<OptionalRole, string> = {
+  reviewer: "Reads the code of every task before QA tests it. This adds some time and usage to each card.",
+  infosec: "Checks every finished card for security problems. This adds some time and usage to each card.",
+};
+
+/** Somebody the company can do without. `agent` is who does it now. */
+function Staff({ role, company, agent }: { role: OptionalRole; company: Company; agent: Agent | undefined }) {
+  const { live } = useApp();
+  const { busy, error, run } = useAction();
+  return (
+    <section className="fields" aria-labelledby={`staff-${role}`}>
+      <h3 id={`staff-${role}`}>{agent ? `${agent.name}'s job` : ROLE_NAMES[role]}</h3>
+      <p>{WORK[role]}</p>
+      {agent && <p className="help" id={`let-go-${role}`}>If you let them go, any check they haven't finished is skipped.</p>}
+      <Problem text={error} />
+      <div className="buttons">
+        <button
+          type="button" className="plain" disabled={busy} aria-describedby={agent && `let-go-${role}`}
+          onClick={() => run(async () => live.put({ type: "agent.updated", agent: await api.staff(company.id, { role, hired: !agent }) }))}
+        >
+          {agent ? `Let ${agent.name} go` : `Hire ${role === "reviewer" ? "a " : ""}${ROLE_NAMES[role]}`}
+        </button>
+      </div>
+    </section>
   );
 }
 

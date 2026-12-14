@@ -3,7 +3,7 @@ import type { Role } from "../../shared/types.ts";
 import { arrange } from "./layout.ts";
 import { World } from "./world.ts";
 
-const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa"];
+const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa", "reviewer", "infosec"];
 const SIZES = { wide: arrange(480, 300), tall: arrange(250, 520) };
 let now: number;
 let world: World;
@@ -25,11 +25,12 @@ beforeEach(() => open());
 describe.each(Object.entries(SIZES))("in the %s office", (_, layout) => {
   beforeEach(() => open(layout));
 
-  test("people with work sit at their own desk", () => {
+  test("people with work sit at their own desk, and InfoSec stands by the lift", () => {
     for (const role of ROLES) world.set(role, "typing");
     pass(1);
     expect(world.people.map(({ spot, pose }) => [spot.id, pose])).toEqual([
       ["pm-seat", "typing"], ["architect-seat", "typing"], ["senior_dev-seat", "typing_back"], ["junior_dev-seat", "typing_back"], ["qa-seat", "typing"],
+      ["reviewer-seat", "typing"], ["post", "standing"],
     ]);
   });
 
@@ -40,7 +41,7 @@ describe.each(Object.entries(SIZES))("in the %s office", (_, layout) => {
       expect([where(role), isThere(role)]).toEqual(["owner-1", true]);
       world.set(role, "typing", false);
       pass(20);
-      expect([where(role), isThere(role)]).toEqual([`${role}-seat`, true]);
+      expect([where(role), isThere(role)]).toEqual([role === "infosec" ? "post" : `${role}-seat`, true]);
     }
   });
 });
@@ -88,6 +89,21 @@ describe("an errand", () => {
     }
     expect([...heard]).toEqual(["first", "second"]);
     expect(where("pm")).toBe("owner-1");
+  });
+
+  test("goes to InfoSec's post, and is forgotten when they leave on the way", () => {
+    const team = world.people.map(({ id, role }) => ({ id, role, state: "waiting" as const, asking: false }));
+    world.send("pm", "infosec", "For you!");
+    pass(20);
+    expect([where("pm"), world.find("pm")!.line]).toEqual(["pm-seat", null]);
+    world.send("pm", "infosec", "One more!");
+    pass(0.2);
+    expect(where("pm")).toBe("post-visit");
+    world.setTeam(team.filter(({ id }) => id !== "infosec"));
+    pass(20);
+    expect([where("pm"), world.find("infosec")]).toEqual(["pm-seat", undefined]);
+    world.setTeam(team);
+    expect(where("infosec")).toBe("post");
   });
 
   test("to or from somebody who isn't here is nothing", () => {

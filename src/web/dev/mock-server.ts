@@ -10,10 +10,11 @@ import page from "../index.html";
 import { greenhouse, guild, market } from "./themes.ts";
 import { BIG_ACCEPTANCE, BIG_DESIGN, BIG_NAME, BIG_PATCH, BIG_PATH, BIG_REPORT, BIG_REQUIREMENTS, BIG_TASKS, BIG_TITLE } from "./big-project.ts";
 import type { OfficeTheme } from "../../shared/theme.ts";
+import { OPTIONAL_ROLES } from "../../shared/types.ts";
 import type {
   Activity, Agent, Card, CardDiff, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
   CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Message, RequestChangesRequest, Role,
-  SendMessageRequest, ServerMessage, Settings, Task, TellRequest, Turn, UpdateAgentRequest, UpdateCompanyRequest,
+  SendMessageRequest, ServerMessage, Settings, StaffRequest, Task, TellRequest, Turn, UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
 
 type Socket = ServerWebSocket<{ companyId: string | null }>;
@@ -64,6 +65,8 @@ const TEAM: [Role, string, string, string, Agent["effort"]][] = [
   ["senior_dev", "Petra", "Calm and dry", "claude-opus-5-5", "high"],
   ["junior_dev", "Wick", "Eager, asks good questions", "claude-sonnet-5-5", "low"],
   ["qa", "Juno", "Kindly suspicious", "claude-sonnet-5-5", "medium"],
+  ["reviewer", "Odile", "Reads everything twice", "claude-opus-5-5", "medium"],
+  ["infosec", "Bram", "Trusts nobody, politely", "claude-opus-5-5", "medium"],
 ];
 
 function addCompany(name: string, repoPath: string, defaultBranch = "main"): Company {
@@ -73,15 +76,29 @@ function addCompany(name: string, repoPath: string, defaultBranch = "main"): Com
   };
   companies.set(company.id, company);
   emit(company.id, { type: "company.updated", company });
-  TEAM.forEach(([role, agentName, personality, model, effort], spriteSeed) => {
-    const agent: Agent = {
-      id: crypto.randomUUID(), companyId: company.id, role, name: agentName, personality, model, effort, spriteSeed,
-      activity: { state: "idle", detail: null, cardId: null, taskId: null, since: Date.now() },
-    };
-    agents.set(agent.id, agent);
-    emit(company.id, { type: "agent.updated", agent });
-  });
+  for (const [role] of TEAM) hire(company.id, role);
   return company;
+}
+
+/** Whoever had the job before comes back. */
+function hire(companyId: string, role: Role): Agent {
+  const spriteSeed = TEAM.findIndex(([other]) => other === role);
+  const [, name, personality, model, effort] = TEAM[spriteSeed]!;
+  const agent: Agent = [...agents.values()].find((a) => a.companyId === companyId && a.role === role) ?? {
+    id: crypto.randomUUID(), companyId, role, name, personality, model, effort, spriteSeed,
+    activity: { state: "idle", detail: null, cardId: null, taskId: null, since: Date.now() },
+  };
+  agent.away = false;
+  agents.set(agent.id, agent);
+  emit(companyId, { type: "agent.updated", agent });
+  return agent;
+}
+
+function letGo(agent: Agent) {
+  act(agent, "idle");
+  agent.away = true;
+  emit(agent.companyId, { type: "agent.updated", agent });
+  return agent;
 }
 
 function decorate(company: Company, change: Pick<Company, "decorating"> & Partial<Company>) {
@@ -99,7 +116,7 @@ async function playDesigner(company: Company, wish = "") {
   decorate(company, { decorating: null, theme: company.theme === market ? guild : market });
 }
 
-const team = (companyId: string, role: Role) => [...agents.values()].find((a) => a.companyId === companyId && a.role === role)!;
+const team = (companyId: string, role: Role) => [...agents.values()].find((a) => a.companyId === companyId && a.role === role && !a.away)!;
 
 function addCard(companyId: string, title: string, body: string, more: Partial<Card> = {}): Card {
   const number = [...cards.values()].filter((c) => c.companyId === companyId).length + 1;
@@ -163,8 +180,10 @@ function startTurn(agent: Agent, card: Card | null, task: Task | null) {
     senior_dev: "dev.work",
     junior_dev: "dev.work",
     qa: "qa.test",
+    reviewer: "reviewer.review",
+    infosec: "infosec.check",
   }[agent.role];
-  addTurn(agent, card, task, job === "dev.work" && task?.qaFailures ? "dev.fix" : job);
+  addTurn(agent, card, task, job === "dev.work" && (task?.qaFailures || task?.reviewRounds) ? "dev.fix" : job);
 }
 
 function endTurn(agent: Agent) {
@@ -237,6 +256,16 @@ async function playCard(card: Card) {
   await wait(card, 4);
   say(card, { from: architect.id, to: pm.id, kind: "report", body: "Signed off. Both parts fit the design.", bubble: "It holds together. I'm quietly pleased." });
   act(architect, "idle");
+  const infosec = team(card.companyId, "infosec") as Agent | undefined;
+  if (infosec) {
+    act(infosec, "reading", "Checking what others could send", card);
+    await wait(card, 5);
+    if (!infosec.away) {
+      setCard(card, { security: SECURITY });
+      say(card, { from: infosec.id, to: pm.id, kind: "report", body: SECURITY, bubble: "Nothing gets past me. This may." });
+      act(infosec, "idle");
+    }
+  }
   act(pm, "typing", "Writing your report", card);
   await wait(card, 4);
   act(pm, "idle");
@@ -256,20 +285,35 @@ async function playCard(card: Card) {
 
   async function build(task: Task, dev: Agent, failsOnce: boolean) {
     setTask(task, { status: "in_progress", branch: `${branch}-task-${task.number}` });
-    for (let attempt = 1; ; attempt++) {
+    for (;;) {
+      const again = task.qaFailures + (task.reviewRounds ?? 0) > 0;
       act(dev, "reading", "Reading src/settings.ts", card, task);
       await wait(card, 3);
       act(dev, "typing", "Editing src/settings.ts", card, task);
       await wait(card, 5);
       act(dev, "running", "Running bun test", card, task);
       await wait(card, 3);
-      setTask(task, { status: "qa", summary: attempt === 1 ? "Done, with a test for each criterion." : "The switch now takes focus and answers to Space." });
-      say(card, { from: dev.id, to: qa.id, taskId: task.id, kind: "handoff", body: task.summary!, bubble: attempt === 1 ? "Works on my machine!" : "Okay, *now* it works." });
+      const reviewer = team(card.companyId, "reviewer") as Agent | undefined;
+      setTask(task, { status: reviewer ? "review" : "qa", summary: !again ? "Done, with a test for each criterion." : "The switch now takes focus and answers to Space." });
+      say(card, { from: dev.id, to: (reviewer ?? qa).id, taskId: task.id, kind: "handoff", body: task.summary!, bubble: !again ? "Works on my machine!" : "Okay, *now* it works." });
       act(dev, "idle");
+      if (reviewer) {
+        act(reviewer, "reading", "Reading the changes", card, task);
+        await wait(card, 5);
+        if (!reviewer.away) {
+          const asks = failsOnce && !again;
+          const review = asks ? REVIEW_ASKS : "**Approved.** Small, clear, and it uses what was there.";
+          setTask(task, { status: asks ? "changes_requested" : "qa", review, reviewRounds: (task.reviewRounds ?? 0) + (asks ? 1 : 0) });
+          say(card, { from: reviewer.id, to: asks ? dev.id : qa.id, taskId: task.id, kind: asks ? "report" : "handoff", body: review, bubble: asks ? "Half of this is already in settings.ts." : "I'd be happy to have written this." });
+          act(reviewer, "idle");
+          if (asks) continue;
+        }
+        setTask(task, { status: "qa" });
+      }
       setCard(card, { column: "qa" });
       act(qa, "running", "Running bun test", card, task);
       await wait(card, 5);
-      const failed = failsOnce && attempt === 1;
+      const failed = failsOnce && task.qaFailures === 0;
       const report = failed
         ? "**Failed.** The switch can't be reached with the Tab key.\n\n- [x] Turning it on applies at once\n- [ ] The switch works with the keyboard"
         : `**Passed.**\n\n${task.acceptance.map((a) => `- [x] ${a}`).join("\n")}`;
@@ -338,6 +382,16 @@ A new switch on the settings page. It's **off** until someone turns it on, and t
 
 The setting is per browser. Sharing it between devices would be a new card.`;
 
+const REVIEW_ASKS = `**Changes needed.**
+
+- \`page.tsx\` reads the setting on its own. Use \`loadSettings\`, which already does this.
+- The new \`useToggle\` has one caller. Put it there and delete the file.`;
+
+const SECURITY = `**Safe to merge.** The setting never leaves the browser, and what is read back is checked before it's used.
+
+- No new dependencies
+- No secrets in the code`;
+
 const PATCH = `diff --git a/src/settings.ts b/src/settings.ts
 index 3b1c2aa..9f04e1d 100644
 --- a/src/settings.ts
@@ -381,7 +435,8 @@ if (process.env.MOCK !== "empty") {
   say(failed, { from: "user", to: team(garden.id, "pm").id, kind: "chat", body: "CSV is enough, no need for Excel files.", createdAt: minutesAgo(80) });
   addCard(garden.id, "Gentler colours in the evening", "The app is too bright at night. Make it easier on the eyes after sunset.");
   addCard(garden.id, "Let me undo deleting a plant", "I deleted my fern by accident. An undo for a few seconds would have saved it.");
-  addCompany("Tiny Tools", "~/code/tiny-tools");
+  const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
+  for (const role of OPTIONAL_ROLES) agents.delete(team(tools.id, role).id);
   addBigCompany();
   setTimeout(() => runInbox(garden.id), 1500 / speed);
 }
@@ -391,9 +446,9 @@ function addBigCompany() {
   const company = addCompany(BIG_NAME, BIG_PATH, "develop");
   decorate(company, { decorating: null, theme: greenhouse });
   company.settings.copyPaths = ["target"];
-  const [pm, architect, senior, junior, qa] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent];
+  const [pm, architect, senior, junior, qa, reviewer, infosec] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent];
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
-    column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, branch: "compainy/card-1", createdAt: minutesAgo(600),
+    column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, security: SECURITY, branch: "compainy/card-1", createdAt: minutesAgo(600),
     needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
   });
   const done = (agent: Agent, task: Task | null, job: string, start: number, minutes: number, usd: number, more: Partial<Turn> = {}) =>
@@ -410,19 +465,25 @@ function addBigCompany() {
       id: crypto.randomUUID(), companyId: company.id, cardId: card.id, number: i + 1, title, acceptance: BIG_ACCEPTANCE, dependsOn: [], assigneeId: dev.id,
       description: "Follow the design. Keep the public functions working for existing callers, and don't add a dependency without asking.\n\nStart with `crates/lanternfish_stream/src/streaming/tile_streamer.rs`.",
       status: "merged", branch: `compainy/card-1-task-${i + 1}`, qaFailures: i === 3 ? 1 : 0, escalations: 0,
-      summary: "Done as designed. `cargo test --workspace --all-features` passes locally.", qaReport: report, createdAt: minutesAgo(574), updatedAt: minutesAgo(start - 50),
+      summary: "Done as designed. `cargo test --workspace --all-features` passes locally.", qaReport: report, review: "**Approved.** It follows the design and adds nothing to it.", reviewRounds: i === 5 ? 1 : 0, createdAt: minutesAgo(574), updatedAt: minutesAgo(start - 50),
     };
     tasks.set(task.id, task);
     emit(company.id, { type: "task.updated", task });
     if (i === 1) done(dev, task, "dev.work", start, 11, 0.9, { outcome: "rate_limited" });
     done(dev, task, "dev.work", start - 12, 18, 1.2 + i * 0.37);
     if (i === 3) done(dev, task, "dev.fix", start - 32, 7, 0.66);
+    done(reviewer, task, "reviewer.review", start - 31, 5, 0.44);
     done(qa, task, "qa.test", start - 40, 9, 0.38, i === 5 ? { outcome: "error", error: "The connection to Claude was lost", usage: null } : {});
     say(card, { from: dev.id, to: qa.id, taskId: task.id, kind: "handoff", body: task.summary!, createdAt: minutesAgo(start - 30) });
     say(card, { from: qa.id, to: architect.id, taskId: task.id, kind: "report", body: report, createdAt: minutesAgo(start - 49) });
   });
   done(architect, null, "architect.sign_off", 60, 5, 1.1);
-  done(pm, null, "pm.wrap_up", 54, 3, 0.22);
+  done(infosec, null, "infosec.check", 55, 4, 0.71);
+  done(pm, null, "pm.wrap_up", 50, 3, 0.22);
+  addCard(company.id, "Explain the sample files in the README", "", {
+    column: "approval", report: "The README now says what each sample shows.", branch: "compainy/card-2", createdAt: minutesAgo(45),
+    needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
+  });
   spent.set(company.id, 21.4);
   const next = addCard(company.id, "Remember the window's position", "", { column: "in_progress" });
   setInterval(() => act(senior, "running", `Running cargo build --workspace, crate ${(Math.floor(Date.now() / 1000) % 13) + 1} of 13`, next), 1000).unref();
@@ -507,6 +568,12 @@ async function api(request: Request, url: URL): Promise<unknown> {
       const card = addCard(company.id, title, text);
       void runInbox(company.id);
       return card;
+    }
+    case "POST companies/:id/staff": {
+      const company = find(companies, id, "company");
+      const { role, hired } = await body<StaffRequest>();
+      const agent = team(company.id, role) as Agent | undefined;
+      return hired ? (agent ?? hire(company.id, role)) : letGo(agent!);
     }
     case "PATCH agents/:id": {
       const agent = Object.assign(find(agents, id, "agent"), await body<UpdateAgentRequest>());

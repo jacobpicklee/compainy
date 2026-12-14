@@ -36,12 +36,16 @@ export interface Thing extends Box {
 }
 export type Use = "board" | "lift" | "papers" | "computer" | "whiteboard" | "shelf" | "news" | "lights" | "clock";
 
-export interface Desk extends Point {
+/** Where somebody works, and where a colleague stands to talk. */
+export interface Workplace {
+  seat: Spot;
+  visit: Spot;
+}
+/** InfoSec keeps watch by the lift instead. */
+export type DeskRole = Exclude<Role, "infosec">;
+export interface Desk extends Point, Workplace {
   /** Towards the viewer, or with the back to them and the screen in sight. */
   facing: "south" | "north";
-  seat: Spot;
-  /** Where a colleague stands to talk. */
-  visit: Spot;
 }
 
 export interface Layout {
@@ -52,7 +56,9 @@ export interface Layout {
   windows: Box[];
   rugs: Box[];
   things: Thing[];
-  desks: Record<Role, Desk>;
+  desks: Record<DeskRole, Desk>;
+  /** InfoSec's, next to the lift. */
+  post: Workplace;
   /** The owner's own desk, the tray next to it, and where people wait for them. */
   owner: Point & { tray: Box; visits: Spot[] };
   /** Where the Architect stands to think. */
@@ -86,6 +92,13 @@ function desk(id: string, x: number, y: number, facing: Desk["facing"]): Desk {
         visit: stand(`${id}-visit`, x - 17, y + 46),
       };
 }
+
+const post = (w: number, floor: number): Workplace => ({ seat: stand("post", w - 14, floor + 10), visit: stand("post-visit", w - 44, floor + 12) });
+
+/** Everywhere people go. */
+export const spotsOf = ({ desks, post, owner, whiteboard, breaks }: Pick<Layout, "desks" | "post" | "owner" | "whiteboard" | "breaks">): Spot[] => [
+  ...[...Object.values(desks), post].flatMap(({ seat, visit }) => [seat, visit]), ...owner.visits, whiteboard, ...breaks,
+];
 
 const SIZES = {
   pantry: [128, 40], pantry_small: [80, 32], water_cooler: [16, 36], bookshelf: [32, 48], whiteboard: [56, 44], filing_cabinet: [16, 24],
@@ -146,9 +159,10 @@ interface Style {
   theme: OfficeTheme | null;
   christmas: boolean;
 }
-type Plan = Omit<Layout, "things" | "rugs" | "blocked" | "props" | "windows"> & { fillers: Filler[]; tree: [x: number, base: number]; view: Stretch; walls: Stretch[] };
+type Plan = Omit<Layout, "things" | "rugs" | "blocked" | "props" | "windows" | "post"> & { fillers: Filler[]; tree: [x: number, base: number]; view: Stretch; walls: Stretch[] };
 
-function finish(it: Room, { fillers, tree, view, walls, ...rest }: Plan, { theme, christmas }: Style): Layout {
+function finish(it: Room, { fillers, tree, view, walls, ...plan }: Plan, { theme, christmas }: Style): Layout {
+  const rest = { ...plan, post: post(plan.w, plan.floor) };
   const { w, h, floor, desks, owner } = rest;
   const { tray } = owner;
   const furniture = { things: it.things, rugs: it.rugs };
@@ -171,7 +185,7 @@ function finish(it: Room, { fillers, tree, view, walls, ...rest }: Plan, { theme
       ...it.things, rest.board, rest.lift, rest.lights, tray, { x: owner.x, y: owner.y - 2, w: 56, h: 62 },
       ...Object.values(desks).map(({ x, y, facing }) => (facing === "south" ? { x, y: y - 30, w: 56, h: 68 } : { x, y: y - 2, w: 56, h: 64 })),
     ],
-    spots: [...Object.values(desks).flatMap(({ seat, visit }) => [seat, visit]), ...owner.visits, rest.whiteboard, ...rest.breaks],
+    spots: spotsOf(rest),
   };
   const floorProps = standing(space, at("floor"));
   for (const filler of christmas ? [...fillers, ...canes(w, h)] : fillers) {
@@ -230,20 +244,26 @@ function wide(w: number, h: number, style: Style): Layout {
 
   // The lounge on the left, the desks in the middle, yours at the front.
   const couches = lounge(it, 16, Math.round(floor + 46 + spare * 0.3), true);
-  const start = 124, pitch = Math.min(150, (w - 8 - start) / 3);
-  const column = (i: number) => Math.round(start + (w - 8 - start - pitch * 3) / 2 + i * pitch + (pitch - 56) / 2 + 6);
+  const start = 124;
+  const row = (count: number) => {
+    const pitch = Math.min(150, (w - 8 - start) / count);
+    return { pitch, column: (i: number) => Math.round(start + (w - 8 - start - pitch * count) / 2 + i * pitch + (pitch - 56) / 2 + 6) };
+  };
+  const { pitch, column } = row(4), { column: inFront } = row(3);
   const back = Math.round(floor + 46 + spare * 0.2), front = Math.round(back + 74 + spare * 0.36);
   const desks: Layout["desks"] = {
     pm: desk("pm", column(0), back, "south"),
     architect: desk("architect", column(1), back, "south"),
     qa: desk("qa", column(2), back, "south"),
-    senior_dev: desk("senior_dev", column(0), front, "north"),
-    junior_dev: desk("junior_dev", column(1), front, "north"),
+    reviewer: desk("reviewer", column(3), back, "south"),
+    senior_dev: desk("senior_dev", inFront(0), front, "north"),
+    junior_dev: desk("junior_dev", inFront(1), front, "north"),
   };
-  const yours = owner(Math.min(column(2) - 12, w - 100), front + 10);
+  const yours = owner(Math.min(inFront(2) - 12, w - 100), front + 10);
   rugs.push({ x: yours.x - 46, y: yours.y + 20, w: 112, h: Math.min(48, h - yours.y - 22) });
-  const fillers: Filler[] = [["plant_tall", w - 28, floor + 52, 8], ["plant_flower", 2, floor + 42, 8], ["filing_cabinet", 8, h - 14, 8], ["printer", 28, h - 12, 10]];
+  const fillers: Filler[] = [["plant_flower", 2, floor + 42, 8], ["filing_cabinet", 8, h - 14, 8], ["printer", 28, h - 12, 10]];
   if (!style.christmas) fillers.push(["plant_tall", 60, h - 12, 8]);
+  if (column(3) + 58 < w - 28) fillers.push(["plant_tall", w - 28, floor + 52, 8]);
   if (pitch > 130) fillers.push(["fish_tank", column(1) + 72, back + 34, 14]);
 
   return finish(it, {
@@ -284,8 +304,9 @@ function tall(w: number, h: number, style: Style): Layout {
     senior_dev: desk("senior_dev", column(0), second, "north"),
     junior_dev: desk("junior_dev", column(1), second, "north"),
     qa: desk("qa", column(0) - 6, third, "south"),
+    reviewer: desk("reviewer", column(1), third, "south"),
   };
-  const couches = lounge(it, w - 94, third - 8, false);
+  const couches = lounge(it, w - 94, Math.round(third + 58 + spare * 0.15), false);
   const yours = owner(Math.round(w / 2) - 22, h - 60);
   rugs.push({ x: yours.x - 48, y: yours.y + 20, w: 114, h: 38 });
   put("whiteboard", w - 58, h - 10, 10, "whiteboard");

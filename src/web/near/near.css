@@ -37,7 +37,7 @@
 .on-it { display: flex; align-items: center; gap: 6px; }
 .pips { display: flex; flex-wrap: wrap; gap: 4px; }
 .pips i { width: 11px; height: 11px; border: 2px solid var(--ink); }
-.pips :is(.in_progress, .qa) { background: linear-gradient(90deg, var(--ink) 50%, transparent 50%); }
+.pips :is(.in_progress, .review, .qa) { background: linear-gradient(90deg, var(--ink) 50%, transparent 50%); }
 .pips .changes_requested { background: #c23b2e; }
 .pips .merged { background: var(--ink); }
 .face { display: block; flex: none; image-rendering: pixelated; }
@@ -81,7 +81,7 @@
 .task-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 10px 0 0 18px; }
 .task-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 4px; font-size: 14px; }
 .status { padding: 1px 8px; background: var(--sunk); font-weight: 600; }
-.status:is(.in_progress, .qa) { background: var(--busy); }
+.status:is(.in_progress, .review, .qa) { background: var(--busy); }
 .status.changes_requested { background: var(--remove); color: var(--bad); }
 .status.merged { background: var(--add); }
 .criteria { display: grid; gap: 4px; }

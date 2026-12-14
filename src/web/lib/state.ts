@@ -156,7 +156,7 @@ function describe(before: CompanyState, { seq, at, body }: CompanyEvent): FeedIt
       const name = `task ${task.number}, ${task.title}`;
       if (task.status === "in_progress") return item(task.assigneeId, `started ${name}`, task.cardId);
       if (task.status === "merged") return item("system", `Passed QA: ${name}`, task.cardId, { tone: "good" });
-      if (task.status === "changes_requested") return item("system", `Sent back by QA: ${name}`, task.cardId, { tone: "bad" });
+      if (task.status === "changes_requested") return item("system", `Sent back ${old.status === "review" ? "in code review" : "by QA"}: ${name}`, task.cardId, { tone: "bad" });
       return null;
     }
     case "message.updated": {

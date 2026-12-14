@@ -83,10 +83,13 @@ describe("feed", () => {
     expect(state.feed[0]?.quote).toBe("Passed. snake_case works --all works");
   });
 
-  test("shows QA sending a task back", () => {
+  test("shows QA and the Code Reviewer sending a task back", () => {
     let state = applyEvent(start, event(11, { type: "task.updated", task: task({ status: "qa" }) }));
     state = applyEvent(state, event(12, { type: "task.updated", task: task({ status: "changes_requested" }) }));
     expect(state.feed[0]).toMatchObject({ tone: "bad", text: "Sent back by QA: task 1, Store it" });
+    state = applyEvent(state, event(13, { type: "task.updated", task: task({ status: "review" }) }));
+    state = applyEvent(state, event(14, { type: "task.updated", task: task({ status: "changes_requested" }) }));
+    expect(state.feed[0]).toMatchObject({ tone: "bad", text: "Sent back in code review: task 1, Store it" });
   });
 
   test("is rebuilt from history, newest first, without guessing about cards it meets halfway", () => {

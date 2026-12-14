@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { Place, useApp } from "./app.tsx";
 import { leave, navigate, urls, type Route } from "./lib/router.tsx";
 import { overLimit } from "./lib/room.ts";
-import { byRole } from "./lib/text.ts";
+import { teamOf } from "./lib/text.ts";
 import { FrontDesk } from "./near/front-desk.tsx";
 import { Lease } from "./near/lease.tsx";
 import { Building } from "./office/building.tsx";
@@ -19,7 +19,7 @@ export function Front({ route, entering }: { route: Route | null; entering: stri
   const storeys = useMemo(
     () => (companies ?? []).map(({ company, agents }): Storey => ({
       id: company.id, name: company.name, lights: !company.paused, theme: steady(company.theme),
-      people: [...agents].sort(byRole).map((agent) => ({ role: agent.role, look: lookOf(agent), state: agent.activity.state, asking: waiting[company.id]?.agentIds.includes(agent.id) ?? false })),
+      people: teamOf(agents).map((agent) => ({ role: agent.role, look: lookOf(agent), state: agent.activity.state, asking: waiting[company.id]?.agentIds.includes(agent.id) ?? false })),
     })),
     [companies, waiting],
   );
