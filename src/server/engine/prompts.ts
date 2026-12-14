@@ -88,7 +88,7 @@ const CRAFT: Record<Role, string> = {
 - is small enough for one card, or says what the first card would be
 - earns its place: it makes what people do most better, or they would miss it if it were gone. Now and then, surprise them.
 
-Learn from what the owner passed on and what they made into cards. Say in two to five plain sentences what it is, why it fits, and what someone would see. If you doubt something about it, say so. No code, and no chores like refactoring, tests or security, because others look after those. One good idea is better than ${MAX_IDEAS} fair ones.`,
+Learn from what the owner passed on and what they made into cards. In an idea's body, say in two to five plain sentences what it is, why it fits, and what someone would see. If you doubt something about it, say so. No code, and no chores like refactoring, tests or security, because others look after those. One good idea is better than ${MAX_IDEAS} fair ones.`,
   // Has no turns.
   janitor: "",
   coach: `- Look for what repeats. A mistake counts once it has happened twice, on different tasks, whoever made it. A check that couldn't be run, or that somebody worked around, counts too. Once is chance.
@@ -478,12 +478,13 @@ function boardSections(cards: Card[], line = cardLine) {
   return [section("Open cards", open.map(line).join("\n") || "None."), section("Finished lately", finished.map(line).join("\n"))];
 }
 
-/** For Muse and the Coach: every idea of theirs with what became of it, and in full if it's open or new. */
+/** For Muse and the Coach: every idea of theirs with what became of it, in full if it's open or new, and in short if it's older. */
 function ideasSection(ideas: Idea[], cards: Card[]) {
-  const lines = ideas.map(({ number, title, body, status, reason, cardId }, i) => {
+  const lines = ideas.map(({ number, title, summary, body, status, reason, cardId }, i) => {
     const card = cards.find(({ id }) => id === cardId);
     const now = card ? `the owner made it card ${card.number}${card.column === "done" ? `, finished on ${dayOf(card.updatedAt)}` : ""}` : status === "passed" ? `the owner passed on it${reason ? `, because: ${cap(reason, 500)}` : ""}` : "open";
-    return `- Idea ${number}, "${title}": ${now}${status === "open" || i >= ideas.length - 20 ? `\n  ${body.replace(/\s+/g, " ")}` : ""}`;
+    const about = status === "open" || i >= ideas.length - 20 ? body : summary;
+    return `- Idea ${number}, "${title}": ${now}${about ? `\n  ${about.replace(/\s+/g, " ")}` : ""}`;
   });
   return section("Your ideas so far", lines.join("\n") || "None.");
 }
@@ -562,7 +563,7 @@ export function chatPrompt({ agent, company, team, messages, earlier, card, card
   };
   const isMuse = agent.role === "muse";
   const hasMuse = team.some(({ role, away }) => role === "muse" && !away);
-  const openIdeas = (by?: "coach") => ideas.filter((idea) => idea.status === "open" && idea.by === by).map(({ number, title }) => `- Idea ${number}, "${title}"`).join("\n");
+  const openIdeas = (by?: "coach") => ideas.filter((idea) => idea.status === "open" && idea.by === by).map(({ number, title, summary }) => `- Idea ${number}, "${title}"${summary ? `: ${summary}` : ""}`).join("\n");
   const pm = team.find(({ role }) => role === "pm")!;
   const doing = team.filter(({ role, away }) => !away && role !== "janitor").map(({ name, role, activity }) => {
     const on = cards.find(({ id }) => id === activity.cardId);

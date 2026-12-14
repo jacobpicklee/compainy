@@ -1,4 +1,4 @@
-import type { ActivityState, Agent, Role, TurnOutcome } from "../../shared/types.ts";
+import type { ActivityState, Agent, Idea, Role, TurnOutcome } from "../../shared/types.ts";
 
 export const ROLE_NAMES: Record<Role, string> = {
   pm: "Project Manager",
@@ -26,6 +26,22 @@ export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n ===
 
 /** One path per line. Paths may contain spaces, so only whole lines are split. */
 export const toLines = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+
+/** What an idea is, for a small note. Older ones have no summary, so theirs is the start of the body without Markdown. */
+export function gist({ summary, body }: Pick<Idea, "summary" | "body">): string {
+  if (summary) return summary;
+  const plain = body
+    .replace(/^\s*```[^]*?^\s*```/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(#+|>|[-*+]|\d+\.)\s+(\[[ x]\] )?/gm, "")
+    .replace(/[*`]|~~|\b_|_\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (plain.length <= 140) return plain;
+  // One more than fits, to see whether a sentence or word ends there.
+  const start = plain.slice(0, 141);
+  return start.match(/^.*[.!?](?= )/)?.[0] ?? `${start.slice(0, 140).replace(/[\s,;:]*\s\S*$/, "")}…`;
+}
 
 export function duration(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));

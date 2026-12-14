@@ -217,14 +217,14 @@ test("a suggestion is an idea that the owner makes a card, and the Coach hears a
   at(monday);
   await until("there is a suggestion", () => ideas().length);
   await world.quiet();
-  expect(ideas()).toMatchObject([{ number: 1, by: "coach", status: "open", title: "A check for what is in the files" }]);
+  expect(ideas()).toMatchObject([{ number: 1, by: "coach", status: "open", title: "Check the files' text" }]);
   const card = world.engine.makeCard(ideas()[0]!.id);
-  expect(card).toMatchObject({ title: "A check for what is in the files", column: "inbox" });
+  expect(card).toMatchObject({ title: "Check the files' text", column: "inbox" });
   await finished(card);
   await world.engine.approve(card.id);
   at(monday + 7 * DAY);
   await until("there is another word", () => words().length === 2);
-  expect(weekly()[1]!.prompt).toMatch(/- Idea 1, "A check for what is in the files": the owner made it card 2, finished on \d/);
+  expect(weekly()[1]!.prompt).toMatch(/- Idea 1, "Check the files' text": the owner made it card 2, finished on \d/);
 });
 
 test("one suggestion at most, short enough to be read, and only once", async () => {
@@ -235,9 +235,9 @@ test("one suggestion at most, short enough to be read, and only once", async () 
   world.script = (request) =>
     isWeekly(request)
       ? (async () => {
-          const suggestion = { title: "T", body: "B" };
+          const suggestion = { title: "T", summary: "S", body: "B" };
           await call(request, "submit_coaching", { week: "x".repeat(1001), bubble: "b" }).catch(refused);
-          await call(request, "submit_coaching", { week: "Fine.", suggestion: { title: "T", body: "x".repeat(1501) }, bubble: "b" }).catch(refused);
+          await call(request, "submit_coaching", { week: "Fine.", suggestion: { title: "T", summary: "S", body: "x".repeat(1501) }, bubble: "b" }).catch(refused);
           await call(request, "submit_coaching", { week: "Fine.", suggestion, bubble: "b" });
           await call(request, "submit_coaching", { week: "Again.", suggestion, bubble: "b" }).catch(refused);
           return ok();
