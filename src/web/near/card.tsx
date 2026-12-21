@@ -149,6 +149,7 @@ function Busy({ card, state }: { card: Card; state: CompanyState }) {
       </div>
     );
   if (needsOwner(card)) return null;
+  if (card.checking) return <div className="now"><p>The project's check is running on it now.</p></div>;
   if (card.column === "deploying") return <div className="now"><p>You approved it, and it's going live now.</p></div>;
   return ["pm_review", "design", "in_progress", "qa"].includes(card.column) && <div className="now"><p>Nobody is busy with it right now.</p></div>;
 }

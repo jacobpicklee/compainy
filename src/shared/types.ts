@@ -39,6 +39,12 @@ export interface CompanySettings {
    * Default "": merging is the end.
    */
   deployCommand?: string;
+  /**
+   * Run in the sandbox, in the card's folder, once every task of a card is merged, e.g.
+   * "scripts/check.sh". The card goes on only when it exits with 0. Otherwise the Senior Developer
+   * gets a task with the end of its output. Default "": only QA runs the tests.
+   */
+  checkCommand?: string;
   /** What the Janitor may throw away. Default []: nothing. */
   cleaning?: CleaningRule[];
 }
@@ -164,6 +170,8 @@ export interface Card {
   /** Markdown. InfoSec's verdict on the work as it is now. Null or missing: not checked. */
   security?: string | null;
   branch: string | null;
+  /** The company's check command is running on it. */
+  checking?: boolean;
   /** The server has put it live. Otherwise done means merged. */
   deployed?: boolean;
   createdAt: number;

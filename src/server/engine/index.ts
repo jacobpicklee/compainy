@@ -29,10 +29,11 @@ import { DESIGNER } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
 import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
 import { layOutPictures } from "../pictures.ts";
-import type { Access, AgentRunner, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
+import type { Access, AgentRunner, CommandResult, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
 import type { Job, Store } from "../store.ts";
 import { ASIDE_FOLDERS } from "./aside.ts";
 import { chatDue, say, startChat } from "./chat.ts";
+import { checkProblem, dropCheck, passedCheck, retryCheck, startChecks } from "./check.ts";
 import { coachDue, dismissCoach, startCoach } from "./coach.ts";
 import { scanDependencies } from "./dependencies.ts";
 import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
@@ -602,7 +603,9 @@ export class Engine {
       const failed = this.store.cardJobs(cardId).filter((job) => job.state === "failed");
       const deploys = deployProblem(this, cardId) !== null;
       if (deploys) retryDeploy(this, cardId);
-      if (!failed.length && !deploys) throw new Refusal("Nothing on this card has failed.");
+      const checks = checkProblem(this, cardId) !== null;
+      if (checks) retryCheck(this, cardId);
+      if (!failed.length && !deploys && !checks) throw new Refusal("Nothing on this card has failed.");
       for (const job of failed) {
         this.store.updateJob(job.id, {
           state: "queued",
@@ -640,6 +643,7 @@ export class Engine {
         for (const task of store.tasks(cardId)) {
           if (task.status !== "merged") store.updateTask(task.id, { status: "cancelled" });
         }
+        dropCheck(this, cardId);
         store.updateCard(cardId, { column: "cancelled" });
         store.set(`cleanup:${cardId}`, true);
         for (const agent of store.agents(companyId)) if (!this.isBusy(agent.id)) this.rest(agent.id);
@@ -869,6 +873,8 @@ export class Engine {
     }
     const problem = deployProblem(this, card.id);
     if (problem) return { reason: "failed", text: deployFailed(problem), messageId: null };
+    const unchecked = checkProblem(this, card.id);
+    if (unchecked) return { reason: "failed", text: unchecked, messageId: null };
     if (card.column === "approval") {
       const note = this.store.get<string>(`note:${card.id}`);
       return { reason: "approval", text: note ?? WORK_IS_FINISHED, messageId: null };
@@ -959,6 +965,7 @@ export class Engine {
     }
 
     for (const company of store.companies()) this.startDeploy(company);
+    startChecks(this, () => this.turnsRunning() < maxConcurrentTurns);
 
     const queued = store.jobs("queued");
     for (const job of [...queued.filter((job) => job.kind === "answer"), ...queued.filter((job) => job.kind !== "answer")]) {
@@ -1197,6 +1204,17 @@ export class Engine {
     return Promise.race([turn, this.givesUp(run)]);
   }
 
+  /** Runs a command the way agents of the company run theirs. */
+  runCommand(run: Run, companyId: string, command: string): Promise<CommandResult> {
+    const { maxConcurrentTurns, turnMemoryGb } = this.settings();
+    const { allowedDomains, readPaths, writePaths, localPorts = [] } = this.company(companyId).settings;
+    run.lastSign = Date.now();
+    return this.runner.command({
+      command, cwd: run.cwd!, allowedDomains, readPaths, writePaths, localPorts,
+      concurrentTurns: maxConcurrentTurns, turnMemoryGb, signal: run.abort.signal,
+    });
+  }
+
   /** The PM, the Architect and InfoSec keep one session per card, the others one per task. */
   private sessionScope(job: Job): string {
     const role = this.store.agent(job.agentId)!.role;
@@ -1343,6 +1361,14 @@ export class Engine {
     return { cwd: taskPath, conflicts: job.data.mergeFrom ? await repo.conflictedFiles(taskPath) : [] };
   }
 
+  /** The card's folder with what is committed, and what git ignores. Runs inside the repository lock. */
+  async cleanCardFolder(run: Run, card: Card) {
+    const { defaultBranch, repoPath } = this.company(card.companyId);
+    const path = this.cardPath(card);
+    await this.worktree(run, path, card.branch!, defaultBranch, [repoPath]);
+    await this.repo(card.companyId).discardChanges(path);
+  }
+
   /** The agreed mock-up, for whoever has to look at it to do this job. */
   private mockupFor(job: Job): Card["mockup"] {
     const task = job.taskId ? this.store.task(job.taskId) : null;
@@ -1438,6 +1464,7 @@ export class Engine {
       repoInstructions: await this.repoInstructions(cwd),
       diff: await this.promptDiff(job, card, task),
       vulnerabilities: job.kind === "infosec.check" ? await this.scanCard(card, signal) : null,
+      passedCheck: passedCheck(this, card.id),
       conflicts,
     };
   }

@@ -123,7 +123,8 @@ function sandboxSection(company: Company): string {
 - In a browser test, Chromium starts only as Playwright's headless shell with \`--no-sandbox --single-process --no-zygote\`, and with one browser context per launch. If a suite opens more, launch a browser for each context and close it together with its context, and run a few test files at a time. Use Read to look at a PNG screenshot.
 - Commands that together use too much memory, too many processes or too much disk are stopped, and you are told why. Fix the cause before you run them again.
 - Programs that macOS runs with extra rights, such as \`ps\` and \`top\`, don't start, so a test that uses them fails here and not for the owner.
-- If the sandbox keeps you from running a check, check another way and say so when you hand in; nobody can run a command for you. Don't change the project's config or tests to suit the sandbox.`;
+${company.settings.checkCommand ? `- Once every task of a card is merged, the server runs \`${company.settings.checkCommand}\` in the same sandbox, and the card goes on only if it passes. Run it, or the parts of it that your work touches, before you finish.
+` : ""}- If the sandbox keeps you from running a check, check another way and say so when you hand in; nobody can run a command for you. Don't change the project's config or tests to suit the sandbox.`;
 }
 
 export function systemPrompt(agent: Agent, company: Company, team: Agent[], access: Access): string {
@@ -165,6 +166,8 @@ export interface PromptContext {
   mockup: Card["mockup"];
   /** What InfoSec should know about the packages the card adds, if it changes a lockfile. */
   vulnerabilities: string | null;
+  /** The company's check, if it passed on everything the card has now. */
+  passedCheck: string | null;
   /** Files the developer has to resolve after the server started a merge. */
   conflicts: string[];
 }
@@ -201,6 +204,9 @@ function taskList(ctx: PromptContext) {
   return section("Tasks on this card", lines.join("\n\n"));
 }
 
+const check = ({ passedCheck }: PromptContext) =>
+  section("The company's check", passedCheck ? `The server ran \`${passedCheck}\` on the combined result, and it passed.` : null);
+
 /** What QA, the Architect and InfoSec found, for the report to the owner. */
 function verdicts(ctx: PromptContext) {
   const architect = ctx.team.find((member) => member.role === "architect")?.id;
@@ -209,6 +215,7 @@ function verdicts(ctx: PromptContext) {
   const merged = ctx.tasks.filter((task) => task.status === "merged" && task.qaReport);
   return [
     section("QA's reports", merged.map((task) => `### Task ${task.number}\n\n${cap(task.qaReport!, 4000)}`).join("\n\n")),
+    check(ctx),
     section("The Architect's sign-off", signOff ? cap(signOff.body, 8000) : null),
     section("InfoSec's verdict", ctx.card.security ? cap(ctx.card.security, 8000) : "Nobody checked the security of this card."),
   ];
@@ -616,7 +623,7 @@ export function fullPrompt(ctx: PromptContext): string {
       job.data.changes ? design(ctx) : null,
       taskList(ctx),
     ],
-    "architect.sign_off": [cardSection(ctx), requirements(ctx), reproduction(ctx), mockup(ctx), design(ctx), taskList(ctx), changes(ctx, "All changes on this card")],
+    "architect.sign_off": [cardSection(ctx), requirements(ctx), reproduction(ctx), mockup(ctx), design(ctx), taskList(ctx), check(ctx), changes(ctx, "All changes on this card")],
     "architect.escalation": [
       cardSection(ctx),
       requirements(ctx),

@@ -9,7 +9,8 @@ import { messageOf } from "./errors.ts";
 import { checkGitVersion } from "./git.ts";
 import { startServer } from "./http.ts";
 import { ensureKey, noteRunning, noteStopped } from "./key.ts";
-import { createClaudeRunner } from "./runner/claude.ts";
+import { createRunner } from "./runner/claude.ts";
+import { runCommand } from "./runner/command.ts";
 import type { AgentRunner } from "./runner/types.ts";
 import { Store } from "./store.ts";
 import { ServeAddresses } from "./tailscale.ts";
@@ -20,7 +21,7 @@ async function loadRunner(): Promise<AgentRunner> {
     const delay = process.env.COMPAINY_FAKE_DELAY;
     return createFakeRunner(delay ? { delayMs: Number(delay) } : {});
   }
-  return createClaudeRunner();
+  return { ...createRunner({}), command: (request) => runCommand(request) };
 }
 
 async function loadWebsite(): Promise<HTMLBundle | undefined> {

@@ -13,6 +13,7 @@ export function CompanyForm({ company, hidden }: { company: Company; hidden: boo
     branch: company.defaultBranch,
     autoMerge: company.settings.autoMerge,
     deployCommand: company.settings.deployCommand ?? "",
+    checkCommand: company.settings.checkCommand ?? "",
     maxQaFailures: String(company.settings.maxQaFailures),
     hosts: company.settings.allowedDomains.join("\n"),
     readPaths: company.settings.readPaths.join("\n"),
@@ -35,6 +36,7 @@ export function CompanyForm({ company, hidden }: { company: Company; hidden: boo
             settings: {
               autoMerge: values.autoMerge,
               deployCommand: values.deployCommand.trim(),
+              checkCommand: values.checkCommand.trim(),
               maxQaFailures: Number(values.maxQaFailures),
               allowedDomains: values.hosts.split(/[\s,]+/).filter(Boolean),
               readPaths: toLines(values.readPaths),
@@ -56,6 +58,13 @@ export function CompanyForm({ company, hidden }: { company: Company; hidden: boo
             <input value={values.branch} required autoComplete="off" autoCapitalize="off" spellCheck={false} aria-describedby="branch-help" onChange={(event) => set({ branch: event.target.value })} />
           </label>
           <p className="help" id="branch-help">New cards also start from it. You can change it when no cards are in progress.</p>
+        </div>
+        <div className="fields">
+          <label>
+            Check command
+            <input value={values.checkCommand} maxLength={2000} placeholder="scripts/check.sh" autoComplete="off" autoCapitalize="off" spellCheck={false} aria-describedby="check-help" onChange={(event) => set({ checkCommand: event.target.value })} />
+          </label>
+          <p className="help" id="check-help">Has to pass before a card reaches you. It runs in the sandbox once all tasks are finished, for 30 minutes at most. If it fails, the team fixes it. Leave it empty if QA's own testing is enough.</p>
         </div>
         <div className="fields">
           <label>

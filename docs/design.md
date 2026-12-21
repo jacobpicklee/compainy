@@ -31,6 +31,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Git | `src/server/git.ts` | Branches, worktrees, commits, merges |
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
 | Dependencies | `src/server/engine/dependencies.ts` | Finds known vulnerabilities that a card's lockfiles add |
+| Checking | `src/server/engine/check.ts` | Runs a company's check command once every task of a card is merged |
 | Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
 | Leftovers | `src/server/leftovers.ts` | Finds old build leftovers, and which of them are safe to throw away |
@@ -141,6 +142,7 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 | In Progress | `dev.work`, `dev.fix` | The developer hands the task in |
 | In Progress | `reviewer.review` | The Code Reviewer approves it, or sends it back |
 | QA | `qa.test` | Every task is merged into the card's branch |
+| (QA) | none | The company's check command passes, or the Senior Developer gets a task. Only in companies that have one |
 | (QA) | `architect.sign_off` | Architect checks the combined result: signs off, or adds tasks |
 | (QA) | `infosec.check` | InfoSec finds nothing blocking, or the Senior Developer gets a task |
 | (QA) | `pm.wrap_up` | PM updates the docs on the card's branch and calls `submit_report` |
@@ -170,6 +172,15 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
   fixes each point or says why not. When a task was already sent back twice, the next time the
   Architect decides instead (`architect.settle`): as it is, or with changes of theirs. Then it goes
   to QA, and isn't reviewed again unless `revise_task` starts over.
+- **The check** is the company's `checkCommand`, say `scripts/check.sh`. QA is asked to run the tests, but
+  only this makes sure of it, so it's the server that runs it (`engine/check.ts`), whenever every task is
+  merged: also after InfoSec's findings or a conflict. It runs in the card's folder and in the
+  sandbox, because it's code that the owner hasn't approved, for at most 30 minutes. If it fails, the Senior
+  Developer gets a task with the end of its output. After two such tasks in a row, or if it can't run at all, the
+  card needs the owner (`failed`), and trying again starts over. The output is then in `checks/` in the data folder. It takes a place among the
+  `maxConcurrentTurns` but uses nothing of the plan, so only pausing the company holds it back. It sees
+  the card's branch, not what came into the default branch since. The command and the tests are the
+  card's own, so the Code Reviewer and the owner are who notice when a card weakens them.
 - **InfoSec** looks at the whole card for ways to misuse it. Only what they can show an attack
   for is blocking. The server makes one task for the Senior Developer out of it, and the card
   goes through everything again. After two such rounds InfoSec has to ask the owner.
@@ -401,6 +412,9 @@ companies go on working.
   of credentials. On localhost they reach only servers started in the same turn and the
   company's `localPorts`, as checked when each command starts. If the sandbox can't start, the
   turn fails; it never runs without one.
+- **Commands without an agent,** which is only the check, get exactly the same (`runner/command.ts`). Only
+  Claude Code can start its sandbox, so it is started with a script in place of the model, on a
+  local port, that asks for this one command. Nothing goes to the plan or to Anthropic.
 - **File tools** are confined to the worktree, plus reading `readPaths`, by a check on every call, including
   through symlinks.
 - **The Janitor** deletes outside the sandbox, so whatever is in doubt stays. These are checked when a

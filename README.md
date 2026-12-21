@@ -55,6 +55,13 @@ the entrance of the building, choose "Open on another device", and scan the code
 The address stays until you run `bun run share --off`. If a phone asks you to sign in
 again, scan a new code: Safari forgets the key of a site you haven't used for a week.
 
+## Checking work
+
+QA tests every task, but an agent decides how. To be sure, give the company a check command, such as
+`scripts/check.sh`: click the computer on your desk, then "Company". It runs once all tasks of a card are
+finished, and the card reaches you only if it exits with 0. If it fails, the team gets the end of
+its output and fixes it. It runs in the sandbox and uses nothing of your plan.
+
 ## Putting work live
 
 Approving a card merges it. If the project runs somewhere, give the company a deploy command
@@ -101,7 +108,7 @@ by Discord.
 
 To stop it, delete `~/.compainy/discord.json` and restart.
 
-How it works: [docs/design.md](docs/design.md).
+How it works: [docs/design.md](docs/design.md). A change to compAIny itself has to pass `scripts/check.sh`.
 
 ## Credits
 

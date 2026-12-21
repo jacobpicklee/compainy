@@ -93,9 +93,9 @@ async function run(engine: Engine, company: Company, home: string, signal: Abort
 
 async function lastLine(path: string): Promise<string> {
   const file = Bun.file(path);
-  const text = Bun.stripANSI(await file.slice(Math.max(0, file.size - 20_000)).text());
-  return cap(text.split(/[\r\n]+/).findLast((line) => line.trim())?.trim() ?? "", 1000);
+  return lastLineOf(Bun.stripANSI(await file.slice(Math.max(0, file.size - 20_000)).text()));
 }
+export const lastLineOf = (text: string) => cap(text.split(/[\r\n]+/).findLast((line) => line.trim())?.trim() ?? "", 1000);
 
 /** The merged card's own words when deploying it failed. */
 export const deployFailed = (problem: string) => `It's merged, but deploying it didn't work. ${problem}`;

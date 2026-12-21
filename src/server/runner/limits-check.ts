@@ -168,6 +168,7 @@ export async function checkLimits(turn: Turn, report: Report, script: string, ba
 export async function stallHalfway(cwd: string): Promise<never> {
   const model = startMockModel([bash(`touch stall-started; perl -e 'alarm 20; select undef, undef, undef, 1.5; my $x = "x"; $x x= (450 << 20); sleep 15; "cpystall"'`)]);
   const runner = createRunner({
+    kind: "cpycheck",
     limits: { turnBytes: 300 * MB },
     fakeModel: { env: { ANTHROPIC_API_KEY: "fake", ANTHROPIC_BASE_URL: model.url, CLAUDE_CONFIG_DIR: join(cwd, "../claude-config") } },
   });

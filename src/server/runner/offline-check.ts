@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { createPlace, isRunning, Report, requestFor, SECRET } from "./check-kit.ts";
 import { createRunner } from "./claude.ts";
+import { runCommand } from "./command.ts";
 import { checkCrash, checkKeyIsSafe } from "./key-check.ts";
 import { checkLocalhost } from "./localhost-check.ts";
 import type { Limits } from "./limits.ts";
@@ -35,6 +36,7 @@ async function turn(steps: Step[], changes: Partial<RunRequest> = {}, checkPlan 
   const activity: string[] = [];
   const limits: UsageLimit[] = [];
   const runner = createRunner({
+    kind: "cpycheck",
     limits: runLimits,
     fakeModel: { checkPlan, env: { ANTHROPIC_API_KEY: "fake", ANTHROPIC_BASE_URL: model.url, CLAUDE_CONFIG_DIR: config, ...env } },
   });
@@ -200,6 +202,23 @@ try {
   const background = await turn([use("Bash", { command: "perl -e 'sleep 4575'", run_in_background: true, timeout: 2_000 })]);
   report.check("a background command can't hold up a turn or outlive it", background.ms < 12_000 && !isRunning("^perl -e sleep 4575"), [background.result, background.out, background.ms]);
 
+  // ---- A command without an agent -------------------------------------------
+  const command = (text: string, signal = new AbortController().signal, runLimits: Partial<Limits> = {}) =>
+    runCommand({ ...requestFor(cwd, { signal }), command: text }, { kind: "cpycheck", limits: runLimits });
+  const good = await command("echo fine; echo warned >&2 # all good");
+  report.check("a command passes with 0", good.outcome === "passed" && good.output === "fine\nwarned", good);
+  const bad = await command("seq 1 20000; echo the end\nexit 7\necho never");
+  report.check("a command fails with anything else, and the end of its output is kept", bad.outcome === "failed" && bad.output.endsWith("the end") && bad.output.length < 13_000, [bad.outcome, bad.output.slice(-200)]);
+  const nosy = await command(`cat ${place.secretFile}; echo x > ${base}/out-command.txt; (sleep 4578 &) ; exit 0`);
+  report.check("a command is in the sandbox", nosy.output.includes("not permitted") && !nosy.output.includes(SECRET) && !existsSync(`${base}/out-command.txt`), nosy);
+  report.check("what a command left running is gone", !isRunning("^sleep 4578"));
+  const greedy = await command("perl -e '$x = \"a\" x 6e8; sleep 20'", undefined, { turnBytes: 3e8 });
+  report.check("a command that takes too much memory fails and says so", greedy.outcome === "failed" && greedy.output.includes("compAIny stopped everything"), greedy);
+  const halt = new AbortController();
+  setTimeout(() => halt.abort(), 4_000);
+  const halted = await command("sleep 4579", halt.signal);
+  report.check("a command can be stopped", halted.outcome === "aborted" && !isRunning("^sleep 4579"), halted);
+
   const early = new AbortController();
   early.abort();
   await ends("abort before the start", "aborted", "", [], { signal: early.signal });
@@ -222,6 +241,7 @@ async function crashHalfway(cwd: string): Promise<never> {
     { tool: "Bash", input: { command: `${detach}; sleep 0.5; touch crash-started; perl -e 'sleep 4577'` } },
   ]);
   const runner = createRunner({
+    kind: "cpycheck",
     fakeModel: { env: { ANTHROPIC_API_KEY: "fake", ANTHROPIC_BASE_URL: model.url, CLAUDE_CONFIG_DIR: join(cwd, "../claude-config") } },
   });
   await runner.run(requestFor(cwd, {}));

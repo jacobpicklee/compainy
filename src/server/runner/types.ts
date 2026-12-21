@@ -71,7 +71,21 @@ export interface RunResult {
   usage: TurnUsage;
 }
 
+/** A command that runs like one of an agent's, without an agent. */
+export interface CommandRequest
+  extends Pick<RunRequest, "cwd" | "allowedDomains" | "readPaths" | "writePaths" | "localPorts" | "concurrentTurns" | "turnMemoryGb" | "signal"> {
+  command: string;
+}
+
+export interface CommandResult {
+  /** "error": it never ran, or something other than the command went wrong. */
+  outcome: "passed" | "failed" | "aborted" | "error";
+  /** The end of what it printed, or what went wrong. */
+  output: string;
+}
+
 export interface AgentRunner {
   /** Never rejects. Problems come back as an outcome. */
   run(request: RunRequest): Promise<RunResult>;
+  command(request: CommandRequest): Promise<CommandResult>;
 }
