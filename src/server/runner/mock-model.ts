@@ -1,5 +1,5 @@
 // A stand-in for the model API, so the real Claude Code binary can be made to
-// issue exact tool calls without using the owner's plan.
+// issue exact tool calls without using the owner's plan. For command.ts and the checks.
 
 export type Step =
   | { tool: string; input: Record<string, unknown> }
@@ -15,6 +15,8 @@ export interface MockModel {
   requests: any[];
   /** Text of every tool result sent back to the model, oldest first. */
   results(): string[];
+  /** The latest of them, and whether the tool failed. */
+  lastResult(): { text: string; isError: boolean } | null;
   stop(): void;
 }
 
@@ -43,22 +45,22 @@ export function startMockModel(steps: Step[]): MockModel {
   return {
     url: `http://127.0.0.1:${server.port}`,
     requests,
-    results: () => toolResults(requests.at(-1)),
+    results: () => toolResults(requests.at(-1)).map(({ text }) => text),
+    lastResult: () => toolResults(requests.at(-1)).at(-1) ?? null,
     stop: () => void server.stop(true),
   };
 }
 
-function toolResults(body: any): string[] {
-  const out: string[] = [];
+function toolResults(body: any): { text: string; isError: boolean }[] {
+  const out: { text: string; isError: boolean }[] = [];
   for (const message of body?.messages ?? []) {
     if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
       if (block.type !== "tool_result") continue;
-      out.push(
-        typeof block.content === "string"
-          ? block.content
-          : (block.content ?? []).map((part: any) => part.text ?? `[${part.type}]`).join("\n"),
-      );
+      const text = typeof block.content === "string"
+        ? block.content
+        : (block.content ?? []).map((part: any) => part.text ?? `[${part.type}]`).join("\n");
+      out.push({ text, isError: block.is_error === true });
     }
   }
   return out;

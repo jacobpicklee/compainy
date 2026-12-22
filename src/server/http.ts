@@ -32,6 +32,7 @@ const companySettings = z
     copyPaths: paths,
     localPorts: z.array(z.number().int().min(1).max(65_535)).max(50),
     deployCommand: z.string().trim().max(2000),
+    checkCommand: z.string().trim().max(2000),
     // Whether they make sense is checked with the repository at hand.
     cleaning: z.array(z.object({ path: z.string().trim().min(1).max(4000), keep: z.number(), days: z.number(), overGb: z.number().nullable() })).max(50),
   })

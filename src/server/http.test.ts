@@ -156,6 +156,14 @@ test("somebody can be hired and let go, but only for a role the company can do w
   expect((await post("/api/companies/nope/staff", { role: "reviewer", hired: true })).status).toBe(404);
 });
 
+test("a company's check command is kept, and changing something else leaves it alone", async () => {
+  const change = async (settings: unknown) =>
+    (await (await fetch(`${base}/api/companies/${world.company.id}`, { method: "PATCH", body: JSON.stringify({ settings }), headers: signedIn })).json()).settings.checkCommand;
+  expect(await change({ checkCommand: " scripts/check.sh " })).toBe("scripts/check.sh");
+  expect(await change({ maxQaFailures: 2 })).toBe("scripts/check.sh");
+  expect(await change({ checkCommand: "" })).toBe("");
+});
+
 test("the Janitor's list is kept, and what's on it can be looked at and thrown away", async () => {
   const path = `/api/companies/${world.company.id}`;
   const list = (cleaning: unknown) => fetch(base + path, { method: "PATCH", body: JSON.stringify({ settings: { cleaning } }), headers: signedIn });
@@ -372,9 +380,9 @@ test("the real server finishes a card correctly while being killed again and aga
     // One message per step: nothing was done twice.
     const toPm = snapshot.messages.filter((message) => message.kind === "report" && message.to === snapshot.agents[0]!.id);
     expect(toPm).toHaveLength(4); // the Architect and InfoSec, twice each
-    // Muse may have had ideas too, depending on the time of day.
-    const muse = snapshot.agents.find(({ role }) => role === "muse")!.id;
-    expect(snapshot.messages.filter((message) => message.to === "user" && message.from !== muse)).toHaveLength(1);
+    // Muse and the Coach may have had something to say too, depending on the day and the time.
+    const others = snapshot.agents.filter(({ role }) => role === "muse" || role === "coach").map(({ id }) => id);
+    expect(snapshot.messages.filter((message) => message.to === "user" && !others.includes(message.from))).toHaveLength(1);
 
     child.kill("SIGKILL");
     await child.exited;

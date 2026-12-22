@@ -16,7 +16,7 @@ import { agentMessage, limitsFor, MAX_STOPS, ownerMessage, stopsFile, type Limit
 import { endingOf, planProblem, planUsage, usageLimit, type Evidence } from "./outcome.ts";
 import { measure, processesOf, stopProcessesOf } from "./processes.ts";
 import { extraPathProblem, sandboxFor, sandboxProblem } from "./sandbox.ts";
-import { createTurnFolder, type TurnFolder } from "./turn-folder.ts";
+import { createTurnFolder, type Kind, type TurnFolder } from "./turn-folder.ts";
 import type { AgentRunner, OfficeTool, RunRequest, RunResult } from "./types.ts";
 import { difference, NO_USAGE, RunningUsage, savedTotals, totalOf } from "./usage.ts";
 
@@ -24,17 +24,16 @@ import { difference, NO_USAGE, RunningUsage, savedTotals, totalOf } from "./usag
 const EXIT_GRACE_MS = 6_000;
 
 export interface RunnerHooks {
-  /** Only for offline-check.ts, which talks to a fake model instead of the plan. */
+  /** Only for command.ts and offline-check.ts, which talk to a fake model instead of the plan. */
   fakeModel?: { env: Record<string, string>; /** Refuse its API key, like a real one. */ checkPlan?: boolean };
   /** Only for checks, which may not use much memory. */
   limits?: Partial<Limits>;
+  /** Only for checks, which may not count as the company's own turns. */
+  kind?: Kind;
+  onStop?(stop: Stop): void;
 }
 
-export function createClaudeRunner(): AgentRunner {
-  return createRunner({});
-}
-
-export function createRunner(hooks: RunnerHooks): AgentRunner {
+export function createRunner(hooks: RunnerHooks): Pick<AgentRunner, "run"> {
   return {
     async run(request) {
       try {
@@ -74,7 +73,7 @@ async function runTurn(original: RunRequest, hooks: RunnerHooks): Promise<RunRes
     if (problem) return notStarted("error", problem);
   }
 
-  const folder = createTurnFolder(hooks.fakeModel ? "cpycheck" : "compainy");
+  const folder = createTurnFolder(hooks.kind);
   const lost = new AbortController();
   const limits = { ...limitsFor(totalmem(), request.concurrentTurns, request.turnMemoryGb), ...hooks.limits };
   const guardian = startGuardian(folder, cwd, limits, () => lost.abort());
@@ -130,6 +129,7 @@ async function converse(
     const news = stops.slice(told);
     told = stops.length;
     if (news.length === 0) return null;
+    for (const item of news) hooks.onStop?.(item);
     if (stops.length >= MAX_STOPS) stop(ownerMessage(stops.at(-1)!));
     return news.map((item) => agentMessage(item, Math.max(1, MAX_STOPS - stops.length))).join("\n\n");
   };

@@ -74,6 +74,10 @@ export function createFakeRunner({ delayMs = 1100 }: FakeOptions = {}): AgentRun
         return result("error", error instanceof Error ? error.message : String(error));
       }
     },
+    async command({ signal }) {
+      await pause(delayMs * 3, signal);
+      return { outcome: signal.aborted ? "aborted" : "passed", output: "" };
+    },
   };
 }
 

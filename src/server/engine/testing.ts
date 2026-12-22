@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Card, Company } from "../../shared/types.ts";
 import { createFakeRunner } from "../runner/fake.ts";
-import type { AgentRunner, RunRequest, RunResult } from "../runner/types.ts";
+import type { AgentRunner, CommandRequest, CommandResult, RunRequest, RunResult } from "../runner/types.ts";
 import { Store } from "../store.ts";
 import { Engine, type EngineOptions } from "./index.ts";
 
@@ -66,6 +66,9 @@ export class World {
   requests: RunRequest[] = [];
   /** Takes over turns it returns something for. The fake plays the rest. */
   script: Script = () => undefined;
+  /** Every command that ran without an agent, and what comes of it. */
+  commands: CommandRequest[] = [];
+  command: (request: CommandRequest) => Promise<CommandResult> = async () => ({ outcome: "passed", output: "" });
   /** The clock for what happens once a day. It stands still before any of that, until a test sets it. */
   now = new Date().setHours(0, 0, 0, 0);
   private fake = createFakeRunner({ delayMs: 0 });
@@ -90,6 +93,10 @@ export class World {
       run: (request) => {
         this.requests.push(request);
         return this.script(request) ?? this.fake.run(request);
+      },
+      command: (request) => {
+        this.commands.push(request);
+        return this.command(request);
       },
     };
     this.store = new Store(this.home);

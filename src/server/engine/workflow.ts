@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import type { Job } from "../store.ts";
 import type { Task } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
+import { askCheck } from "./check.ts";
 import { type Engine, newMessage } from "./index.ts";
 import { MAX_AUTO_CONFLICTS, MAX_REVIEW_ROUNDS } from "./limits.ts";
 
@@ -236,7 +237,7 @@ async function passTask(engine: Engine, job: Job, done: () => void) {
     store.set(`cleanup:${card.id}`, true);
     syncColumn(engine, card.id);
     if (store.tasks(card.id).every((other) => other.status === "merged" || other.status === "cancelled")) {
-      engine.enqueue({ kind: "architect.sign_off", agentId: architect.id, cardId: card.id });
+      askCheck(engine, card.id);
     }
   });
 }

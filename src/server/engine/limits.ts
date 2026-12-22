@@ -72,6 +72,8 @@ export const MAX_SIGN_OFF_ROUNDS = 2;
 export const MAX_REVIEW_ROUNDS = 2;
 /** Times InfoSec may send a card back before the owner is asked. */
 export const MAX_SECURITY_ROUNDS = 2;
+/** Tasks to make the check pass, one after the other, before the owner is asked. */
+export const MAX_CHECK_ROUNDS = 2;
 /** Conflicts with the default branch that are sorted out without the owner when autoMerge is on. */
 export const MAX_AUTO_CONFLICTS = 2;
 
@@ -94,5 +96,6 @@ export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   copyPaths: [],
   localPorts: [],
   deployCommand: "",
+  checkCommand: "",
   cleaning: [],
 };

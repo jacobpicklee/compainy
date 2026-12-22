@@ -101,8 +101,8 @@ export function biggestOf(processes: Measured[], by: "bytes" | "count"): Stop["t
 const size = (bytes: number) => (bytes >= GB ? `${(bytes / GB).toFixed(1).replace(/\.0$/, "")} GB` : `${Math.round(bytes / 2 ** 20)} MB`);
 const list = (stop: Stop) => stop.top.map(({ name, count, bytes }) => `${count} x ${name}, ${size(bytes)}`).join("; ");
 
-/** What the agent is told. */
-export function agentMessage(stop: Stop, stopsLeft: number): string {
+/** Why the commands were stopped, and which they were. */
+export function whatHappened(stop: Stop): string {
   const why = {
     turn: `together they used ${size(stop.bytes)} of memory, and one turn may use ${size(stop.limit)}`,
     all: `they used ${size(stop.bytes)} of memory, the most of all agents, who together may use ${size(stop.limit)}`,
@@ -110,7 +110,12 @@ export function agentMessage(stop: Stop, stopsLeft: number): string {
     processes: `they were ${stop.processes} processes at once, and one turn may have ${stop.limit}`,
     disk: `the disk was nearly full and they were writing a lot to it. Delete what you don't need before you go on`,
   }[stop.reason];
-  return `compAIny stopped everything your commands were running, background servers too: ${why}. Running at that moment: ${list(stop)}. `
+  return `compAIny stopped everything your commands were running, background servers too: ${why}. Running at that moment: ${list(stop)}.`;
+}
+
+/** What the agent is told. */
+export function agentMessage(stop: Stop, stopsLeft: number): string {
+  return `${whatHappened(stop)} `
     + "Don't run the same thing again: find out why it needs so much, close what is done with, or do less at a time. "
     + (stopsLeft === 1 ? "If this happens once more, your turn ends." : `If this happens ${stopsLeft} more times, your turn ends.`);
 }

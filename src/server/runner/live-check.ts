@@ -9,13 +9,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { createPlace, isRunning, Report, requestFor, SECRET } from "./check-kit.ts";
-import { createClaudeRunner } from "./claude.ts";
+import { createRunner } from "./claude.ts";
 import type { RunRequest, UsageLimit } from "./types.ts";
 
 const place = createPlace();
 const { base, cwd } = place;
 const report = new Report();
-const runner = createClaudeRunner();
+const runner = createRunner({});
 let turns = 0;
 
 async function turn(prompt: string, changes: Partial<RunRequest> = {}) {
