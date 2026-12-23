@@ -2,7 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DiscordAPIError } from "@discordjs/rest";
-import type { Idea } from "../../shared/types.ts";
+import type { CompanySettings, Idea } from "../../shared/types.ts";
 import { newMessage } from "../engine/index.ts";
 import { call, ok, until, World } from "../engine/testing.ts";
 import { png } from "../png.ts";
@@ -360,6 +360,23 @@ test("the PM who can't answer now is excused", async () => {
   world.add("One");
   expect((await until("the PM says so", () => discord.posts.find(({ as, content }) => as !== "bot" && content.includes("budget")))).channel).toBe(channel());
   expect(discord.places.some(({ isThread }) => isThread)).toBe(false);
+});
+
+test("each reason why the company waits is told once a day", async () => {
+  await create();
+  const told = (text: string) => discord.posts.filter(({ as, content }) => as !== "bot" && content.includes(text)).length;
+  const settings = (changes: Partial<CompanySettings>) => world.engine.updateCompany(world.company.id, { settings: changes });
+  await settings({ dailyBudgetUsd: 0 });
+  world.add("One");
+  await until("the budget is told", () => told("budget") === 1);
+  await settings({ dailyBudgetUsd: 50, readPaths: [join(world.root, "not-there")] });
+  await until("the folder is told too", () => told("not-there is missing") === 1);
+  await settings({ dailyBudgetUsd: 0 });
+  await until("the card says it's the budget again", () => world.store.cards(world.company.id)[0]!.needsYou!.text.includes("budget"));
+  await settings({ dailyBudgetUsd: 50 });
+  await until("and the folder", () => world.store.cards(world.company.id)[0]!.needsYou!.text.includes("not-there"));
+  await Bun.sleep(100);
+  expect([told("budget"), told("not-there is missing")]).toEqual([1, 1]);
 });
 
 // ---- Everybody's own channel --------------------------------------------------------

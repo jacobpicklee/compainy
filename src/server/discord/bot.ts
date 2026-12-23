@@ -34,8 +34,8 @@ interface Room {
 interface Office extends Room {
   /** The last event that has been told. */
   seq: number;
-  /** The day on which the owner last heard that the budget is used up. */
-  budgetDay?: string;
+  /** What the owner heard that day about why the whole company waits. */
+  told?: { day: string; texts: string[] };
 }
 
 /** A card's thread in somebody's channel. There is at most one in each. */
@@ -459,7 +459,7 @@ export class Bot {
       if (hook) await this.discord.removeButtons(hook, thread.buttons!.message, thread.id).catch((error) => this.giveUp("couldn't remove old buttons", error));
       this.changeThread(agent, cardId, { shown: null, buttons: null });
     }
-    if (need?.reason === "stuck" && !need.messageId) return this.tellBudget(company, pm, need.text);
+    if (need?.reason === "stuck" && !need.messageId) return this.tellHold(company, pm, need.text);
 
     if (need && !this.isShown(card)) {
       const question = openQuestion(this.engine, card);
@@ -554,12 +554,14 @@ export class Bot {
     store.set(ideaKey(ideaId), { ...post, said });
   }
 
-  /** It holds back the whole company, so it's for the channel, and once a day is enough. */
-  private async tellBudget(company: Company, pm: Agent, text: string) {
-    const today = new Date().toDateString();
-    if (this.officeOf(company.id)!.budgetDay === today) return;
+  /** It holds back the whole company, so it's for the channel, and each reason once a day is enough. */
+  private async tellHold(company: Company, pm: Agent, text: string) {
+    const day = new Date().toDateString();
+    const { told } = this.officeOf(company.id)!;
+    const texts = told?.day === day ? told.texts : [];
+    if (texts.includes(text)) return;
     await this.postAs(company, pm, { content: text });
-    this.change(company.id, { budgetDay: today });
+    this.change(company.id, { told: { day, texts: [...texts, text] } });
   }
 
   /** Posts in the thread of a card that is in somebody's channel. If the owner removed it, the next try makes a new one. */
