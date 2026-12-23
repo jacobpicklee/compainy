@@ -57,6 +57,8 @@ export const SILENCE_MS = 45 * MINUTE;
 export const GRACE_MS = 30_000;
 /** Wait before the one retry after an error. */
 export const RETRY_DELAY_MS = 10_000;
+/** How often to look again for a folder that work is waiting for. */
+export const LOOK_AGAIN_MS = MINUTE;
 /** How long to hold back when a plan limit doesn't say when it resets. */
 export const UNKNOWN_RESET_MS = 30 * MINUTE;
 

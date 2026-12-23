@@ -178,7 +178,7 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
   sandbox, because it's code that the owner hasn't approved, for at most 30 minutes. If it fails, the Senior
   Developer gets a task with the end of its output. After two such tasks in a row, or if it can't run at all, the
   card needs the owner (`failed`), and trying again starts over. The output is then in `checks/` in the data folder. It takes a place among the
-  `maxConcurrentTurns` but uses nothing of the plan, so only pausing the company holds it back. It sees
+  `maxConcurrentTurns` but uses nothing of the plan, so only pausing the company or a missing folder (see Jobs) holds it back. It sees
   the card's branch, not what came into the default branch since. The command and the tests are the
   card's own, so the Code Reviewer and the owner are who notice when a card weakens them.
 - **InfoSec** looks at the whole card for ways to misuse it. Only what they can show an attack
@@ -276,9 +276,17 @@ cancelled jobs. A job starts when:
 - its agent isn't busy; an agent does one thing at a time,
 - fewer than `maxConcurrentTurns` (2) turns are running,
 - no usage pause is active,
-- for `dev.work`, every task it depends on is merged.
+- for `dev.work`, every task it depends on is merged,
+- the folders that the owner opened (`readPaths`, `writePaths`) are there.
 
 Answers go first, then the oldest job.
+
+**A missing folder** may hold what the agents need to check their work, such as QA's browser. So while one
+is missing, or is empty and agents can only read it, the company's cards start no turns and no checks
+(`engine/folders.ts`). What is running goes on, and so do chats, answers to the owner, merging,
+deploying and turns without a card. Like a used-up budget, it shows on the card that would go
+next (`needsYou`, `stuck` without a message); if both hold, that card tells of the budget. While work is held, the
+server looks again every minute, and goes on by itself once the content is back or the path is out of the settings.
 
 **When a turn ends:**
 

@@ -9,7 +9,7 @@ import { expandHome, isIgnored } from "../git.ts";
 import { checkRules } from "../leftovers.ts";
 
 const bad = (message: string) => new Refusal(message, 400);
-const contains = (outer: string, inner: string) => inner === outer || inner.startsWith(outer === sep ? sep : outer + sep);
+export const contains = (outer: string, inner: string) => inner === outer || inner.startsWith(outer === sep ? sep : outer + sep);
 
 /** Returns the settings with tidied paths, or throws with what's wrong. `home` is compAIny's data folder. */
 export async function checkPaths(

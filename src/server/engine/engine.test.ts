@@ -737,10 +737,11 @@ test("extra paths are checked, and reach the runner", async () => {
   for (const [patch, message] of bad) await expect(settings(patch)).rejects.toThrow(message);
   expect(world.engine.company(world.company.id).settings).toMatchObject({ readPaths: [], writePaths: [], copyPaths: [], dailyBudgetUsd: 25 });
 
-  await settings({ readPaths: [join(world.root, "assets")], writePaths: ["~/.compainy-test-cache"] });
+  await mkdir(join(world.root, "assets/icons"), { recursive: true });
+  await settings({ readPaths: [join(world.root, "assets")], writePaths: ["~/Library/Caches"] });
   await world.needs(world.add("Add a thing").id, "approval");
   expect(world.requests[0]!.readPaths).toEqual([join(world.root, "assets")]);
-  expect(world.requests[0]!.writePaths[0]).toEndWith("/.compainy-test-cache");
+  expect(world.requests[0]!.writePaths[0]).toEndWith("/Library/Caches");
   expect(world.requests[0]!.writePaths[0]).toStartWith("/");
 });
 

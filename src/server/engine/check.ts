@@ -39,14 +39,18 @@ export function retryCheck(engine: Engine, cardId: string) {
 
 export const dropCheck = (engine: Engine, cardId: string) => engine.store.set(checkKey(cardId), null);
 
-/** Starts the checks that are due. They cost nothing of the plan, so only a paused company holds them back. */
-export function startChecks(engine: Engine, hasRoom: () => boolean) {
+/** It waits to be run, and not for the owner. */
+export const checkDue = (engine: Engine, cardId: string) =>
+  engine.store.get<Check>(checkKey(cardId))?.problem === null && !engine.running.has(checkKey(cardId));
+
+/** Starts the checks that are due. They cost nothing of the plan, so only a paused company or a missing folder holds them back. */
+export function startChecks(engine: Engine, isHeld: (companyId: string) => boolean, hasRoom: () => boolean) {
   for (const cardId of engine.store.keys("check:")) {
     const card = engine.card(cardId);
     const { paused, settings } = engine.company(card.companyId);
     if (engine.running.has(checkKey(cardId))) continue;
     if (!settings.checkCommand) engine.store.tx(() => goOn(engine, card));
-    else if (!paused && !checkProblem(engine, cardId) && hasRoom()) start(engine, card, settings.checkCommand);
+    else if (!paused && !isHeld(card.companyId) && checkDue(engine, cardId) && hasRoom()) start(engine, card, settings.checkCommand);
   }
 }
 

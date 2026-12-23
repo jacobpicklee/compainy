@@ -38,8 +38,9 @@ import { coachDue, dismissCoach, startCoach } from "./coach.ts";
 import { scanDependencies } from "./dependencies.ts";
 import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
+import { folderHold, needsFolders } from "./folders.ts";
 import { dismissJanitor, giveWay, janitorDue, startCleaning } from "./janitor.ts";
-import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
+import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, LOOK_AGAIN_MS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
 import { dismissMuse, museDue, startMuse } from "./muse.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
 import { checkPaths } from "./settings.ts";
@@ -54,6 +55,9 @@ const isMerged = (card: Card) => card.column === "deploying" || card.column === 
 
 /** What a card that waits for approval says when there is nothing special about it. */
 export const WORK_IS_FINISHED = "The work is finished. Approve it, or ask for changes.";
+
+/** What the card says about a hold on the whole company, such as a used-up budget. Anybody else who is stuck has sent a message. */
+const shownHold = ({ needsYou }: Card) => (needsYou?.reason === "stuck" && needsYou.messageId === null ? needsYou.text : null);
 
 /** Who has a turn without a card, once a day or a week. */
 const ERRANDS = [{ due: museDue, start: startMuse }, { due: coachDue, start: startCoach }];
@@ -87,6 +91,7 @@ export interface EngineOptions {
   retryDelayMs?: number;
   graceMs?: number;
   silenceMs?: number;
+  lookAgainMs?: number;
   /** Send a designer to new companies. Default true. */
   decorateNew?: boolean;
   /** What time it is for things that happen once a day. */
@@ -128,6 +133,7 @@ export class Engine {
   readonly retryDelayMs: number;
   readonly graceMs: number;
   private silenceMs: number;
+  private lookAgainMs: number;
   private decorateNew: boolean;
   readonly now: () => number;
 
@@ -150,6 +156,7 @@ export class Engine {
     this.retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
     this.graceMs = options.graceMs ?? GRACE_MS;
     this.silenceMs = options.silenceMs ?? SILENCE_MS;
+    this.lookAgainMs = options.lookAgainMs ?? LOOK_AGAIN_MS;
     this.decorateNew = options.decorateNew ?? true;
     this.now = options.now ?? Date.now;
   }
@@ -595,10 +602,11 @@ export class Engine {
   retry(cardId: string): Card {
     return this.store.tx(() => {
       const card = this.card(cardId);
-      if (this.isBudgetHold(card)) {
-        // Going over the budget is decided in the settings. This only looks again.
+      if (shownHold(card)) {
+        // Only the settings or the folder itself can end it. This just looks again.
         this.poke();
-        return this.refreshNeedsYou(cardId, this.isOverBudget(this.company(card.companyId)));
+        const company = this.company(card.companyId);
+        return this.refreshNeedsYou(cardId, (this.budgetHold(company) ?? folderHold(this, company))?.text ?? null);
       }
       const failed = this.store.cardJobs(cardId).filter((job) => job.state === "failed");
       const deploys = deployProblem(this, cardId) !== null;
@@ -846,19 +854,18 @@ export class Engine {
     });
   }
 
-  /** Works out from the stored state whether a card needs the owner, so it can't get out of step. */
-  refreshNeedsYou(cardId: string, budgetHold?: boolean): Card {
+  /**
+   * Works out from the stored state whether a card needs the owner, so it can't get out of step.
+   * `hold`: what holds back the whole company, if this card is to say so. Left out, it says what it said before.
+   */
+  refreshNeedsYou(cardId: string, hold?: string | null): Card {
     const card = this.card(cardId);
-    const needsYou = this.needsYou(card, budgetHold ?? this.isBudgetHold(card));
+    const needsYou = this.needsYou(card, hold === undefined ? shownHold(card) : hold);
     if (JSON.stringify(needsYou) === JSON.stringify(card.needsYou)) return card;
     return this.store.updateCard(cardId, { needsYou });
   }
 
-  private isBudgetHold(card: Card): boolean {
-    return card.needsYou?.reason === "stuck" && card.needsYou.messageId === null;
-  }
-
-  private needsYou(card: Card, budgetHold: boolean): NeedsYou | null {
+  private needsYou(card: Card, hold: string | null): NeedsYou | null {
     const jobs = this.store.cardJobs(card.id).filter((job) => ["queued", "running", "waiting", "failed"].includes(job.state));
     for (const job of jobs) {
       const question = job.waitingOn ? this.store.message(job.waitingOn) : null;
@@ -879,15 +886,7 @@ export class Engine {
       const note = this.store.get<string>(`note:${card.id}`);
       return { reason: "approval", text: note ?? WORK_IS_FINISHED, messageId: null };
     }
-    if (budgetHold) {
-      const { settings } = this.company(card.companyId);
-      return {
-        reason: "stuck",
-        text: `Today's budget of $${settings.dailyBudgetUsd} is used up. Raise it in the settings, or work carries on tomorrow.`,
-        messageId: null,
-      };
-    }
-    return null;
+    return hold ? { reason: "stuck", text: hold, messageId: null } : null;
   }
 
   // ---- The scheduler
@@ -950,10 +949,16 @@ export class Engine {
     if (pause?.until) wake.push(pause.until);
 
     const mayStart = new Set<string>();
+    const lacksFolders = new Set<string>();
     for (const company of store.companies()) {
       const overBudget = this.isOverBudget(company);
       if (overBudget) wake.push(new Date().setHours(24, 0, 0, 0));
-      this.showBudgetHold(company, overBudget);
+      const missing = folderHold(this, company);
+      if (missing) {
+        lacksFolders.add(company.id);
+        wake.push(now + this.lookAgainMs);
+      }
+      this.showHold(company, this.budgetHold(company) ?? missing);
       for (const agent of overBudget || pause ? [] : this.talkers(company.id)) {
         const due = chatDue(this, agent);
         if (due !== null && due > now) wake.push(due);
@@ -961,11 +966,11 @@ export class Engine {
       }
       if (company.paused || overBudget || pause) continue;
       mayStart.add(company.id);
-      this.startNextCard(company);
+      if (!missing) this.startNextCard(company);
     }
 
     for (const company of store.companies()) this.startDeploy(company);
-    startChecks(this, () => this.turnsRunning() < maxConcurrentTurns);
+    startChecks(this, (companyId) => lacksFolders.has(companyId), () => this.turnsRunning() < maxConcurrentTurns);
 
     const queued = store.jobs("queued");
     for (const job of [...queued.filter((job) => job.kind === "answer"), ...queued.filter((job) => job.kind !== "answer")]) {
@@ -976,6 +981,7 @@ export class Engine {
         continue;
       }
       if (!mayStart.has(job.companyId) || this.turnsRunning() >= maxConcurrentTurns) continue;
+      if (lacksFolders.has(job.companyId) && needsFolders(this, job)) continue;
       if (job.notBefore > now) {
         wake.push(job.notBefore);
         continue;
@@ -1035,22 +1041,24 @@ export class Engine {
     store.tx(() => {
       store.updateCard(card.id, { column: "pm_review" });
       this.enqueue({ kind: "pm.review", agentId: pm.id, cardId: card.id });
-      this.refreshNeedsYou(card.id, false);
+      this.refreshNeedsYou(card.id, null);
     });
   }
 
-  /** While the budget is used up, the card that would go next says so. */
-  private showBudgetHold(company: Company, overBudget: boolean) {
-    const { store } = this;
-    const cards = store.cards(company.id);
-    const shown = cards.filter((card) => this.isBudgetHold(card));
-    if (!overBudget && !shown.length) return;
-    const next = overBudget
-      ? (store.jobs("queued").find((job) => job.companyId === company.id)?.cardId ??
-        cards.find((card) => card.column === "inbox")?.id)
-      : undefined;
-    for (const card of shown) if (card.id !== next) this.refreshNeedsYou(card.id, false);
-    if (next) this.refreshNeedsYou(next, true);
+  /** What to say while the budget is used up, and on which card: the one that would go next. */
+  private budgetHold(company: Company): { cardId: string; text: string } | null {
+    if (!this.isOverBudget(company)) return null;
+    const cardId =
+      this.store.jobs("queued").find((job) => job.companyId === company.id)?.cardId ??
+      this.store.cards(company.id).find((card) => card.column === "inbox")?.id;
+    const text = `Today's budget of $${company.settings.dailyBudgetUsd} is used up. Raise it in the settings, or work carries on tomorrow.`;
+    return cardId ? { cardId, text } : null;
+  }
+
+  /** Only one card says what holds back the company. */
+  private showHold(company: Company, hold: { cardId: string; text: string } | null) {
+    for (const card of this.store.cards(company.id)) if (shownHold(card) && card.id !== hold?.cardId) this.refreshNeedsYou(card.id, null);
+    if (hold) this.refreshNeedsYou(hold.cardId, hold.text);
   }
 
   // ---- Running one job
