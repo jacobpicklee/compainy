@@ -35,7 +35,6 @@ const JOB_TOOLS: Record<JobKind, string[]> = {
   "dev.fix": ["submit_work", "ask_owner"],
   "reviewer.review": ["submit_review"],
   "qa.test": ["submit_review"],
-  "infosec.check": ["submit_review"],
   answer: ["reply", "ask_owner"],
 };
 

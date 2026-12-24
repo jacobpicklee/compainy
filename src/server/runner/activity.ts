@@ -16,10 +16,6 @@ const OFFICE_LINES: Record<string, string> = {
   finish_mockup: "Handing in the mock-up",
   submit_work: "Handing in the work",
   submit_review: "Handing in what they found",
-  suggest_ideas: "Suggesting ideas",
-  submit_coaching: "Writing up the week",
-  make_card: "Putting an idea on the board",
-  pass_on_idea: "Putting an idea aside",
 };
 
 export function describeTool(cwd: string, tool: string, input: Record<string, unknown>): ActivityLine {

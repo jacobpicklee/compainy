@@ -7,20 +7,14 @@
 //   [fail-qa]          QA finds something the first time
 //   [fail-review]      the Code Reviewer finds something the first time
 //   [fail-review-forever]  the Code Reviewer always does: the owner gets the card with what is open
-//   [insecure]         InfoSec finds something the first time, if there is one
 //   [mockup]           the PM wants a mock-up, and the UI/UX Engineer builds the card. They show
 //                      another one until the owner's answer starts with "Looks good"
 //   [limit]            the PM's first turn hits a plan limit that resets after 10 seconds
-//   [card]             said to the PM: they add a card. Said to Muse: idea 1, or the one that is
-//                      named ("idea 3"), becomes one
-//   [pass]             said to Muse: they pass on that idea
-//   [ideas]            said to Muse: they suggest more
+//   [card]             said to the PM: they add a card
 //   [conflict]         the developer writes fake-work/shared.txt, so two such cards conflict
 //   [silent]           the developer ends their turns without handing anything in
 //   [error]            the developer's turns crash. In a wish for the office, the designer's do
 //   [hang]             the developer never finishes (cancel the card to stop them)
-//
-// The Coach suggests something when somebody has sent work back ([fail-review], [fail-qa]). Otherwise they only say how the week went.
 //
 // The text is only in a job's full prompt, not in follow-ups, so "ask first" and
 // "hit a limit" happen once per job without the fake remembering anything.
@@ -179,38 +173,11 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
     const [trigger, doing, finding, line] = {
       reviewer: ["fail-review", "Reading the changes", { what: "The file says the same thing twice.", where: "fake-work/", how: "Read in the code.", instead: "Say it once." }, "Not a line too many."],
       qa: ["fail-qa", "Running the tests", { what: "The file is there, but the text is wrong.", where: "fake-work/", how: "Opened the file and read it.", instead: "Write what the card says." }, "Can't break it. Annoying."],
-      infosec: ["insecure", "Trying to break in", { what: "Anybody can sign in.", where: "fake-work/", how: "Left the password empty and pressed Enter.", instead: "Check the password." }, "Locked up tight."],
     }[request.role as Checker] as [string, string, Finding, string];
     await step("running", doing);
     await leave(`${request.role}-scratch.txt`);
     const isWrong = has(`${trigger}-forever`) || (has(trigger) && firstLook);
     return call("submit_review", { findings: isWrong ? [finding] : [], looked: "Opened every file and ran the tests.", bubble: isWrong ? "Found one!" : line });
-  }
-
-  if (tool("suggest_ideas")) {
-    await step("reading", "Reading README.md");
-    const ideas = [
-      { title: "A postcard from yesterday", summary: "The nicest thing from the day before greets you when you come back.", body: "A small card greets people with the nicest thing that happened the day before. It fits because they come back every day. They'd see it slide in, once, with a stamp on it." },
-      { title: "Night mode after sunset", summary: "The colours turn warm and dark when the sun sets where you are.", body: "The colours turn warm and dark when the sun sets where you are. People use it in the evening. They'd see lamps come on one by one." },
-    ];
-    if (!tool("reply")) return call("suggest_ideas", { ideas, bubble: "I had the strangest dream!" });
-    // Only what was said just now, because the prompt also has what was said before.
-    const said = prompt.split("\n\n## ")[0]!;
-    const idea = Number(said.match(/idea (\d+)/i)?.[1] ?? 1);
-    if (said.includes("[ideas]")) await call("suggest_ideas", { ideas: ideas.slice(0, 1), bubble: "Ooh, how about this?" });
-    if (said.includes("[card]")) await call("make_card", { idea });
-    if (said.includes("[pass]")) await call("pass_on_idea", { idea, reason: "It isn't for us." });
-    return call("reply", { message: "Imagine it with a little music.", bubble: "Oh, the possibilities!" });
-  }
-
-  if (tool("submit_coaching")) {
-    await step("reading", "Reading README.md");
-    const isSentBack = /: .+ sent it back/.test(prompt);
-    return call("submit_coaching", {
-      week: isSentBack ? "Work was sent back this week. With so few cards, that can be chance." : "Nothing was sent back this week.",
-      suggestion: isSentBack ? { title: "Check the files' text", summary: "A test reads every file, so wrong text is caught before QA sees it.", body: "Files were handed in with the wrong text. A test that reads every file would have caught that before QA did." } : undefined,
-      bubble: "Good effort, everybody!",
-    });
   }
 
   if (tool("reply")) {

@@ -1,5 +1,5 @@
 // Small valid objects for tests.
-import type { Agent, Card, Company, CompanyEvent, CompanySnapshot, EventBody, Idea, Message, Task, Turn } from "../../shared/types.ts";
+import type { Agent, Card, Company, CompanyEvent, CompanySnapshot, EventBody, Message, Task, Turn } from "../../shared/types.ts";
 
 export const company: Company = {
   id: "co", name: "Pocket Garden", repoPath: "~/garden", defaultBranch: "main", paused: false, createdAt: 0,
@@ -21,10 +21,6 @@ export const task = (more: Partial<Task> = {}): Task => ({
   status: "todo", summary: null, createdAt: 0, updatedAt: 0, ...more,
 });
 
-export const idea = (more: Partial<Idea> = {}): Idea => ({
-  id: "i1", companyId: "co", number: 1, title: "A frost warning", body: "", status: "open", reason: null, cardId: null, createdAt: 0, updatedAt: 0, ...more,
-});
-
 export const message = (more: Partial<Message> = {}): Message => ({
   id: "m1", companyId: "co", cardId: "c1", taskId: null, from: "pm", to: "user", kind: "question", body: "Which?", bubble: null,
   replyTo: null, answeredAt: null, createdAt: 0, ...more,
@@ -38,5 +34,5 @@ export const turn = (more: Partial<Turn> = {}): Turn => ({
 export const event = (seq: number, body: EventBody, more: Partial<CompanyEvent> = {}): CompanyEvent => ({ seq, companyId: "co", at: 0, body, ...more });
 
 export const snapshot = (more: Partial<CompanySnapshot> = {}): CompanySnapshot => ({
-  company, agents: [agent()], cards: [card()], tasks: [], ideas: [], messages: [], turns: [], todayUsd: 0, lastSeq: 10, ...more,
+  company, agents: [agent()], cards: [card()], tasks: [], messages: [], turns: [], todayUsd: 0, lastSeq: 10, ...more,
 });

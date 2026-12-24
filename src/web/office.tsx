@@ -1,15 +1,14 @@
 // A company's office, as it is right now, and what the owner looks at closely in it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Place, useApp } from "./app.tsx";
+import { isWorker } from "../shared/types.ts";
 import { api } from "./lib/api.ts";
 import { cameFrom, leave, navigate, urls, type Route } from "./lib/router.tsx";
 import { happenings, noticesFor, roomOf } from "./lib/room.ts";
 import type { CompanyState } from "./lib/state.ts";
-import { count } from "./lib/text.ts";
 import { Board } from "./near/board.tsx";
 import { CardSheet } from "./near/card.tsx";
 import { Computer } from "./near/computer.tsx";
-import { Ideas } from "./near/ideas.tsx";
 import { Lift } from "./near/lift.tsx";
 import { Near } from "./near/near.tsx";
 import { Newspaper } from "./near/newspaper.tsx";
@@ -34,7 +33,7 @@ export function Office({ route, state }: { route: Route | null; state: CompanySt
   const company = state.company!;
   const { hour, christmas } = useHour(status?.settings.christmas);
   const day = new Date(useNow()).setHours(12, 0, 0, 0);
-  const room = useMemo(() => roomOf(state, day), [state.agents, state.cards, state.ideas, state.messages, state.turns, day]);
+  const room = useMemo(() => roomOf(state, day), [state.agents, state.cards, state.messages, state.turns, day]);
   const life = useLife(state);
   const lights = useAction();
   const here = urls.company(company.id);
@@ -67,7 +66,6 @@ export function Office({ route, state }: { route: Route | null; state: CompanySt
         labels={{
           board: "The task board", lift: "The elevator, to other companies and the street", papers: room.papers ? "Papers on your desk to approve" : "Your tray, empty",
           computer: "Your computer, with the company's settings", shelf: "The bookshelf, with finished cards", news: "Today's paper",
-          ideas: `The ideas board, with ${count(room.ideas?.length ?? 0, "open idea")}`,
           lights: company.paused ? "Turn the lights on and start work again" : "Turn the lights off and pause work",
         }}
         sign={
@@ -95,7 +93,7 @@ function Held({ route, state, close }: Close & { route: Route }) {
     }
     case "person": {
       const agent = state.agents[route.agentId];
-      if (!agent || agent.away) return <Near kind="sheet slim" label="Nobody here" close={close} head={<h2>Nobody here by that name</h2>}><p>They may have left, or the link may be wrong.</p></Near>;
+      if (!agent || !isWorker(agent) || agent.away) return <Near kind="sheet slim" label="Nobody here" close={close} head={<h2>Nobody here by that name</h2>}><p>They may have left, or the link may be wrong.</p></Near>;
       return <Talk key={agent.id} agent={agent} state={state} close={close} />;
     }
     case "company-settings": return <Computer state={state} close={close} />;
@@ -105,7 +103,6 @@ function Held({ route, state, close }: Close & { route: Route }) {
         case "tray": return <Tray state={state} close={close} />;
         case "lift": return <Lift state={state} close={close} />;
         case "shelf": return <Shelf state={state} close={close} />;
-        case "ideas": return <Ideas state={state} close={close} />;
         case "news": return <Newspaper state={state} close={close} />;
       }
   }

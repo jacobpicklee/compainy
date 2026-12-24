@@ -30,9 +30,12 @@ interface Report {
   }[];
 }
 
-/** What to tell InfoSec about the lockfiles changed between two commits, or null if there are none. */
+/** Whether a file says which versions of packages are used. */
+export const isLockfile = (file: string) => LOCKFILES.has(basename(file));
+
+/** What to tell the Code Reviewer about the lockfiles changed between two commits, or null if there are none. */
 export async function scanDependencies(repo: Repo, base: string, head: string, database: string, signal: AbortSignal): Promise<string | null> {
-  const lockfiles = (await repo.changedFiles(base, head)).filter((file) => LOCKFILES.has(basename(file)));
+  const lockfiles = (await repo.changedFiles(base, head)).filter(isLockfile);
   if (!lockfiles.length) return null;
   const intro = `This card changes ${lockfiles.map((file) => `\`${file}\``).join(", ")}.`;
   // Copies in a folder of their own, so that no settings from the repository can quieten the scanner.

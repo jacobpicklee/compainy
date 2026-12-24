@@ -3,11 +3,13 @@
 
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
-export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux" | "muse" | "janitor" | "coach";
-/** Everybody who can work here now. Nobody can become an Architect or a Junior Developer any more, but old cards name them. */
-export type Hireable = Exclude<Role, "architect" | "junior_dev">;
+/** Every job that somebody can have here. */
+export type Role = "pm" | "senior_dev" | "qa" | "reviewer" | "uiux" | "janitor";
+/** Jobs that nobody can have any more. Old cards, turns and messages name those who had them, and they are `away` for good. */
+export const FORMER_ROLES = ["architect", "junior_dev", "infosec", "muse", "coach"] as const;
+export type FormerRole = (typeof FORMER_ROLES)[number];
 /** Roles a company can do without. The PM, the Developer and QA are needed to finish a card. */
-export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux", "muse", "janitor", "coach"] as const satisfies readonly Role[];
+export const OPTIONAL_ROLES = ["reviewer", "uiux", "janitor"] as const satisfies readonly Role[];
 export type OptionalRole = (typeof OPTIONAL_ROLES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -108,7 +110,7 @@ export interface Activity {
 export interface Agent {
   id: string;
   companyId: string;
-  role: Role;
+  role: Role | FormerRole;
   name: string;
   personality: string;
   model: string;
@@ -119,6 +121,10 @@ export interface Agent {
   away?: boolean;
   activity: Activity;
 }
+
+/** Somebody whose job still exists. Only they get work. */
+export type Worker = Agent & { role: Role };
+export const isWorker = <T extends Pick<Agent, "role">>(agent: T): agent is T & { role: Role } => !FORMER_ROLES.some((role) => role === agent.role);
 
 export type Column =
   | "inbox"
@@ -178,28 +184,6 @@ export interface Card {
   updatedAt: number;
 }
 
-/** Something that Muse thinks the project could have, or that the Coach would change in it. Only the owner makes it a card. */
-export interface Idea {
-  id: string;
-  companyId: string;
-  /** 1, 2, 3… within the company. */
-  number: number;
-  /** Missing: it's Muse's. */
-  by?: "coach";
-  title: string;
-  /** One or two short sentences, plain text. Ideas from before there were summaries have none. */
-  summary?: string;
-  /** Markdown: what it is, and why it would be good. */
-  body: string;
-  status: "open" | "card" | "passed";
-  /** Why the owner passed on it, if they said. */
-  reason: string | null;
-  /** The card it became. */
-  cardId: string | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
 export type TaskStatus =
   | "todo"
   | "in_progress"
@@ -224,7 +208,7 @@ export interface Finding {
 /** What one checker handed in after looking at the whole card once. No findings: it passed. */
 export interface Verdict {
   agentId: string;
-  role: Role;
+  role: Role | FormerRole;
   /** 1, 2, 3… over the card's life. Those who looked side by side have the same number. */
   round: number;
   /** They only looked at whether a merge with the default branch kept both sides. */
@@ -324,7 +308,7 @@ export interface Turn {
   agentId: string;
   cardId: string | null;
   taskId: string | null;
-  /** The kind of job, e.g. "pm.review", "chat" for the PM or Muse talking with the owner, "ideas" for Muse, or "decorate" for a designer. */
+  /** The kind of job, e.g. "pm.review", "chat" for the PM talking with the owner, or "decorate" for a designer. */
   job: string;
   startedAt: number;
   endedAt: number | null;
@@ -357,14 +341,14 @@ export interface EngineStatus {
 
 // ---- Events ---------------------------------------------------------------
 // Every change is appended to the event log, then sent to the browser. Events
-// carry the whole new object, so a client just replaces what it has by id.
+// carry the whole new object, so a client just replaces what it has by id. Old
+// logs also have events of types that don't exist any more, which a client skips.
 
 export type EventBody =
   | { type: "company.updated"; company: Company }
   | { type: "agent.updated"; agent: Agent }
   | { type: "agent.activity"; agentId: string; activity: Activity }
   | { type: "card.updated"; card: Card }
-  | { type: "idea.updated"; idea: Idea }
   | { type: "task.updated"; task: Task }
   | { type: "message.updated"; message: Message }
   | { type: "turn.updated"; turn: Turn }
@@ -405,8 +389,6 @@ export interface CompanySnapshot {
   agents: Agent[];
   cards: Card[];
   tasks: Task[];
-  /** Every open one, and the newest 50 that were decided. Oldest first. */
-  ideas: Idea[];
   /** The newest 500, oldest first. */
   messages: Message[];
   /** The newest 200, oldest first. */
@@ -463,11 +445,9 @@ export interface CreateCardRequest {
   body: string;
 }
 
-/** POST /api/companies/:id/messages -> Message. Says something that isn't about one card. */
+/** POST /api/companies/:id/messages -> Message. Says something to the PM that isn't about one card. */
 export interface TellRequest {
   body: string;
-  /** The agent id of the PM or Muse. Default: the PM. */
-  to?: string;
 }
 
 /** POST /api/cards/:id/messages -> Message. `to` is an agent id. */
@@ -481,11 +461,6 @@ export interface SendMessageRequest {
 /** POST /api/cards/:id/request-changes -> Card */
 export interface RequestChangesRequest {
   body: string;
-}
-
-/** POST /api/ideas/:id/pass -> Idea */
-export interface PassRequest {
-  reason?: string;
 }
 
 /** GET /api/cards/:id/diff */
@@ -521,7 +496,6 @@ export interface Addresses {
 //   POST /api/cards/:id/approve           -> Card   merge the branch, and deploy it if there is a deploy command
 //   POST /api/cards/:id/retry             -> Card   run the failed job, or the deploy, again
 //   POST /api/cards/:id/cancel            -> Card
-//   POST /api/ideas/:id/card              -> Card   puts the idea on the board
 //   POST /api/companies/:id/cleaning      -> Cleaning   cleans now
 //   GET  /api/companies/:id/events?after=<seq>&limit=<n> -> CompanyEvent[]
 //   GET  /api/pictures/:id                -> a PNG

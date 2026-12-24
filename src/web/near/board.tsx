@@ -5,7 +5,7 @@ import { api } from "../lib/api.ts";
 import { Link, urls } from "../lib/router.tsx";
 import { cardsIn, colourOf } from "../lib/room.ts";
 import { BOARD, COLUMN_NAMES, needsOwner } from "../lib/state.ts";
-import { byRole, count } from "../lib/text.ts";
+import { count, teamOf } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { Problem, sendOnEnter, TASK_STATUS, useAction, useDraft } from "../ui.tsx";
 import { Portrait } from "./face.tsx";
@@ -86,7 +86,7 @@ function CardNote({ card, tasks, agents }: { card: Card; tasks: Task[]; agents: 
           {live.map((task) => <i key={task.id} className={task.status} title={`${task.title}: ${TASK_STATUS[task.status]}`} />)}
         </span>
       )}
-      {[...agents].sort(byRole).map((agent) => <span key={agent.id} className="on-it"><Portrait agent={agent} />{agent.name}</span>)}
+      {teamOf(agents).map((agent) => <span key={agent.id} className="on-it"><Portrait agent={agent} />{agent.name}</span>)}
     </Link>
   );
 }

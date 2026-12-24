@@ -9,16 +9,16 @@ import type {
   Company,
   CompanyEvent,
   EventBody,
-  Idea,
   Message,
   Task,
   Turn,
 } from "../shared/types.ts";
 
 /** Everybody who checks a finished card. */
-export const CHECKS = { reviewer: "reviewer.review", qa: "qa.test", infosec: "infosec.check" } as const;
+export const CHECKS = { reviewer: "reviewer.review", qa: "qa.test" } as const;
 export type Checker = keyof typeof CHECKS;
-export const isCheck = (kind: JobKind): kind is (typeof CHECKS)[Checker] => Object.values<JobKind>(CHECKS).includes(kind);
+/** InfoSec's part in a round was one too. JobKind doesn't have it, because it can only be skipped now. */
+export const isCheck = (kind: string): kind is (typeof CHECKS)[Checker] => kind === "infosec.check" || Object.values<string>(CHECKS).includes(kind);
 
 export type JobKind =
   | "pm.review"
@@ -112,7 +112,6 @@ CREATE TABLE IF NOT EXISTS companies (n INTEGER PRIMARY KEY, id TEXT UNIQUE NOT 
 CREATE TABLE IF NOT EXISTS agents (n INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data TEXT NOT NULL, ${column("companyId")});
 CREATE TABLE IF NOT EXISTS cards (n INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data TEXT NOT NULL, ${column("companyId")}, ${column("column")});
 CREATE TABLE IF NOT EXISTS tasks (n INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data TEXT NOT NULL, ${column("companyId")}, ${column("cardId")});
-CREATE TABLE IF NOT EXISTS ideas (n INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data TEXT NOT NULL, ${column("companyId")}, ${column("number", "INTEGER")}, ${column("status")}, ${column("updatedAt", "INTEGER")});
 CREATE TABLE IF NOT EXISTS messages (n INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data TEXT NOT NULL, ${column("companyId")}, ${column("cardId")});
 CREATE TABLE IF NOT EXISTS turns (n INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data TEXT NOT NULL, ${column("companyId")}, ${column("startedAt", "INTEGER")}, ${column("endedAt", "INTEGER")});
 CREATE TABLE IF NOT EXISTS jobs (n INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, data TEXT NOT NULL, ${column("cardId")}, ${column("state")});
@@ -122,7 +121,6 @@ CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, compan
 CREATE INDEX IF NOT EXISTS cards_company ON cards (companyId);
 CREATE INDEX IF NOT EXISTS tasks_card ON tasks (cardId);
 CREATE INDEX IF NOT EXISTS tasks_company ON tasks (companyId);
-CREATE INDEX IF NOT EXISTS ideas_company ON ideas (companyId);
 CREATE INDEX IF NOT EXISTS messages_card ON messages (cardId);
 CREATE INDEX IF NOT EXISTS messages_company ON messages (companyId);
 CREATE INDEX IF NOT EXISTS turns_company ON turns (companyId, startedAt);
@@ -141,7 +139,6 @@ export class Store {
   private agentTable: Table<Agent>;
   private cardTable: Table<Card>;
   private taskTable: Table<Task>;
-  private ideaTable: Table<Idea>;
   private messageTable: Table<Message>;
   private turnTable: Table<Turn>;
   private jobTable: Table<Job>;
@@ -167,7 +164,6 @@ export class Store {
     this.agentTable = new Table(this.db, "agents");
     this.cardTable = new Table(this.db, "cards");
     this.taskTable = new Table(this.db, "tasks");
-    this.ideaTable = new Table(this.db, "ideas");
     this.messageTable = new Table(this.db, "messages");
     this.turnTable = new Table(this.db, "turns");
     this.jobTable = new Table(this.db, "jobs");
@@ -323,31 +319,6 @@ export class Store {
     return task;
   }
 
-  // ---- Ideas
-
-  idea(id: string) {
-    return this.ideaTable.get(id);
-  }
-  ideaByNumber(companyId: string, number: number): Idea | null {
-    return this.ideaTable.where("companyId = ? AND number = ?", companyId, number)[0] ?? null;
-  }
-  /** Every open one, and the newest that were decided. */
-  ideas(companyId: string, decided = 50) {
-    return this.ideaTable.where(
-      `companyId = ?1 AND (status = 'open' OR n IN (SELECT n FROM ideas WHERE companyId = ?1 AND status != 'open' ORDER BY updatedAt DESC, n DESC LIMIT ?2)) ORDER BY n`,
-      companyId, decided,
-    );
-  }
-  lastIdeaNumber(companyId: string): number {
-    return (this.db.query("SELECT COALESCE(MAX(number), 0) AS number FROM ideas WHERE companyId = ?").get(companyId) as { number: number }).number;
-  }
-  putIdea(idea: Idea) {
-    this.tx(() => {
-      this.ideaTable.put(idea);
-      this.emit(idea.companyId, { type: "idea.updated", idea });
-    });
-  }
-
   // ---- Messages and turns
 
   message(id: string) {
@@ -391,13 +362,6 @@ export class Store {
       this.turnTable.put(turn);
       this.emit(turn.companyId, { type: "turn.updated", turn });
     });
-  }
-  /** What the turns on each card cost. */
-  usdByCard(companyId: string): Map<string, number> {
-    const rows = this.db
-      .query("SELECT json_extract(data, '$.cardId') AS cardId, SUM(json_extract(data, '$.usage.estimatedUsd')) AS usd FROM turns WHERE companyId = ? GROUP BY 1")
-      .all(companyId) as { cardId: string | null; usd: number | null }[];
-    return new Map(rows.flatMap(({ cardId, usd }) => (cardId ? [[cardId, usd ?? 0]] : [])));
   }
   usdSince(companyId: string, since: number): number {
     const row = this.db

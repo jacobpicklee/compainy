@@ -1,7 +1,7 @@
 // What the browser knows about one company, and how events change it. Pure, so
 // live updates, catch-up after a lost connection and tests all share it.
 import type {
-  Actor, Agent, Card, Column, Company, CompanyEvent, CompanySnapshot, EventBody, Idea, Message, Task, Turn,
+  Actor, Agent, Card, Column, Company, CompanyEvent, CompanySnapshot, EventBody, Message, Task, Turn,
 } from "../../shared/types.ts";
 
 export interface FeedItem {
@@ -22,7 +22,6 @@ export interface CompanyState {
   agents: Record<string, Agent>;
   cards: Record<string, Card>;
   tasks: Record<string, Task>;
-  ideas: Record<string, Idea>;
   messages: Record<string, Message>;
   turns: Record<string, Turn>;
   /** When the oldest turn we have started, if there are older ones we don't have. */
@@ -37,7 +36,7 @@ const FEED_LIMIT = 200;
 const TURNS_IN_SNAPSHOT = 200;
 
 export const EMPTY: CompanyState = {
-  company: null, agents: {}, cards: {}, tasks: {}, ideas: {}, messages: {}, turns: {}, turnsSince: null, feed: [], lastSeq: 0,
+  company: null, agents: {}, cards: {}, tasks: {}, messages: {}, turns: {}, turnsSince: null, feed: [], lastSeq: 0,
 };
 
 const byId = <T extends { id: string }>(items: T[]): Record<string, T> =>
@@ -49,7 +48,6 @@ export function fromSnapshot(s: CompanySnapshot): CompanyState {
     agents: byId(s.agents),
     cards: byId(s.cards),
     tasks: byId(s.tasks),
-    ideas: byId(s.ideas),
     messages: byId(s.messages),
     turns: byId(s.turns),
     turnsSince: s.turns.length >= TURNS_IN_SNAPSHOT ? (s.turns[0]?.startedAt ?? null) : null,
@@ -74,8 +72,6 @@ function upsert(state: CompanyState, body: EventBody): CompanyState {
       return { ...state, cards: { ...state.cards, [body.card.id]: body.card } };
     case "task.updated":
       return { ...state, tasks: { ...state.tasks, [body.task.id]: body.task } };
-    case "idea.updated":
-      return { ...state, ideas: { ...state.ideas, [body.idea.id]: body.idea } };
     case "message.updated":
       return { ...state, messages: { ...state.messages, [body.message.id]: body.message } };
     case "turn.updated":
@@ -104,10 +100,6 @@ export function applyReply(state: CompanyState, body: EventBody): CompanyState {
   if (body.type === "card.updated") {
     const old = state.cards[body.card.id];
     if (old && old.updatedAt > body.card.updatedAt) return state;
-  }
-  if (body.type === "idea.updated") {
-    const old = state.ideas[body.idea.id];
-    if (old && old.updatedAt > body.idea.updatedAt) return state;
   }
   if (body.type === "message.updated" && state.messages[body.message.id]) return state;
   if (body.type === "agent.updated") {

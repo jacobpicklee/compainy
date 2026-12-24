@@ -2,9 +2,9 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DiscordAPIError } from "@discordjs/rest";
-import type { CompanySettings, Idea } from "../../shared/types.ts";
+import type { CompanySettings } from "../../shared/types.ts";
 import { newMessage } from "../engine/index.ts";
-import { call, ok, until, World } from "../engine/testing.ts";
+import { ok, until, World } from "../engine/testing.ts";
 import { png } from "../png.ts";
 import type { Discord, Hook, Interaction, Post, Said } from "./api.ts";
 import { Bot } from "./bot.ts";
@@ -67,11 +67,10 @@ class Pretend implements Discord {
     this.posts.push({ ...post, id, as: known.name, channel });
     return id;
   }
-  async removeButtons(_: Hook, message: string, _thread?: string, content?: string) {
+  async removeButtons(_: Hook, message: string, _thread?: string) {
     this.reach();
     const post = this.posts.find(({ id }) => id === message)!;
     post.buttons = undefined;
-    if (content) post.content = content;
   }
   say = async (channel: string, content: string) => (this.reach(channel), void this.posts.push({ id: this.id(), as: "bot", channel, content }));
   startThread = async (parent: string, _: string, name: string) => (this.reach(parent), this.place({ name, parent, isThread: true }));
@@ -103,11 +102,8 @@ afterEach(async () => {
   await bot.stop();
   await world.destroy();
 });
-/** Most tests do without Muse and the Coach, and their channels. */
-async function create({ muse = false, coach = false } = {}) {
+async function create() {
   world = await World.create();
-  if (!muse) world.engine.staff(world.company.id, { role: "muse", hired: false });
-  if (!coach) world.engine.staff(world.company.id, { role: "coach", hired: false });
   discord = new Pretend();
   connect();
   await bot.idle();
@@ -153,7 +149,7 @@ test("every company gets a channel, and what the owner writes there is answered 
   expect(discord.posts.filter(({ content }) => content.includes("simplest version"))).toEqual([]);
 
   await second();
-  expect(tree()).toEqual(["Testers", "Testers/pm", "Testers/design", "Café Two", "Café Two/pm", "Café Two/design", "Café Two/muse", "Café Two/coach"]);
+  expect(tree()).toEqual(["Testers", "Testers/pm", "Testers/design", "Café Two", "Café Two/pm", "Café Two/design"]);
 });
 
 test("companies from when all shared a category each get their own, and keep their channel", async () => {
@@ -188,7 +184,7 @@ test("companies from when all shared a category each get their own, and keep the
   await until("both have moved", () => pms().length === 2);
   await bot.idle();
   expect(pms()).toEqual(channels);
-  expect(tree().sort()).toEqual(["Café Two", "Café Two/coach", "Café Two/design", "Café Two/muse", "Café Two/pm", "Testers", "Testers/design", "Testers/pm"]);
+  expect(tree().sort()).toEqual(["Café Two", "Café Two/design", "Café Two/pm", "Testers", "Testers/design", "Testers/pm"]);
   expect(discord.places.find(({ name }) => name === "Testers")).toBe(shared);
   expect(discord.posts).toHaveLength(before);
   expect(store.get("discord:category")).toBeNull();
@@ -574,28 +570,24 @@ test("a thread that was removed takes no other thread with it", async () => {
 function asBefore(cardId: string) {
   const { store, company } = world;
   const office = store.get<{ channel: string; hooks: Record<string, unknown> }>(`discord:office:${company.id}`)!;
-  for (const role of ["uiux", "coach"] as const) {
-    const room = store.get<typeof office>(`discord:room:${company.id}:${role}`);
-    if (!room) continue;
+  const room = store.get<typeof office>(`discord:room:${company.id}:uiux`);
+  if (room) {
     for (const hook of discord.hooks.values()) if (hook.channel === room.channel) hook.channel = office.channel;
     for (const place of discord.places) if (place.parent === room.channel) place.parent = office.channel;
     for (const post of discord.posts) if (post.channel === room.channel) post.channel = office.channel;
     Object.assign(office.hooks, room.hooks);
     discord.places = discord.places.filter(({ id }) => id !== room.channel);
-    store.set(`discord:room:${company.id}:${role}`, null);
+    store.set(`discord:room:${company.id}:uiux`, null);
   }
   store.set(`discord:office:${company.id}`, office);
   store.set(`discord:thread:${cardId}`, { ...store.get<object>(`discord:thread:${cardId}:uiux`)!, channel: office.channel });
   store.set(`discord:thread:${cardId}:uiux`, null);
-  for (const { id } of store.ideas(company.id)) store.set(`discord:idea:${id}`, { ...store.get<object>(`discord:idea:${id}`)!, channel: office.channel });
 }
 
 test("what was in the PM's channel before everybody had their own still works there", async () => {
-  await create({ coach: true });
+  await create();
   const { id } = world.add("Add a page [mockup]");
   const first = await mockup();
-  suggest("A check", 1);
-  const idea = await posted("It repeats.");
   await bot.idle();
   await bot.stop();
   asBefore(id);
@@ -604,8 +596,8 @@ test("what was in the PM's channel before everybody had their own still works th
 
   connect();
   await bot.idle();
-  // Only the two who have a channel now say hello.
-  expect(discord.posts.slice(before).map(({ content }) => content.slice(0, 4))).toEqual(["Hi! ", "Hi! "]);
+  // Only whoever has a channel now says hello.
+  expect(discord.posts.slice(before).map(({ content }) => content.slice(0, 4))).toEqual(["Hi! "]);
   expect(first.buttons).toHaveLength(1);
 
   // An answer is taken in the old thread, and the next mock-up is in the new channel.
@@ -617,10 +609,6 @@ test("what was in the PM's channel before everybody had their own still works th
   await bot.pressed(press, OWNER, next.id, `looks-good:${id}`);
   // The old thread is the PM's now.
   expect(await posted("is ready.")).toMatchObject({ as: world.agent("pm").name, channel: first.channel, buttons: { length: 2 } });
-
-  await bot.pressed(press, OWNER, idea.id, "make-card:A check");
-  await until("the post says so", () => idea.content.endsWith("-# On the board as card 2."));
-  expect(ideaPosts()).toHaveLength(1);
 });
 
 test("the old button of a mock-up in the PM's channel still works", async () => {
@@ -726,189 +714,42 @@ test("more pictures than fit in one message are spread, with the buttons last", 
   expect(done.content).toContain("It works.");
 });
 
-// ---- Muse ----------------------------------------------------------------------
+// ---- Former roles ----------------------------------------------------------------
 
-const museChannel = () => until("Muse has a channel", () => discord.places.find(({ name }) => name === "muse")?.id);
-const staff = (hired: boolean) => world.engine.staff(world.company.id, { role: "muse", hired });
-/** Muse's turn for today. */
-const inspire = () => {
-  world.now = new Date(world.now).setHours(9);
-  world.engine.poke();
-  return until("there are ideas", () => world.store.ideas(world.company.id).length === 2 && world.store.ideas(world.company.id));
-};
-const ideaPosts = () => discord.posts.filter(({ content }) => content.startsWith("**Idea"));
-
-test("Muse gets a channel when they are hired, answers there, and it stays when they go", async () => {
+test("a channel of somebody whose job is gone stays, says who to write to, and old ideas can't be pressed any more", async () => {
   await create();
-  expect(tree()).toEqual(["Testers", "Testers/pm", "Testers/design"]);
-  const { name } = staff(true);
-  const place = await museChannel();
-  expect(await posted(`I'm ${name}, the Muse`)).toMatchObject({ as: name, channel: place });
-  expect(tree()).toEqual(["Testers", "Testers/pm", "Testers/design", "Testers/muse"]);
-
-  // Each of them answers in their own channel, also when both are asked at once.
-  let release = () => {};
-  const hold = new Promise<void>((resolve) => (release = resolve));
-  world.script = (request) => (request.role === "pm" ? hold.then(() => ({ ...ok(), finalText: "From the PM" })) : undefined);
-  write(channel(), "How is it going?");
-  write(place, "What else? [ideas]");
-  expect(await posted("a little music")).toMatchObject({ as: name, channel: place, thread: undefined });
-  expect(ideaPosts()).toMatchObject([{ as: name, channel: place, buttons: { length: 2 } }]);
-  release();
-  expect(await posted("From the PM")).toMatchObject({ as: world.agent("pm").name, channel: channel() });
-
-  await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 0 } });
-  write(place, "Hello?");
-  expect((await posted("is used up")).content).toContain(`${name} will answer`);
-  staff(false);
-  expect(await posted("couldn't answer")).toMatchObject({ as: "bot", channel: place });
-  expect(world.store.keys("discord:waiting:")).toEqual([]);
-  const before = discord.posts.length;
-  write(place, "Anybody?");
-  expect(await posted("Nobody has the job of Muse")).toMatchObject({ channel: place });
-  staff(true);
+  await bot.stop();
+  // As the last version left it.
+  const { store, company } = world;
+  const roles = { muse: `discord:muse:${company.id}`, coach: `discord:room:${company.id}:coach` } as const;
+  const places = Object.entries(roles).map(([role, key]) => {
+    const agent = { ...world.agent("pm"), id: role, role: role as keyof typeof roles, name: `Old ${role}` };
+    store.putAgent(agent);
+    const id = `${++discord.next}`;
+    discord.places.push({ id, name: role, topic: "Ideas", parent: discord.places[0]!.id });
+    store.set(key, { channel: id, category: discord.places[0]!.id, topic: "Ideas", hooks: {} });
+    return id;
+  });
+  const [tidy, posts] = [structuredClone(discord.places), discord.posts.length];
+  await world.restart();
+  connect();
   await bot.idle();
-  expect(discord.posts).toHaveLength(before + 1);
-  expect(await museChannel()).toBe(place);
-});
+  expect(discord.places).toEqual(tidy);
+  expect(discord.posts).toHaveLength(posts);
 
-test("ideas have buttons until they are decided, here or elsewhere", async () => {
-  await create({ muse: true });
-  const [first, second] = await inspire();
-  await world.engine.updateCompany(world.company.id, { paused: true });
-  const [one, two] = await until("both are posted", () => ideaPosts().length === 2 && ideaPosts());
-  expect(one).toMatchObject({ channel: await museChannel(), buttons: [{ label: "Make it a card" }, { label: "Pass" }] });
-  expect(one!.mention).toBeUndefined();
-  expect(one!.content).toStartWith("**Idea 1: A postcard from yesterday**\n\nThe nicest thing from the day before greets you when you come back.\n\nA small card");
-
-  await bot.pressed(press, "666", one!.id, `make-card:${first!.id}`);
-  expect(discord.whispers.at(-1)).toContain("Only the owner");
-  await bot.pressed(press, OWNER, one!.id, `make-card:${first!.id}`);
-  await until("it says so", () => one!.content.endsWith("\n\n-# On the board as card 1."));
-  expect(one!.buttons).toBeUndefined();
-
-  await bot.pressed(press, OWNER, two!.id, `pass:${second!.id}`);
-  expect(discord.asked).toEqual([`send-pass:${second!.id}`]);
-  await bot.submitted(press, OWNER, `send-pass:${second!.id}`, "");
-  await until("it says so", () => two!.content.endsWith("\n\n-# Passed."));
-  expect(world.store.idea(second!.id)).toMatchObject({ status: "passed", reason: null });
-
-  // Old buttons, and a window that was still open.
-  for (const button of [`make-card:${second!.id}`, `pass:${second!.id}`, `make-card:${first!.id}`]) {
-    discord.whispers = [];
-    await bot.pressed(press, OWNER, two!.id, button);
-    expect(discord.whispers).toEqual(["This has been dealt with already."]);
+  for (const [i, role] of Object.keys(roles).entries()) {
+    write(places[i]!, "Anybody?");
+    expect(await posted(`Old ${role} doesn't work here any more. To talk, write to`)).toMatchObject({ as: "bot", channel: places[i] });
   }
-  await bot.submitted(press, OWNER, `send-pass:${second!.id}`, "Late");
-  expect(discord.whispers.at(-1)).toContain("already");
+  expect(world.store.keys("discord:waiting:")).toEqual([]);
 
-  world.engine.makeCard(second!.id);
-  await until("the post has the news", () => two!.content.endsWith("-# On the board as card 2."));
-  expect(two!.content).not.toContain("Passed.");
-  expect(ideaPosts()).toHaveLength(2);
-});
-
-test("ideas and decisions from while the line was down are told later, once, and so are those in a new channel", async () => {
-  await create({ muse: true });
-  const place = await museChannel();
-  discord.offline = true;
-  const [first, second] = await inspire();
-  discord.write(place, "Are you there?");
-  discord.offline = false;
-  await posted("a little music");
-  const [one, two] = await until("both are posted", () => ideaPosts().length === 2 && ideaPosts());
-  discord.offline = true;
-  world.engine.passOnIdea(first!.id, "No");
-  await Bun.sleep(50);
-  expect(one!.buttons).toHaveLength(2);
-  discord.offline = false;
-  await until("it says so", () => one!.content.endsWith("-# Passed."));
-  await bot.stop();
-  await world.restart();
-  connect();
-  await bot.idle();
-  expect(ideaPosts()).toHaveLength(2);
-
-  // Without the old channel, what is still open moves to the new one.
-  discord.places = discord.places.filter(({ id }) => id !== place);
-  discord.hooks.clear();
-  bot.ready();
-  await bot.idle();
-  expect(ideaPosts()).toHaveLength(3);
-  expect(ideaPosts()[2]).toMatchObject({ channel: await museChannel(), buttons: { length: 2 } });
-  world.engine.makeCard(second!.id);
-  await until("the new post says so", () => ideaPosts()[2]!.content.includes("On the board"));
-  expect(two!.buttons).toHaveLength(2);
-});
-
-test("an idea from before there were summaries looks as it did, and the longest fits in one message", async () => {
-  await create({ muse: true });
-  const add = (number: number, more: Partial<Idea>) =>
-    world.store.putIdea({ id: `${number}`, companyId: world.company.id, number, title: "T", body: "B", status: "open", reason: null, cardId: null, createdAt: 1, updatedAt: 1, ...more });
-  add(1, {});
-  add(2, { title: "t".repeat(60), summary: "s".repeat(140), body: `${"b".repeat(1499)}!` });
-  const [old, long] = await until("both are posted", () => ideaPosts().length === 2 && ideaPosts());
-  expect(old!.content).toBe("**Idea 1: T**\n\nB");
-  expect(long!.content).toEndWith("b!");
-  // Posted without its summary, and not again because it has one now.
-  add(1, { summary: "S" });
-  bot.ready();
-  await bot.idle();
-  expect(ideaPosts()).toHaveLength(2);
-  expect(old!.content).toBe("**Idea 1: T**\n\nB");
-});
-
-// ---- The Coach --------------------------------------------------------------------
-
-test("the Coach's weekly words and suggestion are in their channel, once, with buttons that work", async () => {
-  await create({ muse: true, coach: true });
-  const coach = world.agent("coach");
-  const card = world.add("One");
-  world.store.updateCard(card.id, { column: "done" });
-  world.store.putMessage(newMessage({ companyId: card.companyId, cardId: card.id, from: world.agent("qa").id, to: world.agent("pm").id, kind: "report", body: "Fine" }));
-  world.script = (request) =>
-    request.role === "coach"
-      ? call(request, "submit_coaching", { week: "**2 of 3** tasks were sent back.", suggestion: { title: "A check", summary: "No more wrong_dates.", body: "It repeats." }, bubble: "b" }).then(() => ok())
-      : undefined;
-  // Told later, and not again after that.
-  discord.offline = true;
-  world.now += 7 * 24 * 3_600_000;
-  world.now = new Date(world.now).setHours(8);
-  world.engine.poke();
-  const idea = await until("there is a suggestion", () => world.store.ideas(card.companyId)[0]);
-  await world.quiet();
-  discord.offline = false;
-  const post = await posted("**Idea 1: A check**\n\nNo more wrong\\_dates.\n\nIt repeats.");
-  await bot.stop();
-  await world.restart();
-  connect();
-  await bot.idle();
-  const theirs = () => discord.posts.filter(({ as }) => as === coach.name);
-  expect(theirs()).toMatchObject([
-    { channel: channel("coach"), content: expect.stringContaining(`I'm ${coach.name}, Coach at Testers`) },
-    { channel: channel("coach"), content: "**2 of 3** tasks were sent back." },
-    { channel: channel("coach"), buttons: [{ label: "Make it a card" }, { label: "Pass" }] },
-  ]);
-
-  await bot.pressed(press, OWNER, post.id, `pass:${idea.id}`);
-  expect(discord.asked).toEqual([`send-pass:${idea.id}`]);
-  await bot.submitted(press, OWNER, `send-pass:${idea.id}`, "Not now");
-  await until("the post says so", () => post.content.endsWith("-# Passed."));
-  expect(post.buttons).toBeUndefined();
-  expect(theirs()).toHaveLength(3);
-});
-
-const suggest = (id: string, number: number) =>
-  world.store.putIdea({ id, companyId: world.company.id, number, by: "coach", title: id, body: "It repeats.", status: "open", reason: null, cardId: null, createdAt: 1, updatedAt: 1 });
-
-test("an open suggestion is shown again when the Coach's channel was removed", async () => {
-  await create({ coach: true });
-  suggest("A check", 1);
-  await posted("It repeats.");
-  discord.remove("coach");
-  bot.ready();
-  await until("it's in the new channel", () => ideaPosts().length === 2);
-  expect(ideaPosts()[1]).toMatchObject({ as: world.agent("coach").name, channel: channel("coach"), buttons: { length: 2 } });
+  for (const button of ["make-card:i1", "pass:i1"]) await bot.pressed(press, OWNER, "old", button);
+  await bot.submitted(press, OWNER, "send-pass:i1", "No");
+  expect(discord.asked).toEqual([]);
+  expect(discord.whispers).toEqual(Array(3).fill(expect.stringContaining("There are no ideas here any more.")));
+  await bot.pressed(press, "666", "old", "make-card:i1");
+  expect(discord.whispers.at(-1)).toContain("Only the owner");
+  expect(world.store.cards(company.id)).toEqual([]);
 });
 
 test("what the Janitor tells is only for the website", async () => {

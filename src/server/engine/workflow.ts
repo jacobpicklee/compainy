@@ -2,6 +2,7 @@
 // repeated; then one transaction closes the job and moves the work on. If the
 // process dies in between, the whole step runs again after the restart.
 import { existsSync } from "node:fs";
+import type { Agent } from "../../shared/types.ts";
 import { openFindings } from "../../shared/verdicts.ts";
 import { type Checker, CHECKS, isCheck, type Job } from "../store.ts";
 import { messageOf, Refusal } from "../errors.ts";
@@ -19,7 +20,7 @@ export interface Round {
   /** How many there were in a row without the owner. */
   tries: number;
   /** Who looks next. Null: everybody who checks. */
-  next: Checker[] | null;
+  next: Agent["role"][] | null;
   /** The card's commit that was checked last. The next round only looks at what was done since. Null: at the whole card. */
   checked: string | null;
   /** A finished card conflicted with the default branch, so it's about how the two were merged. */
@@ -136,8 +137,7 @@ export async function startRound(engine: Engine, cardId: string, alsoInTx: () =>
   const { head } = await engine.changesOf(card);
   const isStarted = store.tx(() => {
     const { number, tries, next, checked } = roundOf(engine, cardId);
-    const wanted = hasCode ? (next ?? (Object.keys(CHECKS) as Checker[])) : ["reviewer" as const];
-    const checkers = wanted.filter((role) => engine.hired(card.companyId, role));
+    const checkers = (Object.keys(CHECKS) as Checker[]).filter((role) => (hasCode ? (next?.includes(role) ?? true) : role === "reviewer") && engine.hired(card.companyId, role));
     if (!checkers.length) return false;
     alsoInTx();
     const round = number + 1;
@@ -158,11 +158,11 @@ async function finishCheck(engine: Engine, job: Job, done: () => void) {
   const isOpen = store.cardJobs(cardId).some(({ id, kind, state, data }) => id !== job.id && isCheck(kind) && data.round === round && state !== "done" && state !== "cancelled");
   if (isOpen) return store.tx(done);
 
-  const found = store.task(cardId)!.verdicts!.filter((verdict) => verdict.round === round && verdict.findings.length);
+  const found = (store.task(cardId)!.verdicts ?? []).filter((verdict) => verdict.round === round && verdict.findings.length);
   if (!found.length || roundOf(engine, cardId).tries >= MAX_REVIEW_ROUNDS) return toApproval(engine, cardId, done);
   store.tx(() => {
     done();
-    updateRound(engine, cardId, { next: found.map(({ role }) => role as Checker) });
+    updateRound(engine, cardId, { next: found.map(({ role }) => role) });
     sendBack(engine, cardId, { round });
   });
 }

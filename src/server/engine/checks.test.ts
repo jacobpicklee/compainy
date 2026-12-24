@@ -1,4 +1,4 @@
-// Those who check a finished card: the Code Reviewer, QA and InfoSec, side by side.
+// Those who check a finished card: the Code Reviewer and QA, side by side.
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync } from "node:fs";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
@@ -34,8 +34,6 @@ const finding = { what: "It's there twice.", where: "a.ts:1", how: "I read both.
 
 test("everybody looks at the same time, each in a folder of their own, and what they leave behind is gone", async () => {
   await create();
-  staff("infosec", true);
-  world.engine.updateSettings({ maxConcurrentTurns: 3 });
   const together = Promise.withResolvers<void>();
   const folders: string[] = [];
   world.script = (request) => {
@@ -43,7 +41,7 @@ test("everybody looks at the same time, each in a folder of their own, and what 
     folders.push(request.cwd);
     expect(existsSync(join(request.cwd, "fake-work/card-1.txt"))).toBe(true);
     expect(world.store.task(id)!.status).toBe("qa");
-    if (folders.length === 3) together.resolve();
+    if (folders.length === 2) together.resolve();
     return (async () => {
       await writeFile(join(request.cwd, "left.txt"), "x");
       await together.promise;
@@ -53,18 +51,18 @@ test("everybody looks at the same time, each in a folder of their own, and what 
   };
   const { id } = world.add("Add a thing");
   const { report } = await world.needs(id, "approval");
-  expect(new Set(folders).size).toBe(3);
+  expect(new Set(folders).size).toBe(2);
   await until("their folders are gone", () => !folders.some((folder) => existsSync(folder)));
   expect((await world.engine.diff(id)).patch).not.toContain("left.txt");
-  expect(rounds(id)).toEqual(["1 infosec 0", "1 qa 0", "1 reviewer 0"]);
+  expect(rounds(id)).toEqual(["1 qa 0", "1 reviewer 0"]);
 
-  for (const role of ["reviewer", "qa", "infosec"] as const) {
+  for (const role of ["reviewer", "qa"] as const) {
     const [request] = turnsOf(role);
     expect(request).toMatchObject({ access: "test", resumeSessionId: null });
     for (const part of ["## Card 1: Add a thing", "## The developer's summary", "+Add a thing: card 1"]) expect(request!.prompt).toContain(part);
   }
   expect(report).toStartWith("**Add a thing** is ready.");
-  const names = (["reviewer", "qa", "infosec"] as const).map((role) => world.agent(role).name);
+  const names = (["reviewer", "qa"] as const).map((role) => world.agent(role).name);
   for (const name of names) expect(report).toContain(name);
   expect(report).toContain("in one round");
   expect(report).toContain(`**${world.agent("qa").name} (QA Tester)** couldn't check:\n\nA real phone.`);
@@ -157,9 +155,8 @@ test("a finding is refused unless it says everything", async () => {
   expect(errors).toEqual(Object.keys(finding).map((field) => expect.stringContaining(field)));
 });
 
-test("InfoSec hears about new vulnerabilities when the card changes a lockfile, or why not", async () => {
+test("the Code Reviewer hears about new vulnerabilities when the card changes a lockfile, or why not", async () => {
   await create();
-  staff("infosec", true);
   // Stands in for osv-scanner: reports what the test wrote into each lockfile, and checks how it is called.
   const bin = join(world.root, "bin");
   await mkdir(bin);
@@ -188,13 +185,29 @@ process.exit(1);
   const prompt = async (lockfile: string) => {
     world.script = (request) => writes(request, "bun.lock", lockfile);
     await world.needs(world.add("Add a package").id, "approval");
-    return turnsOf("infosec").at(-1)!.prompt;
+    return turnsOf("reviewer").at(-1)!.prompt;
   };
   try {
     process.env.PATH = `${bin}:${path}`;
     const found = await prompt('["old", "new"]');
     expect(found).toContain("This card changes `bun.lock`. Known vulnerabilities it adds: 1. These files had 1 before.\n\n- new 1.0: CVE-new, severity 9.8 of 10. Bad.");
     expect(found).not.toContain("CVE-old");
+    for (const { prompt } of turnsOf("qa")) expect(prompt).not.toContain("vulnerabilities");
+
+    // A second look hears of them only if the fix touched the lockfile again.
+    for (const [file, expected] of [["a.txt", false], ["bun.lock", true]] as const) {
+      const before = turnsOf("reviewer").length;
+      let built = false;
+      world.script = (request) => {
+        if (request.role === "reviewer" && turnsOf("reviewer").length === before + 1) return call(request, "submit_review", { findings: [finding], looked: "l", bubble: "b" }).then(() => ok());
+        const work = built ? writes(request, file, '["old", "new", "newer"]') : writes(request, "bun.lock", '["old", "new"]');
+        if (work) built = true;
+        return work;
+      };
+      await world.needs(world.add("Add a package").id, "approval");
+      const [first, second] = turnsOf("reviewer").slice(before).map(({ prompt }) => prompt.includes("Known vulnerabilities"));
+      expect([first, second]).toEqual([true, expected]);
+    }
     expect(await prompt("broken")).toContain("were not scanned for known vulnerabilities: osv-scanner failed. The oven is cold.");
     process.env.PATH = join(world.root, "only-git");
     expect(await prompt("[]")).toContain("were not scanned for known vulnerabilities: osv-scanner isn't installed");
@@ -278,7 +291,7 @@ test("a checker who can't finish holds the card until the owner tries again, and
 test("people are hired and let go, and it's the same person who comes back", async () => {
   await create();
   const roles = world.store.agents(world.company.id).map(({ role }) => role);
-  expect(roles.toSorted()).toEqual(["coach", "janitor", "muse", "pm", "qa", "reviewer", "senior_dev", "uiux"]);
+  expect(roles.toSorted()).toEqual(["janitor", "pm", "qa", "reviewer", "senior_dev", "uiux"]);
   for (const role of ["senior_dev", "reviewer"] as const) expect(world.agent(role)).toMatchObject({ model: "claude-opus-5-6", effort: "high" });
   expect(world.agent("qa")).toMatchObject({ model: "claude-sonnet-5-6", effort: "high" });
   expect(world.agent("uiux")).toMatchObject({ model: "claude-opus-5-6", effort: "medium" });
@@ -289,10 +302,8 @@ test("people are hired and let go, and it's the same person who comes back", asy
   expect(world.store.lastSeq()).toBe(seq);
   expect(staff("reviewer", false)).toMatchObject({ id: reviewer.id, away: true });
   expect(staff("reviewer", false)).toMatchObject({ id: reviewer.id, away: true });
-  expect(world.engine.snapshot(world.company.id).agents).toHaveLength(8);
+  expect(world.engine.snapshot(world.company.id).agents).toHaveLength(6);
   expect(staff("reviewer", true)).toMatchObject({ id: reviewer.id, name: reviewer.name, away: false });
-  expect(staff("infosec", true)).toMatchObject({ model: "claude-opus-5-6", effort: "high" });
-  expect(new Set(world.store.agents(world.company.id).map(({ name }) => name)).size).toBe(9);
 });
 
 test("people who are away get no jobs, and nobody hears of them", async () => {
@@ -313,25 +324,27 @@ test("people who are away get no jobs, and nobody hears of them", async () => {
 test.each(["in the middle of their turn", "after it failed", "while it is still queued"])("letting a checker go %s lets the round go on without them", async (when) => {
   await create();
   let turn: RunRequest | undefined;
+  const isQueued = when === "while it is still queued";
   world.script = (request) => {
     if (request.role !== "reviewer") return;
     turn = request;
     return when === "after it failed" ? Promise.resolve(ok()) : untilAborted(request);
   };
-  if (when === "while it is still queued") {
-    world.engine.updateSettings({ maxConcurrentTurns: 1 });
-    world.script = (request) => (isTurn(request, "submit_review") ? untilAborted((turn = request)) : undefined);
+  if (isQueued) {
+    // Everything that comes after the developer's turn has to wait.
+    world.script = (request) => {
+      if (isTurn(request, "submit_work")) void world.engine.updateCompany(world.company.id, { paused: true });
+      return undefined;
+    };
   }
   const { id } = world.add("Add a thing");
   if (when === "after it failed") await world.needs(id, "failed");
-  else await until("the turn has begun", () => turn);
-  if (when === "while it is still queued") {
-    // Whoever isn't looking yet.
-    expect(turn!.role).toBe("reviewer");
-    staff("infosec", true);
-    world.script = () => undefined;
-  }
+  else await until("they are up next", () => (isQueued ? jobs(id).includes("reviewer.review") : turn));
   staff("reviewer", false);
+  if (isQueued) {
+    expect(turnsOf("reviewer")).toEqual([]);
+    await world.engine.updateCompany(world.company.id, { paused: false });
+  }
   if (when === "in the middle of their turn") {
     expect(turn!.signal.aborted).toBe(true);
     await expect(call(turn!, "submit_review", { findings: [finding], looked: "l", bubble: "b" })).rejects.toThrow("already over");
@@ -367,7 +380,6 @@ async function fromBefore(column: "approval" | "in_progress" | "done") {
   world.store.putTask(task(1, "merged"));
   world.store.putTask(task(2, column === "in_progress" ? "qa" : "merged"));
   if (column === "in_progress") world.engine.enqueue({ kind: "architect.sign_off" as never, agentId: architect.id, cardId: card.id });
-  world.store.set("one-developer", null);
   world.store.putCompany({ ...world.engine.company(world.company.id), paused: false });
   await world.restart();
   return { id: card.id, architect };
@@ -426,8 +438,12 @@ test("a company from before there were optional roles works as it is", async () 
     if (!OPTIONAL_ROLES.some((role) => role === agent.role)) world.store.putAgent({ ...agent, id: crypto.randomUUID(), companyId: company.id });
   }
   world.company = company;
-  expect(() => staff("infosec", false)).toThrow("Nobody has that job here");
+  expect(() => staff("reviewer", false)).toThrow("Nobody has that job here");
   const { id } = world.add("One");
   await world.needs(id, "approval");
   expect(rounds(id)).toEqual(["1 qa 0"]);
+
+  expect(staff("reviewer", true)).toMatchObject({ model: "claude-opus-5-6", effort: "high", away: false });
+  staff("uiux", true);
+  expect(new Set(world.store.agents(company.id).map(({ name }) => name)).size).toBe(5);
 });

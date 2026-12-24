@@ -1,6 +1,6 @@
 // Everybody who works here, on the office's computer.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { OPTIONAL_ROLES, type Agent, type Company, type Effort, type OptionalRole, type Role } from "../../shared/types.ts";
+import { OPTIONAL_ROLES, type Agent, type Company, type Effort, type OptionalRole, type Role, type Worker } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { ROLE_NAMES, ROLE_ORDER, teamOf } from "../lib/text.ts";
@@ -91,7 +91,7 @@ const Person = ({ name, face, about, back, children, hidden }: Page & { name: st
 );
 
 /** `mark` says that something isn't saved yet, and returns how to take that back. */
-function AgentForm({ agent, hidden, back, mark, children }: Page & { agent: Agent; mark(): () => void }) {
+function AgentForm({ agent, hidden, back, mark, children }: Page & { agent: Worker; mark(): () => void }) {
   const { live } = useApp();
   const form = useEdits({ name: agent.name, model: agent.model, effort: agent.effort });
   const { values, set, changed } = form;
@@ -141,21 +141,15 @@ function AgentForm({ agent, hidden, back, mark, children }: Page & { agent: Agen
 }
 
 const WORK: Record<OptionalRole, string> = {
-  reviewer: "Reads the code of every finished card, while QA uses the result. This adds some time and usage to each card.",
-  infosec: "Checks every finished card for security problems. This adds some time and usage to each card.",
+  reviewer: "Reads the code of every finished card, also for ways to misuse it, while QA uses the result. This adds some time and usage to each card.",
   uiux: "Shows you a mock-up of new screens, and builds the cards that are mostly about what people see.",
-  muse: "Looks at your project every morning and suggests up to three ideas. Only you can make one a card. This uses about one short turn a day.",
   janitor: "Throws away old builds every night, when no card is in progress. Only what's on your list. This uses no Claude at all.",
-  coach: "Reads every Monday why work was sent back, tells you how the week went, and suggests at most one change to the project that keeps a mistake from happening again. Only you can make it a card. This uses about one short turn a week.",
 };
 /** What happens to their work when they leave. */
 const LEFT: Record<OptionalRole, string> = {
   reviewer: "any check they haven't finished is skipped.",
-  infosec: "any check they haven't finished is skipped.",
   uiux: "any mock-up they haven't finished is skipped.",
-  muse: "their ideas stay on the board.",
   janitor: "nothing is thrown away any more. Your list stays.",
-  coach: "their suggestions stay on the ideas board.",
 };
 
 /** Somebody the company can do without. `agent` is who does it now. */
@@ -172,7 +166,7 @@ function Job({ role, company, agent }: { role: OptionalRole; company: Company; a
           type="button" className="plain" disabled={busy} aria-describedby={agent && `let-go-${role}`}
           onClick={() => run(async () => live.put({ type: "agent.updated", agent: await api.staff(company.id, { role, hired: !agent }) }))}
         >
-          {agent ? `Let ${agent.name} go` : `Hire ${role === "infosec" ? "" : "a "}${ROLE_NAMES[role]}`}
+          {agent ? `Let ${agent.name} go` : `Hire a ${ROLE_NAMES[role]}`}
         </button>
       </div>
     </div>

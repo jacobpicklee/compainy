@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PROP_SIZES, type OfficeProp, type OfficeTheme } from "../../shared/theme.ts";
 import { THEMES } from "../dev/themes.ts";
 import { decorations } from "./art/christmas.ts";
-import { arrange, spotsOf, type Box, type Layout, type Thing } from "./layout.ts";
+import { arrange, spotsOf, type Box, type Layout } from "./layout.ts";
 import { Floor } from "./path.ts";
 import { footprint, overlap, type Placed } from "./place.ts";
 import { cut, propsOf, steady } from "./props.ts";
@@ -59,17 +59,14 @@ describe("the office", () => {
     }
   });
 
-  test("the furniture leaves room for every desk, and InfoSec and their visitor stand free", () => {
+  test("the furniture leaves room for every desk", () => {
     for (const { name, layout } of rooms) {
-      const { things, post, lift, lights } = layout;
+      const { things } = layout;
       const desks = deskBoxes(layout);
       desks.forEach((box, i) => {
         expect(inside(box, layout), name).toBe(true);
         for (const other of [...desks.slice(i + 1), ...things]) expect(overlap(box, other), name).toBe(false);
       });
-      const [guard, visitor] = [post.seat, post.visit].map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 })) as [Box, Box];
-      expect(inside(guard, layout) && overlap(guard, lift) && !overlap(guard, visitor), name).toBe(true);
-      for (const other of [...desks, ...things, lights]) for (const box of [guard, visitor]) expect(overlap(box, other), name).toBe(false);
     }
   });
 
@@ -84,42 +81,17 @@ describe("the office", () => {
     }
   });
 
-  test("Muse, their beanbag and the ideas board are in full sight", () => {
-    for (const { name, layout } of rooms) {
-      const { things, beanbag, lift, lights } = layout;
-      const [bag, easel] = ["beanbag", "easel"].map((name) => things.find(({ art }) => art === name)!) as [Thing, Thing];
-      const { at } = beanbag.seat;
-      const muse = { x: at.x - 12, y: at.y - 46, w: 24, h: 46 };
-      expect(overlap(muse, easel), name).toBe(false);
-      for (const other of [lift, lights, ...deskBoxes(layout), ...onFloor(layout), ...things])
-        for (const box of [muse, bag, easel]) if (other !== bag && other !== easel) expect(overlap(box, other), `${name}: ${"art" in other ? other.art : ""}`).toBe(false);
-    }
-  });
-
   test("the broom closet and the Janitor with their broom are in full sight", () => {
     for (const { name, layout } of rooms) {
-      const { things, closet, post, owner, board, lift, lights, windows } = layout;
+      const { things, closet, owner, board, lift, lights, windows } = layout;
       const { at } = closet.seat;
       const door = things.find(({ art }) => art === "closet")!;
       const janitor = { x: at.x - 12, y: at.y - 48, w: 28, h: 48 };
-      const others = [post.seat, post.visit, ...owner.visits].map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 }));
+      const others = owner.visits.map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 }));
       expect(inside(janitor, layout) && !overlap(janitor, door), name).toBe(true);
       for (const other of [lift, lights, board, ...others, ...deskBoxes(layout), ...layout.props.filter(({ desk }) => !desk), ...things])
         for (const box of [janitor, door]) if (other !== door) expect(overlap(box, other), `${name}: ${"art" in other ? other.art : ""}`).toBe(false);
       for (const pane of windows) expect(overlap(door, pane), name).toBe(false);
-    }
-  });
-
-  test("the Coach and their flip chart are in full sight, and nobody stands in front", () => {
-    for (const { name, layout } of rooms) {
-      const { things, flipchart, board, lift, lights } = layout;
-      const { at } = flipchart.seat;
-      const chart = things.find(({ art }) => art === "flipchart")!;
-      const coach = { x: at.x - 12, y: at.y - 48, w: 24, h: 48 };
-      const others = spotsOf(layout).filter(({ z, pose }) => z > flipchart.seat.z && !pose.startsWith("seated")).map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 }));
-      expect(inside(coach, layout) && !overlap(coach, chart), name).toBe(true);
-      for (const other of [board, lift, lights, ...others, ...deskBoxes(layout), ...onFloor(layout), ...things])
-        for (const box of [coach, chart]) if (other !== chart) expect(overlap(box, other), `${name}: ${"art" in other ? other.art : ""}`).toBe(false);
     }
   });
 
