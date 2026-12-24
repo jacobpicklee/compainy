@@ -23,6 +23,12 @@ const entry = (more: Partial<Entry> = {}): Entry => ({ kind: "tool", tool: "syst
 
 test("secrets and the home folder don't get in", () => {
   expect(redact("password=hunter2 next", "")).toBe("password=[redacted] next");
+  expect(redact("my password is hunter2", "")).toBe("my password is [redacted]");
+  expect(redact("run x --token abc --password=def", "")).toBe("run x --token [redacted] --password=[redacted]");
+  expect(redact("authorization: Bearer abcdefgh", "")).toBe("authorization: Bearer [redacted]");
+  // Words in a sentence aren't values.
+  expect(redact("The admin password was typed", "")).toBe("The admin password was typed");
+  expect(redact("Turn off the token refresher", "")).toBe("Turn off the token refresher");
   expect(redact("/Users/o/x", "/Users/o")).toBe("~/x");
   expect(canonical({ z: 1, a: "/Users/owner/Library", token: "Bearer abcdefghijklmnop" }, "/Users/owner")).toBe('{"a":"~/Library","token":"Bearer [redacted]","z":1}');
   for (const secret of [`sk-ant-${"a".repeat(20)}`, `ghp_${"b".repeat(30)}`, "xoxb-123456789", `AKIA${"C".repeat(16)}`, "-----BEGIN PRIVATE KEY-----\nabc"]) expect(redact(`x ${secret}`, "")).toBe("x [redacted]");

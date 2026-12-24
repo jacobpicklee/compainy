@@ -472,7 +472,7 @@ function fixed(what: { text: string; detail: string; impact: string; commands: s
 }
 
 export const dnsFlush = fixed({
-  text: "Forget looked-up addresses (DNS cache)",
+  text: "Forget the saved DNS answers",
   detail: "mDNSResponder",
   impact: "Names of websites are looked up again. Nothing else changes.",
   commands: commands.FLUSH_DNS,

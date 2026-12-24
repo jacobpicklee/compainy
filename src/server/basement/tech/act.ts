@@ -36,6 +36,7 @@ const WAITS = "Tell the owner in a short message what waits and where, then end 
 export function actingTools(tool: Tool, turn: Turn): OfficeTool[] {
   const { basement, id, ownerStarted, signal } = turn;
   const { acting } = basement;
+  const shown = (order: WorkOrder) => orderFor(order, basement.hasDiscord());
 
   async function propose(requests: ActionRequest[], why: string): Promise<Answer> {
     const { ran, waiting, refused } = await acting.propose(requests, { why, turn: id, ownerStarted, signal });
@@ -50,11 +51,11 @@ export function actingTools(tool: Tool, turn: Turn): OfficeTool[] {
     return {
       said,
       refused: !ran && !waiting.length,
-      decision: ran || waiting.length ? "allowed" : "refused",
+      decision: ran ? "allowed" : waiting.length ? "proposed" : "refused",
       tier: (ran ?? waiting[0])?.tier ?? "T3",
       data: {
-        ...(ran && { ran: orderFor(ran) }),
-        ...(waiting.length && { waiting: waiting.map(orderFor), next_step: WAITS }),
+        ...(ran && { ran: shown(ran) }),
+        ...(waiting.length && { waiting: waiting.map(shown), next_step: WAITS }),
         ...(refused.length && { refused: refused.map(({ text, why }) => ({ untrusted: { what: text, why } })), about_refusals: "A refusal stands. Don't look for another way to the same end: say why, and what else would help." }),
         ...(ran && !isOver(ran) && { note: "It takes longer. You'll hear how it went." }),
       },
@@ -85,9 +86,9 @@ export function actingTools(tool: Tool, turn: Turn): OfficeTool[] {
       { order: z.string().max(64).optional() },
       { doing: "Looking through the work orders", paged: true },
       ({ order: wanted }) => {
-        if (!wanted) return { said: "The latest work orders", data: {}, list: { name: "orders", items: acting.recent().reverse().map(orderFor) } };
+        if (!wanted) return { said: "The latest work orders", data: {}, list: { name: "orders", items: acting.recent().reverse().map(shown) } };
         const order = acting.order(wanted);
-        return { said: `${order.title}: ${order.state}`, data: { ...orderFor(order), ...(order.state === "pending" && { next_step: "It still waits. End your turn; you'll hear how it went." }) } };
+        return { said: `${order.title}: ${order.state}`, data: { ...shown(order), ...(order.state === "pending" && { next_step: "It still waits. End your turn; you'll hear how it went." }) } };
       }),
 
     tool("approval_cancel", "Takes back a work order of yours that still waits, when it isn't needed any more.",
@@ -96,7 +97,7 @@ export function actingTools(tool: Tool, turn: Turn): OfficeTool[] {
       ({ order, reason }) => {
         const taken = acting.withdraw(order, reason);
         turn.did(`Took back: ${taken.title}`);
-        return { said: `Took back: ${taken.title}`, data: orderFor(taken), decision: "allowed" };
+        return { said: `Took back: ${taken.title}`, data: shown(taken), decision: "allowed" };
       }),
   ];
 }

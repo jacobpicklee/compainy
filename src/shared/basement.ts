@@ -11,6 +11,8 @@ export const BASEMENT = "basement";
 export const TECH = "tech";
 /** What he is called. */
 export const TECH_NAME = "Ozzie";
+/** Rows of the logbook sent at once, also in the snapshot. Fewer means there are no older ones. */
+export const AUDIT_PAGE = 50;
 
 export type Pressure = "normal" | "warn" | "critical";
 export type Thermal = "nominal" | "fair" | "serious" | "critical";
@@ -340,7 +342,8 @@ export interface AuditRow {
   tool: string;
   tier: Tier;
   what: string;
-  decision: "read" | "allowed" | "approved" | "denied" | "refused" | "failed";
+  /** "proposed": the tech asked, and it waits for the owner. What becomes of it gets rows of its own. */
+  decision: "read" | "proposed" | "allowed" | "approved" | "denied" | "refused" | "failed";
   by: Via | "you";
   result: string;
   /** How to undo it, if it can be. */

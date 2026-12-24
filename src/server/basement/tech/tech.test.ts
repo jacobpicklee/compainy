@@ -82,7 +82,19 @@ test("answers a question with what his tools say, and every call is in the logbo
   expect(basement.snapshot()).toMatchObject({ chat: [{ from: "you" }, { from: "tech" }], tech: { name: "Ozzie" }, discord: null });
 });
 
+test("he only offers Discord for an answer where it's set up", async () => {
+  let seen: unknown;
+  play(async (request) => {
+    seen = await quit(request);
+    return says("Quitting Spotify waits for you.");
+  });
+  tech.say("Quit Spotify", "basement");
+  await answered();
+  expect(seen).toMatchObject({ waiting: [{ answeredIn: ["basement"] }] });
+});
+
 test("a work order waits, is approved on Discord, and he hears how it went", async () => {
+  basement.onDiscord({ channel: "tech-support", connected: true });
   let seen: unknown;
   play(async (request) => {
     seen = await quit(request);
@@ -94,7 +106,7 @@ test("a work order waits, is approved on Discord, and he hears how it went", asy
   await until("he waits at the desk", () => tech.shown().state === "waiting");
   const [order] = acting.waiting();
   expect(order).toMatchObject({ proposedBy: "tech", why: "It hasn't been used today." });
-  expect(rows().map(({ tool, decision, tier }) => [tool, decision, tier])).toEqual([["app_quit", "allowed", "T1"]]);
+  expect(rows().map(({ tool, decision, tier }) => [tool, decision, tier])).toEqual([["app_quit", "proposed", "T1"]]);
   expect(mac.state.apps).toHaveLength(2);
 
   await acting.answer(order!.id, { answer: "approve", rev: order!.rev }, { via: "discord" });

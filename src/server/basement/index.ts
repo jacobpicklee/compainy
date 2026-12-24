@@ -209,6 +209,11 @@ export class Basement {
     };
   }
 
+  /** Whether the owner can answer on Discord: the bot is set up. Cards wait while its line is broken. */
+  hasDiscord(): boolean {
+    return this.discord !== null;
+  }
+
   /** The bot was set up, or its line opened or broke. */
   onDiscord(state: NonNullable<BasementSnapshot["discord"]>) {
     if (this.stopped || (this.discord?.connected === state.connected && this.discord.channel === state.channel)) return;

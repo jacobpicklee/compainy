@@ -4,14 +4,13 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { BASEMENT, type ActionRequest, type AuditRow, type Tier } from "../../../shared/basement.ts";
+import { AUDIT_PAGE, BASEMENT, type ActionRequest, type AuditRow, type Tier } from "../../../shared/basement.ts";
 import type { Store } from "../../store.ts";
 import { canonical, redact } from "./redact.ts";
 
 const DAY = 24 * 60 * 60_000;
 /** Reads keep their details this long, and every row stays for a year. */
 const [KEEP_READS, KEEP] = [30 * DAY, 365 * DAY];
-const PAGE = 50;
 /** A program's output can be long: its start and its end say the most. */
 const [HEAD, TAIL] = [4096, 1024];
 
@@ -132,7 +131,7 @@ export class Logbook {
   }
 
   /** The newest first, all of them older than `before`. `q` is looked for in what the rows say. */
-  read({ before, q, limit = PAGE }: { before?: number; q?: string; limit?: number } = {}): AuditRow[] {
+  read({ before, q, limit = AUDIT_PAGE }: { before?: number; q?: string; limit?: number } = {}): AuditRow[] {
     const like = q?.trim() ? `%${q.trim().replace(/[\\%_]/g, "\\$&")}%` : null;
     const rows = this.db
       .query(`${SELECT} WHERE (?1 IS NULL OR at < ?1) AND (?2 IS NULL OR (tool || ' ' || replace(tool, '_', ' ') || ' ' || what || ' ' || decision || ' ' || by || ' ' || result) LIKE ?2 ESCAPE '\\') ORDER BY seq DESC LIMIT ?3`)

@@ -1,6 +1,6 @@
 // The logbook: every step anybody took down here, with undo.
 import { useEffect, useRef, useState } from "react";
-import type { AuditRow, WorkOrder } from "../../shared/basement.ts";
+import { AUDIT_PAGE, type AuditRow, type WorkOrder } from "../../shared/basement.ts";
 import { basement as api } from "../lib/api.ts";
 import { mergeAudit } from "../lib/basement.ts";
 import { canUndo, decided } from "../lib/basement-text.ts";
@@ -28,7 +28,7 @@ export function Logbook({ close }: Close) {
         (rows) => {
           if (latest.current !== words) return;
           setFailed(null);
-          setFound({ words, rows, end: rows.length === 0 });
+          setFound({ words, rows, end: rows.length < AUDIT_PAGE });
         },
         (problem: Error) => latest.current === words && setFailed(problem.message),
       );
@@ -42,11 +42,13 @@ export function Logbook({ close }: Close) {
   // What's here already shows at once. The page's rows are the newest version of each.
   const shown = mergeAudit(searching ? [] : found.rows, matches);
   const oldest = shown.at(-1);
+  // New rows only come on top, so a snapshot of less than a page is the whole logbook.
+  const end = found.end || (!words && found.rows.length === 0 && audit.length < AUDIT_PAGE);
   const more = () =>
     run(async () => {
       const rows = await api.audit({ before: oldest!.at, ...(words && { q: words }) });
       const known = new Set(shown.map(({ id }) => id));
-      if (latest.current === words) setFound({ words, rows: mergeAudit(found.rows, rows), end: rows.every(({ id }) => known.has(id)) });
+      if (latest.current === words) setFound({ words, rows: mergeAudit(found.rows, rows), end: rows.length < AUDIT_PAGE || rows.every(({ id }) => known.has(id)) });
     });
   return (
     <Near
@@ -65,7 +67,7 @@ export function Logbook({ close }: Close) {
       </ol>
       <div className="log-more">
         <Problem text={failed ?? error} />
-        {shown.length > 0 && !searching && !found.end && <button type="button" className="plain" disabled={busy} onClick={more}>{busy ? "Turning pages…" : "Older pages"}</button>}
+        {shown.length > 0 && !searching && !end && <button type="button" className="plain" disabled={busy} onClick={more}>{busy ? "Turning pages…" : "Older pages"}</button>}
       </div>
     </Near>
   );

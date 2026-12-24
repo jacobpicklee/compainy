@@ -27,8 +27,8 @@ const REASONS = {
   T3_SYSTEM_PATH: "That is part of macOS. The basement leaves it alone.",
 
   // Protected.
-  PROTECTED: "{target} is protected: {reason}.",
-  PROTECTED_OVERRIDABLE: "{target} is protected: {reason}. You can do it anyway, once, in the basement.",
+  PROTECTED: "Protected ({target}): {reason}.",
+  PROTECTED_OVERRIDABLE: "Protected ({target}): {reason}. You can do it anyway, once, in the basement.",
   PROTECTED_BUILD: "A protected build is using this right now: {cache}. Try again when it's done.",
 
   // The admin password.
@@ -84,7 +84,7 @@ const REASONS = {
   RULE_WILDCARD: "A rule is about one action, never about all of them.",
   RULE_FORBIDDEN: "No rule can be about something that is forbidden.",
   RULE_SELF: "No rule can be about compAIny itself.",
-  RULE_PROTECTED: "{target} is protected, so no rule can act on it.",
+  RULE_PROTECTED: "Protected ({target}), so no rule can act on it.",
   RULE_LOCAL_ONLY: "This can only be approved in the basement, so no rule can allow it.",
   RULE_NOT_AUTO: "No rule can allow this. It needs your yes each time.",
   RULE_UNPINNED: "A rule that allows something has to say exactly what: {params}.",

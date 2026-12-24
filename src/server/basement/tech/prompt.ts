@@ -59,8 +59,8 @@ export interface News {
   at: number;
 }
 
-const event = ({ order, at }: News, home: string) =>
-  `<basement_event kind="work_order" at="${new Date(at).toISOString()}">${JSON.stringify(tidy(orderFor(order), home))}</basement_event>`;
+const event = ({ order, at }: News, home: string, discord: boolean) =>
+  `<basement_event kind="work_order" at="${new Date(at).toISOString()}">${JSON.stringify(tidy(orderFor(order, discord), home))}</basement_event>`;
 const message = ({ text, via, at }: Said) => `<owner_message via="${via}" at="${new Date(at).toISOString()}">\n${tame(text)}\n</owner_message>`;
 
 export interface TurnContext {
@@ -73,9 +73,11 @@ export interface TurnContext {
   done: string[];
   /** The owner stopped his last turn. */
   wasStopped: boolean;
+  /** The owner can answer work orders on Discord. */
+  discord: boolean;
 }
 
-export function turnPrompt({ home, messages, news, earlier, done, wasStopped }: TurnContext): string {
+export function turnPrompt({ home, messages, news, earlier, done, wasStopped, discord }: TurnContext): string {
   const quoted = earlier.map(({ from, text }) => {
     const words = tame(text);
     return `${from === "you" ? "The owner" : "You"}: ${words.length > 1500 ? `${words.slice(0, 1500)}…` : words}`;
@@ -84,7 +86,7 @@ export function turnPrompt({ home, messages, news, earlier, done, wasStopped }: 
     quoted.length && `What was said before in this conversation, for you to know:\n\n${quoted.join("\n\n")}`,
     wasStopped && "The owner stopped your last turn before you were done. Don't go on with it unless they ask.",
     done.length && `Your last turn broke off. This was already done, so don't do it again:\n\n${done.map((line) => `- ${tame(line)}`).join("\n")}`,
-    ...news.map((one) => event(one, home)),
+    ...news.map((one) => event(one, home, discord)),
     ...messages.map(message),
     !messages.length && "Nobody has written: this is about your work order. Check that it worked and what changed, and tell the owner in a sentence or two.",
   ].filter(Boolean).join("\n\n");

@@ -90,7 +90,7 @@ export function lookingTools(tool: Tool, { basement, home, probe }: Turn): Offic
           volumes: volumes.map(({ used, total, free, name, mount }) => ({ used, total, free, untrusted: { name, mount } })),
           reclaimableBytes: reclaimable.filter(({ reportOnly }) => !reportOnly).reduce((sum, { bytes }) => sum + bytes, 0),
           biggest: processes.filter(({ measured }) => measured).slice(0, 5).map(({ pid, memory, name }) => ({ pid, memoryBytes: memory, untrusted: { name } })),
-          waiting: basement.acting.waiting().map(orderFor),
+          waiting: basement.acting.waiting().map((order) => orderFor(order, basement.hasDiscord())),
           ownersNotes: basement.acting.notebook.read({ limit: 50 }).filter(({ by }) => by === "you").slice(0, 10).map(({ id, text }) => ({ id, text })),
         },
       };

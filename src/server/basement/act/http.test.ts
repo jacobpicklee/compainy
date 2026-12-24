@@ -62,7 +62,7 @@ test("a click, the logbook, and undo", async () => {
 test("a refusal says why, and is an event", async () => {
   const { status, data } = await ask<{ error: string }>("POST", "/actions", { items: [{ action: "files_trash", params: { paths: ["~/.t3/projects/tool/x"] } }] });
   // It isn't even there, but that isn't told: only that it's protected.
-  expect([status, data.error]).toEqual([409, expect.stringContaining("protected")]);
+  expect([status, data.error]).toEqual([409, expect.stringContaining("Protected (")]);
   expect((await ask<BasementSnapshot>("GET", "")).data.refusals).toHaveLength(1);
 });
 

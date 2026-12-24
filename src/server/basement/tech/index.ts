@@ -273,7 +273,7 @@ export class Tech {
           limits: { ...TECH_LIMITS, maxUsd: Math.min(TECH_LIMITS.maxUsd, Math.max(left, 0.25)) },
           request: {
             role: TECH, model, effort, systemPrompt: TECH_SYSTEM_PROMPT, cwd, resumeSessionId: session,
-            prompt: turnPrompt({ home, messages, news, done, wasStopped, earlier: session ? [] : this.talk.said().filter(({ id }) => !waiting.has(id)).slice(-RECAP) }),
+            prompt: turnPrompt({ home, messages, news, done, wasStopped, discord: this.options.basement.hasDiscord(), earlier: session ? [] : this.talk.said().filter(({ id }) => !waiting.has(id)).slice(-RECAP) }),
             tools: [...lookingTools(tool, turn), ...actingTools(tool, turn), ...notingTools(tool, turn)],
             onSession: (id) => !running.over && this.talk.change({ session: id }),
             onActivity: (state) => state === "thinking" && this.running === running && !running.over && this.calm(),

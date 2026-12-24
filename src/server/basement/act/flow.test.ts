@@ -189,7 +189,7 @@ test("what was approved just before the pause runs after it, if it isn't too lat
 
 test("the owner's click is the yes, for all of it or nothing", async () => {
   desk.protect.add("com.valvesoftware.steam");
-  expect(desk.click([quit("com.spotify.client"), quit("com.valvesoftware.steam")])).rejects.toThrow("Precious is protected");
+  expect(desk.click([quit("com.spotify.client"), quit("com.valvesoftware.steam")])).rejects.toThrow("Protected (Precious)");
   await Bun.sleep(5);
   expect(running()).toEqual([501, 502]);
   expect(await desk.click(quit("com.spotify.client"))).toMatchObject({ state: "done", proposedBy: "basement" });
@@ -201,7 +201,7 @@ test("the owner's click is the yes, for all of it or nothing", async () => {
 test("something protected is refused and listed, and the owner can do it anyway once", async () => {
   desk.protect.add("com.valvesoftware.steam");
   const { refused } = await desk.tech(quit("com.valvesoftware.steam"));
-  expect(refused[0]!.why).toContain("Precious is protected");
+  expect(refused[0]!.why).toContain("Protected (Precious)");
   const [refusal] = desk.acting.shown().refusals;
   expect(refusal).toMatchObject({ request: { action: "app_quit", params: { bundleId: "com.valvesoftware.steam" } } });
   expect(desk.rows().at(-1)).toMatchObject({ decision: "refused", by: "tech" });
@@ -209,7 +209,7 @@ test("something protected is refused and listed, and the owner can do it anyway 
   expect(await desk.click(refusal!.request!, { override: true })).toMatchObject({ state: "done", title: expect.stringContaining("Although it's protected") });
   expect(running()).toEqual([501]);
   desk.mac.app("com.valvesoftware.steam", 503);
-  expect(desk.click(refusal!.request!)).rejects.toThrow("protected");
+  expect(desk.click(refusal!.request!)).rejects.toThrow("Protected (");
   // What is forbidden can't be, and isn't offered.
   await desk.tech(trash("~/.compainy/x"));
   expect(desk.acting.shown().refusals.at(-1)!.request).toBeUndefined();

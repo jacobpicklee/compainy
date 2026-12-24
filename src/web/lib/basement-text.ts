@@ -3,6 +3,7 @@
 import type {
   AuditRow, BasementSnapshot, Guarded, Happening, MetricsHistory, Port, Process, Range, Rule, SeriesId, StartupItem, Thermal, Tier, Via, WorkOrder,
 } from "../../shared/basement.ts";
+import { TECH_NAME } from "../../shared/basement.ts";
 import { size } from "./text.ts";
 
 const GIB = 1024 ** 3, MIB = 1024 ** 2;
@@ -110,10 +111,10 @@ export const ORDER_STATES: Record<WorkOrder["state"], string> = {
 };
 
 /** Who or where something came from, in the middle of a sentence. */
-export const VIA: Record<Via | "you", string> = { you: "you", basement: "you, down here", discord: "you, on Discord", tech: "the tech", rule: "a rule", autopilot: "autopilot" };
+export const VIA: Record<Via | "you", string> = { you: "you", basement: "you, down here", discord: "you, on Discord", tech: TECH_NAME, rule: "a rule", autopilot: "autopilot" };
 
 const DECISIONS: Record<AuditRow["decision"], (by: string) => string> = {
-  read: (by) => `only looked, by ${by}`, allowed: (by) => `allowed by ${by}`, approved: (by) => `approved by ${by}`,
+  read: (by) => `only looked, by ${by}`, proposed: (by) => `proposed by ${by}`, allowed: (by) => `allowed by ${by}`, approved: (by) => `approved by ${by}`,
   denied: (by) => `denied by ${by}`, refused: (by) => `asked by ${by}, refused`, failed: (by) => `asked by ${by}, failed`,
 };
 export const decided = ({ decision, by }: Pick<AuditRow, "decision" | "by">) => DECISIONS[decision](VIA[by]);
