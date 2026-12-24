@@ -1,4 +1,4 @@
-// How the work on a card went: its tasks, its code, and who spent how long on it.
+// How the work on a card went: its code, the tasks of an old one, and who spent how long on it.
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Card, CardDiff, Task, Turn } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
@@ -23,10 +23,11 @@ export function Doc({ title, note, closed = false, children }: { title: string; 
 
 const usedBy = (turns: Turn[]) => turns.reduce((sum, turn) => sum + (turn.usage?.estimatedUsd ?? 0), 0);
 
+/** Only old cards have these. */
 export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Task[]; turns: Turn[]; state: CompanyState }) {
   const passed = task.status === "merged";
   const used = usedBy(turns.filter((turn) => turn.taskId === task.id));
-  const sentBack = (task.qaFailures ?? 0) + (task.reviewRounds ?? 0) + new Set(task.verdicts?.filter(({ findings }) => findings.length).map(({ round }) => round)).size;
+  const sentBack = (task.qaFailures ?? 0) + (task.reviewRounds ?? 0);
   // With many tasks, only the ones being worked on start open.
   const [open] = useState(tasks.length <= 3 || (task.status !== "todo" && !passed && task.status !== "cancelled"));
   return (
@@ -42,7 +43,7 @@ export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Tas
           </span>
         </summary>
         <div className="task-body">
-          {task.description && <Prose text={task.description} />}
+          <Prose text={task.description} />
           {task.acceptance && task.acceptance.length > 0 && (
             <>
               <h5>Done when</h5>

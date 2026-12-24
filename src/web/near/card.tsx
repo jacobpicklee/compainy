@@ -1,12 +1,15 @@
 // A card, as a sheet of paper with everything the team wrote about it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Card } from "../../shared/types.ts";
+import { openFindings } from "../../shared/verdicts.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
+import { firstTab } from "../lib/checks.ts";
 import { COLUMN_NAMES, isUnmerged, needsOwner, type CompanyState } from "../lib/state.ts";
 import { isHeld, visitorFor } from "../lib/room.ts";
 import { count, DOING } from "../lib/text.ts";
 import { Ago, Confirm, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
+import { Checks } from "./checks.tsx";
 import { Conversation } from "./conversation.tsx";
 import { Near } from "./near.tsx";
 import { Needs } from "./needs.tsx";
@@ -15,7 +18,7 @@ import { CodeChanges, TaskItem, WorkLog } from "./work.tsx";
 
 /** One of the pages that a card is sorted into. */
 interface Tab {
-  id: "needs" | "report" | "request" | "mockup" | "design" | "tasks" | "code" | "log" | "talk";
+  id: "needs" | "report" | "request" | "mockup" | "checks" | "design" | "tasks" | "code" | "log" | "talk";
   name: string;
   note?: string | number;
   /** The name and the note, for a screen reader. */
@@ -29,12 +32,18 @@ export function CardSheet({ card, state, close, back, done }: {
   done(): void;
 }) {
   const { celebrate } = useApp();
-  const tasks = Object.values(state.tasks).filter((task) => task.cardId === card.id).sort((a, b) => a.number - b.number);
+  /** All of it. Old cards have several tasks instead, and one that started again has both. */
+  const work = state.tasks[card.id];
+  const tasks = Object.values(state.tasks).filter(({ id, cardId }) => cardId === card.id && id !== card.id).sort((a, b) => a.number - b.number);
   const messages = Object.values(state.messages).filter((message) => message.cardId === card.id).sort((a, b) => a.createdAt - b.createdAt);
   const turns = Object.values(state.turns).filter((turn) => turn.cardId === card.id).sort((a, b) => b.startedAt - a.startedAt);
   const reviewing = card.column === "approval";
   const passed = tasks.filter((task) => task.status === "merged").length;
-  const pictures = tasks.flatMap((task) => (task.status === "merged" ? (task.pictures ?? []) : []));
+  const pictures = work ? work.pictures : reviewing ? tasks.flatMap((task) => (task.status === "merged" ? (task.pictures ?? []) : [])) : [];
+  // Until the card is finished, its own report is missing, or from the last time it was.
+  const handedIn = work && work.status !== "merged" ? work.summary : null;
+  const report = handedIn ?? card.report;
+  const unsettled = openFindings(work?.verdicts ?? []).length;
   const asks = needsOwner(card) && card.needsYou!.reason !== "approval";
   const question = card.needsYou?.messageId ? state.messages[card.needsYou.messageId] : undefined;
   const asker = asks && card.needsYou!.messageId ? (visitorFor(card, state)?.id ?? question?.from ?? "system") : null;
@@ -50,12 +59,17 @@ export function CardSheet({ card, state, close, back, done }: {
         </>
       ),
     },
-    (reviewing || Boolean(card.report || card.security)) && {
+    (reviewing || Boolean(report || card.security)) && {
       id: "report", name: "Report",
       body: (
         <>
-          {card.report ? <Prose text={card.report} /> : reviewing && needsOwner(card) && !asks && <p>{card.needsYou!.text}</p>}
-          {reviewing && pictures.length > 0 && <><h3>What it looks like</h3><Pictures pictures={pictures} /></>}
+          {work && handedIn && (
+            <p className="help">
+              <Who id={work.assigneeId} agents={state.agents} start /> handed this in{card.column === "qa" ? ", and it's being checked" : card.column === "cancelled" ? " before the card was cancelled" : ". It went back to them, so this can still change"}.
+            </p>
+          )}
+          {report ? <Prose text={report} /> : reviewing && needsOwner(card) && !asks && <p>{card.needsYou!.text}</p>}
+          {pictures && pictures.length > 0 && <><h3>What it looks like</h3><Pictures pictures={pictures} /></>}
           {card.security && <><h3>Security</h3><Prose text={card.security} /></>}
         </>
       ),
@@ -72,6 +86,10 @@ export function CardSheet({ card, state, close, back, done }: {
       ),
     },
     Boolean(card.mockup) && { id: "mockup", name: "Mock-up", body: <><Prose text={card.mockup!.text} /><Pictures pictures={card.mockup!.pictures} /></> },
+    work !== undefined && {
+      id: "checks", name: "Checks", note: unsettled || undefined, label: unsettled ? `Checks, ${count(unsettled, "thing")} still open` : undefined,
+      body: <Checks card={card} work={work} state={state} />,
+    },
     Boolean(card.design) && { id: "design", name: "Design", body: <Prose text={card.design!} /> },
     tasks.length > 0 && {
       id: "tasks", name: "Tasks", note: `${passed}/${tasks.length}`, label: `Tasks, ${passed} of ${tasks.length} passed`,
@@ -83,11 +101,7 @@ export function CardSheet({ card, state, close, back, done }: {
   ];
   const tabs = all.filter((tab) => tab !== false);
   const has = (id: Tab["id"]) => tabs.some((tab) => tab.id === id);
-  const first =
-    asks ? "needs"
-    : ["approval", "deploying", "done"].includes(card.column) && has("report") ? "report"
-    : ["in_progress", "qa"].includes(card.column) && has("tasks") ? "tasks"
-    : "request";
+  const first = firstTab(card, { asks, report: has("report"), work });
   // Stays where the owner is when the card changes, unless that's gone, such as a question they just answered.
   const [open, setOpen] = useState<Tab["id"]>(first);
   if (!has(open)) setOpen(first);
@@ -210,7 +224,7 @@ function Stamps({ card, deploys, approved, sentBack, children }: { card: Card; /
         <div className="buttons">
           <button className="ink" disabled={busy || !text.trim()}>{busy ? "Sending…" : "Send it back"}</button>
           <button type="button" className="quiet" onClick={() => setAsking(false)}>Never mind</button>
-          <p className="help">The developer makes the changes. Finished work stays.</p>
+          <p className="help">The developer makes the changes. Then everybody checks the whole card again.</p>
         </div>
       </form>
     );

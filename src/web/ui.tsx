@@ -44,6 +44,19 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
   );
 });
 
+const LONG = 600;
+/** Starts cut off if it's long, with a button to see all of it. */
+export function Long({ text }: { text: string }) {
+  const long = text.length > LONG;
+  const [all, setAll] = useState(false);
+  return (
+    <>
+      <div className={long && !all ? "clamp" : undefined}><Prose text={text} /></div>
+      {long && <button type="button" className="quiet" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : "Show all of it"}</button>}
+    </>
+  );
+}
+
 let now = Date.now();
 const onTick = (listener: () => void) => {
   now = Date.now();

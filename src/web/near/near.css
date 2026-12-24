@@ -137,6 +137,21 @@
 .doc > summary:hover h3 { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
 .doc > summary .help { margin-left: auto; text-align: right; }
 
+.standing { font-size: 18px; font-weight: 600; }
+.unchecked { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; padding: 14px 16px; background: var(--busy); }
+.round, .look, .findings, .findings > li { display: grid; grid-template-columns: minmax(0, 1fr); }
+.round { gap: 26px; }
+.look { gap: 10px; }
+.look .task-facts { margin: -6px 0 0; }
+.look .more { font-size: 15px; }
+.look .quiet { justify-self: start; }
+.findings { gap: 20px; margin-block: 4px; }
+.findings > li { gap: 6px; padding-left: 14px; border-left: 4px solid var(--hair); }
+.findings[data-open] > li { border-color: var(--bad); }
+/* With many of them, more fit in sight. */
+.findings .clamp { max-height: 124px; }
+.where { font-weight: 650; }
+
 .tasks { display: grid; gap: 22px; }
 .tasks > li { min-width: 0; }
 .tasks summary { margin-left: 18px; list-style-position: outside; }
