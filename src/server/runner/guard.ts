@@ -7,6 +7,7 @@ import { checkFile, checkPath, checkPattern, type PathCheck } from "./paths.ts";
 const READ = ["Read", "Glob", "Grep"];
 
 export const BUILT_IN: Record<Access, string[]> = {
+  none: [],
   read: READ,
   code: [...READ, "Edit", "Write", "Bash"],
   test: [...READ, "Bash"],

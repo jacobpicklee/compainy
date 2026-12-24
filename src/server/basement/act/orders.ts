@@ -32,6 +32,8 @@ export interface Asking {
   override?: boolean;
   /** The logbook row this undoes. */
   undoes?: string;
+  /** Whoever asked was stopped, so nothing comes of it any more. */
+  signal?: AbortSignal;
 }
 
 /** What became of a proposal: each of its actions is in one of these. */
@@ -103,7 +105,7 @@ export class Orders {
   // ---- Asking for something
 
   /** The owner's requests are all or nothing: when one is refused, that is thrown and none is done. */
-  async propose(requests: ActionRequest[], { asker, why = "", turn, override = false, undoes }: Asking): Promise<Proposed> {
+  async propose(requests: ActionRequest[], { asker, why = "", turn, override = false, undoes, signal }: Asking): Promise<Proposed> {
     const { tables, around, env, situation, records, line, now } = this.options;
     const byOwner = asker.who === "owner";
     if (requests.length > MAX_ITEMS) throw new Refusal(say("E_TOO_MANY", { n: MAX_ITEMS }), 400);
@@ -113,6 +115,7 @@ export class Orders {
     for (const request of requests) all.push(await this.look(request));
     around.fresh();
 
+    if (signal?.aborted) throw new Refusal("You were stopped, so nothing was asked for.");
     const { proposed, ids, refusal } = tables.store.tx(() => {
       const hash = all[0]?.looked && prepare(all[0].request, env);
       const overrides = override && hash && "hash" in hash ? [grantOverride(hash.hash, now())] : [];
@@ -273,6 +276,30 @@ export class Orders {
   private close(id: string, open: Job[], state: "expired" | "cancelled", why: string) {
     this.deny(open, state, why, viaBy(this.order(id).proposedBy));
     this.update(id);
+  }
+
+  // ---- For the tech
+
+  /** Those of the tech that wait for the owner. */
+  waiting = (): WorkOrder[] => this.options.tables.pending().filter(({ proposedBy }) => proposedBy === "tech").map((order) => this.view(order));
+
+  /** The tech takes back what they asked for, as long as nobody has answered. */
+  withdraw(id: string, why: string): WorkOrder {
+    const { tables, records } = this.options;
+    const order = this.order(id);
+    if (order.proposedBy !== "tech") throw new Refusal("You can only take back a work order of your own.", 403);
+    if (order.state !== "pending") throw new Refusal(say("ANSWERED", { state: order.state }));
+    return tables.store.tx(() => {
+      this.close(id, tables.jobs(id).filter(({ state }) => state === "waiting"), "cancelled", clean(why, 300));
+      records.happened({ who: "tech", via: "tech", kind: "order", text: `Took back: ${order.title}`, result: clean(why, 300) });
+      return this.get(id);
+    });
+  }
+
+  /** The tech was stopped: what a rule or autopilot allowed in this turn and hasn't begun isn't done. The owner's own yes stands. */
+  dropAutomatic(turn: string) {
+    const { tables, line } = this.options;
+    for (const { id, state, automatic } of tables.jobsOf(turn)) if (automatic && state === "approved") line.notRun(id, "The tech was stopped before this ran.");
   }
 
   /** Those that nobody answered in time. */

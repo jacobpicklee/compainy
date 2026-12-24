@@ -97,6 +97,8 @@ export interface EngineOptions {
 
 /** What differs from turn to turn. The rest comes from the settings. */
 export type TurnRequest = Pick<RunRequest, "role" | "model" | "effort" | "systemPrompt" | "prompt" | "cwd" | "resumeSessionId" | "tools" | "onSession" | "onActivity">;
+/** What a turn may do and reach, and how far it may go. */
+type TurnBounds = Pick<RunRequest, "access" | "allowedDomains" | "readPaths" | "writePaths" | "localPorts" | "maxTurns" | "maxBudgetUsd">;
 
 /** How a turn went that never got going. */
 export const failedTurn = (error: unknown): RunResult => ({
@@ -739,7 +741,7 @@ export class Engine {
     this.poke();
   }
 
-  private usagePause(): EngineStatus["usagePause"] {
+  usagePause(): EngineStatus["usagePause"] {
     const { usagePauseAt } = this.settings();
     let pause: { reason: string; until: number } | null = null;
     for (const limit of Object.values(this.limits())) {
@@ -1222,20 +1224,27 @@ export class Engine {
     limits: { access: Access; maxTurns: number; maxUsd: number },
     request: TurnRequest,
   ): Promise<RunResult> {
-    const { maxConcurrentTurns, turnMemoryGb } = this.settings();
     const left = company.settings.dailyBudgetUsd - this.todayUsd(company.id);
-    run.lastSign = Date.now();
-    const turn = this.runner.run({
-      ...request,
+    return this.runBounded(run, request, {
       access: limits.access,
       allowedDomains: company.settings.allowedDomains,
       readPaths: company.settings.readPaths,
       writePaths: company.settings.writePaths,
       localPorts: company.settings.localPorts ?? [],
-      concurrentTurns: maxConcurrentTurns,
-      turnMemoryGb,
       maxTurns: limits.maxTurns,
       maxBudgetUsd: Math.min(limits.maxUsd, Math.max(left, 0.25)),
+    });
+  }
+
+  /** Runs one turn, and notes what it says about the plan and that it's alive. */
+  async runBounded(run: Run, request: TurnRequest, bounds: TurnBounds): Promise<RunResult> {
+    const { maxConcurrentTurns, turnMemoryGb } = this.settings();
+    run.lastSign = Date.now();
+    const turn = this.runner.run({
+      ...request,
+      ...bounds,
+      concurrentTurns: maxConcurrentTurns,
+      turnMemoryGb,
       signal: run.abort.signal,
       onSession: (sessionId) => {
         run.lastSign = Date.now();

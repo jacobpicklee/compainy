@@ -4,7 +4,7 @@
 import type { HTMLBundle, Server, ServerWebSocket } from "bun";
 import { z } from "zod";
 import { SOCKET_PROTOCOL } from "../shared/auth.ts";
-import { type ActionRequest, type ActRequest, type AnswerRequest, BASEMENT, type BasementSettings, type GuardRequest, type ModeRequest } from "../shared/basement.ts";
+import { type ActionRequest, type ActRequest, type AnswerRequest, BASEMENT, type BasementSettings, type GuardRequest, type ModeRequest, type SayRequest } from "../shared/basement.ts";
 import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatus, OPTIONAL_ROLES, type ServerMessage } from "../shared/types.ts";
 import type { Basement } from "./basement/index.ts";
 import { RANGE_IDS, SERIES } from "./basement/observe/history.ts";
@@ -60,6 +60,8 @@ const schemas = {
   settings: z
     .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable(), christmas: z.enum(["auto", "on", "off"]) })
     .partial(),
+  // How long a message may be is the tech's to say.
+  say: z.object({ text: z.string().max(100_000) }) satisfies z.ZodType<SayRequest>,
   rescan: z.object({ parts: z.array(z.enum(["drawers", "reclaimable", "volumes", "cage", "startup", "locks", "ports", "guarded", "suggested"])).min(1).max(9) }),
   guard: z.union([
     z.object({ confirm: z.string().min(1).max(5000) }),
@@ -291,6 +293,9 @@ export function startServer({ engine, basement, port, key, website, addresses, d
         return downstairs().acting.logbook.read({ ...(before !== undefined && { before }), ...(q && { q }) });
       }),
     },
+    "/api/basement/messages": { POST: route(async (request) => downstairs().tech.say((await read(request, schemas.say)).text, "basement")) },
+    "/api/basement/conversation/new": { POST: route(() => done(downstairs().tech.newConversation("basement"))) },
+    "/api/basement/stop": { POST: route(() => done(downstairs().tech.stop())) },
     "/api/basement/mode": { POST: route(async (request) => done(downstairs().acting.setMode(await read(request, schemas.mode), "basement"))) },
     "/api/basement/actions": { POST: route(async (request) => downstairs().acting.act(await read(request, schemas.act), { loopback: loopback(request) })) },
     "/api/basement/orders/:id": {

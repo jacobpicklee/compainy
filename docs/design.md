@@ -37,7 +37,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
 | Leftovers | `src/server/leftovers.ts` | Finds old build leftovers, and which of them are safe to throw away |
 | Cleaning | `src/server/engine/janitor.ts` | When the Janitor throws them away, and what the owner hears |
-| Turns without a card | `src/server/engine/aside.ts`, `chat.ts`, `designer.ts` | Talking with the PM, and the designer |
+| Turns without a card | `src/server/engine/aside.ts`, `chat.ts`, `designer.ts`, `apart.ts` | Talking with the PM, the designer, and the basement's tech, who has no company either |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
@@ -450,10 +450,25 @@ there, and aren't here.
   A source that changed is stored as a new version, says so with `basement.changed`, and waits
   while the Mac is short of memory or hot. What can't be read says why. Other users' processes
   can't be measured without admin rights, so they're one row together.
-- **The tech** (Ozzie) is an agent like the designer: no team, no card, no files and no
-  commands, only the basement's tools (`access: "none"`). He runs when the owner talks to him, or
-  to hear how a work order went. Pausing the basement stops him too. One conversation goes on
-  between the room and Discord, and the owner can start it over.
+- **The tech** (Ozzie, `tech/`) is an agent like the designer: no team, no card, no files and no
+  commands, only the basement's tools (`access: "none"`, which also needs no sandbox). His turns run
+  on the engine's plan and limits, beside the cards, and count towards today's usage under the
+  basement's id. He has a daily budget and a model of his own. One turn goes on at a time, for at most
+  10 minutes.
+- **One conversation** goes on between the room and Discord, in one session, until the owner starts
+  it over. What the owner says is stored until it's answered, so a restart or a plan limit loses
+  nothing, and several messages get one answer, where the last was written. While a limit holds him
+  back he says so once. An error is tried once more; the next try is told what
+  the first already did.
+- **He hears how his work orders went.** One that ran starts a turn of its own, in which he checks
+  the result, and his answer goes where the owner said yes. A no, or no answer, he hears with the
+  next message. Hanging up on him, or pausing the basement, ends his turn at once and lets go
+  of what it was about: what runs is finished, and what a rule or autopilot allowed in that turn and
+  hasn't begun doesn't run.
+- **What tools tell him is data.** Text from the Mac is only ever under `untrusted`, and the tags with
+  which the server speaks to him (`owner_message`, `basement_event`) are escaped in everything
+  else (`tech/result.ts`). Even if he believed such a text, the policy still
+  decides what comes of it.
 - **Policy is code.** Every action has a tier, and the policy decides before anything runs, in
   this order: forbidden (T3) is refused, protected is refused, then the mode and the rules say
   whether it runs or waits for the owner. The tech can propose, never decide. The policy

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "b
 import { BASEMENT, type BasementSnapshot, type Said, type WorkOrder } from "../../shared/basement.ts";
 import { sample } from "../../web/dev/basement-sample.ts";
 import { Desk, FLUSH, quit, trash } from "../basement/act/testing.ts";
-import { TechStub } from "../basement/tech-stub.ts";
 import { until, World } from "../engine/testing.ts";
 import type { Button } from "./api.ts";
 import type { Addresses, Downstairs } from "./basement.ts";
@@ -39,10 +38,17 @@ beforeEach(async () => {
   desk.acting.setMode({ mode: "assist" }, "basement");
   [heard, stopped] = [[], 0];
   addresses = { shared: "https://mac.example.ts.net", local: "http://127.0.0.1:4600" };
-  const tech = new TechStub(world.store);
-  const { say } = tech;
-  tech.say = (text, via) => (heard.push([text, via]), say.call(tech, text, via));
-  tech.stop = () => void stopped++;
+  // Only what he hears. That he answers is in basement/tech/tech.test.ts.
+  const tech: Downstairs["tech"] = {
+    say(text, via) {
+      heard.push([text, via]);
+      const said: Said = { id: crypto.randomUUID(), at: Date.now(), from: "you", text, via };
+      world.store.emit(BASEMENT, { type: "basement.said", said });
+      return said;
+    },
+    newConversation: () => world.store.emit(BASEMENT, { type: "basement.newConversation" }),
+    stop: () => void stopped++,
+  };
   const snapshot = () => ({ ...sample(desk.mac.state.now, []), ...desk.acting.shown(), seq: 0 }) as BasementSnapshot;
   basement = { acting: desk.acting, tech, snapshot };
   discord = new Pretend();

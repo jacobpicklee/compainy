@@ -315,7 +315,7 @@ export const DESIGNER = "designer";
 export interface Turn {
   id: string;
   companyId: string;
-  /** An agent id, or DESIGNER. */
+  /** An agent id, DESIGNER, or the basement's TECH. */
   agentId: string;
   cardId: string | null;
   taskId: string | null;

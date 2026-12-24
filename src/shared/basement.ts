@@ -7,6 +7,9 @@
 
 /** The basement's id in the event log and on the WebSocket. Company ids are UUIDs, so never this word. */
 export const BASEMENT = "basement";
+/** Who a turn of the basement's tech belongs to. He is on no team, so there is no such agent. */
+export const TECH = "tech";
+/** What he is called. */
 export const TECH_NAME = "Ozzie";
 
 export type Pressure = "normal" | "warn" | "critical";

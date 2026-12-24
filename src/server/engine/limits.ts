@@ -7,7 +7,7 @@ import type { JobKind } from "../store.ts";
 
 const MINUTE = 60_000;
 
-export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; maxUsd: number }> = {
+export const JOB_LIMITS: Record<JobKind, { access: Exclude<Access, "none">; maxTurns: number; maxUsd: number }> = {
   "pm.review": { access: "read", maxTurns: 150, maxUsd: 5 },
   "uiux.mockup": { access: "code", maxTurns: 500, maxUsd: 20 },
   "dev.work": { access: "code", maxTurns: 500, maxUsd: 25 },

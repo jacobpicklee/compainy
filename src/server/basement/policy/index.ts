@@ -15,6 +15,6 @@ export { checkAnswer, type Answer, type AnswerCheck, type ItemToAnswer, type Ord
 export { acceptRule, checkRule, exactRule, makeRule, ruleView, switchRule, type RuleContext, type RuleDraft } from "./rules.ts";
 export { describe, describeOrder, undoRequest, undoWindow, type ActionWords } from "./words.ts";
 export { SENSITIVE } from "./forbidden.ts";
-export { clean, RESERVED_TAGS, say, type Reason } from "./reasons.ts";
+export { clean, RESERVED_TAGS, say, tame, type Reason } from "./reasons.ts";
 export { DISCORD_RULE_TTL, MAX_DAY_BYTES, MAX_ITEMS, ORDER_TTL, OVERRIDE_TTL, RULE_TTL, START_GRACE } from "./limits.ts";
 export type * from "./types.ts";

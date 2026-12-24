@@ -162,6 +162,14 @@ try {
   });
   report.check("office tools answer, and show their errors", office.out[0] === "nothing changed" && office.out[1] === "stored 2", office.out);
   report.check("read access writes and runs nothing", !existsSync(join(cwd, "a.ts")) && office.out[3]!.includes("No such tool"), office.out);
+  // Somebody who only has the tools they are given, like the basement's tech.
+  const bare = await turn([use("Read", { file_path: place.secretFile }), bash("echo no > b.txt"), use("Glob", { pattern: "*" }), use("mcp__office__look", {})], {
+    access: "none",
+    tools: [{ name: "look", description: "Look", input: {}, handler: async () => "seen" }],
+  });
+  const offered = (bare.requests[0].tools as { name: string }[]).map(({ name }) => name);
+  report.check("without access there are only the given tools", offered.join() === "mcp__office__look" && bare.out[3] === "seen", [offered, bare.out]);
+  report.check("without access nothing is read or run", !JSON.stringify(bare.requests).includes(SECRET) && !existsSync(join(cwd, "b.txt")) && bare.out.slice(0, 3).every((text) => text.includes("No such tool")), bare.out);
   report.check("commands and file mentions in a prompt are plain text", JSON.stringify(office.requests[0].messages).includes("/compact @") && !JSON.stringify(office.requests).includes(SECRET));
 
   // ---- Endings --------------------------------------------------------------

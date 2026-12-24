@@ -53,7 +53,7 @@ const PAUSED = `The basement is paused, so ${TECH_NAME} didn't get that. \`/resu
 const PATIENCE = 10 * 60_000;
 
 /** What of the basement Discord needs. */
-export type Downstairs = Pick<Basement, "acting" | "tech" | "snapshot">;
+export type Downstairs = Pick<Basement, "acting" | "snapshot"> & { tech: Pick<Basement["tech"], "say" | "newConversation" | "stop"> };
 /** Where the website is: for all of the owner's devices, if it's shared, and on this Mac. */
 export interface Addresses {
   shared: string | null;
