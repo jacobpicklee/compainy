@@ -3,13 +3,13 @@
 # compAIny
 
 Run small companies of Claude agents from a local website. You put cards on a
-board; a Project Manager, an Architect, two developers and a QA tester turn them
-into code for you to approve. A UI/UX Engineer shows you a mock-up before a new screen is
-built, and builds what people see. A Code Reviewer keeps the code small, and InfoSec looks
-for ways to misuse it. Muse suggests ideas for the project, up to three every morning, and
+board; a Project Manager passes each to a developer, who builds all of it, and a Code Reviewer
+and a QA tester check the result before you approve it. A UI/UX Engineer shows you a mock-up before a
+new screen is built, and builds what people see. You can also hire InfoSec, who looks for ways to misuse the work. Muse suggests ideas for the project, up to three every morning, and
 talks about them with you. The Janitor throws away old build leftovers. The Coach reads every Monday
 why work was sent back, tells you how the week went, and may suggest one change to the project that
-keeps a mistake from happening again. A company can do without these six.
+keeps a mistake from happening again. A company can do without these
+and the Code Reviewer.
 
 The website is an office building. Every floor is a company, and you watch its people
 at work. Click on things to use them: the board has the cards, your computer the
@@ -57,9 +57,9 @@ again, scan a new code: Safari forgets the key of a site you haven't used for a 
 
 ## Checking work
 
-QA tests every task, but an agent decides how. To be sure, give the company a check command, such as
-`scripts/check.sh`: click the computer on your desk, then "Company". It runs once all tasks of a card are
-finished, and the card reaches you only if it exits with 0. If it fails, the team gets the end of
+The Code Reviewer reads every card and QA uses the result, but agents decide how. To be sure, give the company a check command, such as
+`scripts/check.sh`: click the computer on your desk, then "Company". It runs whenever
+a card is handed in, and the card reaches you only if it exits with 0. If it fails, the developer gets the end of
 its output and fixes it. It runs in the sandbox and uses nothing of your plan.
 
 ## Putting work live
@@ -92,7 +92,7 @@ say to you has a channel of their own:
 - `muse`: Muse. Talk about ideas, and make one a card or pass on it with a button.
 - `design`: the mock-ups and questions of the UI/UX Engineer.
 - `coach`: what the Coach says and suggests every week, with the same buttons as Muse's ideas.
-- `architect`, `qa`, `security` and so on appear when that person first has a question for you.
+- `developer` appears when they first have a question for you.
 
 A question is asked in a thread about its card, and you answer it there. To talk about anything
 else, write to the Project Manager or Muse. The others don't chat, and will tell you so.

@@ -1,9 +1,9 @@
 # compAIny design
 
 A local website for running small companies of Claude agents. The owner puts
-cards on a company's board; a Project Manager, an Architect, two developers and
-a QA tester turn them into merged code. If the company has them, a UI/UX Engineer takes care
-of what people see, a Code Reviewer and InfoSec check the work, Muse suggests what to do next,
+cards on a company's board; a Project Manager passes each to one developer, who builds all of it, and
+a Code Reviewer and a QA tester check the result side by side. If the company has them, a UI/UX Engineer
+takes care of what people see, InfoSec checks too, Muse suggests what to do next,
 the Janitor throws away old build leftovers, and the Coach suggests how to keep mistakes from
 repeating. The website is a pixel-art office building where you see them at work.
 
@@ -31,7 +31,8 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Git | `src/server/git.ts` | Branches, worktrees, commits, merges |
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
 | Dependencies | `src/server/engine/dependencies.ts` | Finds known vulnerabilities that a card's lockfiles add |
-| Checking | `src/server/engine/check.ts` | Runs a company's check command once every task of a card is merged |
+| Checking | `src/server/engine/check.ts` | What happens between a hand-in and a round of checking: the merge with the default branch, and the company's check command |
+| Report | `src/server/engine/report.ts` | Puts what was found in words, and together for the owner |
 | Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
 | Leftovers | `src/server/leftovers.ts` | Finds old build leftovers, and which of them are safe to throw away |
@@ -54,21 +55,20 @@ vulnerabilities in `vulnerabilities/`.
 
 | Role | Model, effort | Access | Tools for changing the company |
 |---|---|---|---|
-| Project Manager | Sonnet 5.5, medium | docs | `submit_requirements`, `submit_report`, `ask_owner`, `reply` |
-| Architect | Opus 5.5, high | read | `submit_design`, `revise_task`, `settle_review`, `sign_off`, `ask_pm`, `ask_owner`, `reply` |
-| Senior Developer | Opus 5.5, high | code | `submit_work`, `ask_architect` |
-| Junior Developer | Sonnet 5.5, low | code | `submit_work`, `ask_architect` |
-| UI/UX Engineer (optional) | Opus 5.5, medium | code | `submit_mockup`, `finish_mockup`, `submit_work`, `ask_architect`, `ask_owner` |
-| Code Reviewer (optional) | Opus 5.5, medium | read | `submit_review` |
-| QA | Sonnet 5.5, medium | test | `submit_reproduction`, `submit_qa`, `ask_owner` |
-| InfoSec (optional) | Opus 5.5, high | test | `submit_security`, `ask_owner` |
+| Project Manager | Sonnet 5.5, medium | read | `pass_on`, `ask_owner`, `reply` |
+| Developer (`senior_dev`) | Opus 5.6, high | code | `submit_work`, `ask_owner`, `reply` |
+| UI/UX Engineer (optional) | Opus 5.6, medium | code | `submit_mockup`, `finish_mockup`, `submit_work`, `ask_owner`, `reply` |
+| Code Reviewer (optional) | Opus 5.6, high | test | `submit_review` |
+| QA | Opus 5.6, high | test | `submit_review` |
+| InfoSec (optional) | Opus 5.6, high | test | `submit_review` |
 | Muse (optional) | Opus 5.5, medium | read | `suggest_ideas`, `make_card`, `pass_on_idea`, `reply` |
 | Janitor (optional) | none | none | none: they are ordinary code |
 | Coach (optional) | Opus 5.5, medium | read | `submit_coaching` |
 
-New companies get one of each, with a name and a small personality. Model and
+New companies get one of each except InfoSec, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
-that job.
+that job. An Architect and a Junior Developer used to work here too. Nobody can hire them any more, and
+those there were are `away`, because old cards name them.
 
 **How they work.** Every role that has turns gets rules of its own in its system prompt (`CRAFT` in
 `engine/prompts.ts`), and each job adds what only that job needs. They are based on
@@ -80,7 +80,7 @@ Companies from before these roles existed start without them. Whoever is let go 
 `away`, because old cards name them, and it's the same person who comes back. They get no jobs and
 no prompt names them as a colleague. A job they haven't finished is stopped, and the card goes on
 as if that step didn't exist, so this is also the way past a check that keeps failing. The UI/UX Engineer can't go while
-they have unfinished tasks.
+they are building a card.
 
 **The designer** isn't on the team. It makes the theme of the company's office (Opus 5.5,
 medium, read access, only the tool `submit_theme`): colours, the view, pets and a few pixel
@@ -106,8 +106,8 @@ mistake can't happen again (`engine/coach.ts`). Like Muse, they have no part in 
   if nothing was checked or handed to the owner since the last time, or if the last suggestion is
   still open.
 - **What they read** is put together from what is stored anyway, for the cards worked on in the last 60
-  days: reviews that sent work back, all of QA's reports, what the Architect decided, InfoSec's
-  blocking findings and what the owner wanted changed, with a table that counts them. It's at most
+  days: what the Code Reviewer, QA and InfoSec found or couldn't check, and what the owner wanted changed, with
+  a table that counts them. It's at most
   about 120,000 characters, and the oldest are left out first.
 - **A suggestion is an idea** like Muse's, with `by: "coach"`. It hangs on the same board and is decided
   in the same way. Neither of the two sees the other's. The PM sees which are open from both.
@@ -135,70 +135,52 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 | Column | Job | Ends when |
 |---|---|---|
 | Inbox | none | The PM is free; cards start in order |
-| PM Review | `pm.review` | PM calls `submit_requirements`, or asks the owner |
+| PM Review | `pm.review` | The PM calls `pass_on`, or asks the owner |
 | Design | `uiux.mockup` | The owner agrees to a mock-up. Only if the PM asked for one |
-| Design | `qa.reproduce` | QA has tried to make the bug happen. Only if the PM says the card reports one |
-| Design | `architect.design` | Architect calls `submit_design` with a design and 1 to 8 tasks |
-| In Progress | `dev.work`, `dev.fix` | The developer hands the task in |
-| In Progress | `reviewer.review` | The Code Reviewer approves it, or sends it back |
-| QA | `qa.test` | Every task is merged into the card's branch |
-| (QA) | none | The company's check command passes, or the Senior Developer gets a task. Only in companies that have one |
-| (QA) | `architect.sign_off` | Architect checks the combined result: signs off, or adds tasks |
-| (QA) | `infosec.check` | InfoSec finds nothing blocking, or the Senior Developer gets a task |
-| (QA) | `pm.wrap_up` | PM updates the docs on the card's branch and calls `submit_report` |
+| In Progress | `dev.work`, `dev.fix` | The developer hands the card in |
+| QA | none | The default branch is merged in and the company's check command passes, or the developer gets the card back |
+| QA | `reviewer.review`, `qa.test`, `infosec.check` | Everybody has looked, and nobody found anything. Otherwise the developer gets the card back |
 | Approval | none | Owner approves (skipped when `autoMerge` is on), or asks for changes |
 | Deploying | none | The company's deploy command has put it live. Only in companies that have one |
 | Done | none | The card's branch is merged into the default branch, and live if there is a deploy command |
 
-- **A mock-up** is for a new screen or a big change to a layout. The PM decides that in
-  `submit_requirements`, if somebody has the job. `submit_mockup` is a question to the owner
+- **One developer builds the whole card** in one session. The server makes the card's one task, which has
+  the card's id. The task remembers who builds it, their summary and pictures, and what the checkers said.
+- **The PM passes on the owner's words** as they are. They choose who builds it, the Developer or, if it's mostly
+  about what people see, the UI/UX Engineer, and whether there is a mock-up first. They add a note
+  (`card.requirements`) only if they know something that isn't on the card, and ask the owner only when the
+  card can be read in two ways that people would notice.
+- **A mock-up** is for a new screen or a big change to a layout. `submit_mockup` is a question to the owner
   with pictures, so it can wait like any other. With the answer they show another one or call
   `finish_mockup`, which stores what was agreed in `card.mockup`. It's refused without an answer
-  from the owner. Without a browser, they describe it in words with `ask_owner`. The agreed mock-up
-  goes to the Architect, to the UI/UX Engineer, the Code Reviewer and QA for the UI/UX Engineer's tasks,
-  and its text to the PM for the report. Changes the owner asks for later need no new one.
-- **A bug** is made to happen before anybody designs the fix. The PM sets `bug` in
-  `submit_requirements`, and not together with a mock-up. QA calls `submit_reproduction` with the
-  exact steps, or with what they tried, and the card goes on either way. `card.reproduction` goes to the
-  Architect, the developers, QA and the PM. If the bug didn't happen, the Architect may not design a fix
-  on a guess, and the owner's report says so. Files QA leaves behind are discarded. Changes the owner asks for later
-  don't start this again.
-- **The UI/UX Engineer's tasks** are whatever changes what people see or how they use it. The
-  Architect gives them out like any other (`assignee: "uiux"`), and they go through review and QA.
-- **The code review and the security check** are left out when nobody has that job, or when
-  only Markdown files change.
-- **The Code Reviewer** compares the work with what was asked, and sends back what isn't
-  needed: the goal is the least code that is still readable, tested and safe. The developer
-  fixes each point or says why not. When a task was already sent back twice, the next time the
-  Architect decides instead (`architect.settle`): as it is, or with changes of theirs. Then it goes
-  to QA, and isn't reviewed again unless `revise_task` starts over.
-- **The check** is the company's `checkCommand`, say `scripts/check.sh`. QA is asked to run the tests, but
-  only this makes sure of it, so it's the server that runs it (`engine/check.ts`), whenever every task is
-  merged: also after InfoSec's findings or a conflict. It runs in the card's folder and in the
-  sandbox, because it's code that the owner hasn't approved, for at most 30 minutes. If it fails, the Senior
-  Developer gets a task with the end of its output. After two such tasks in a row, or if it can't run at all, the
+  from the owner. Without a browser, they describe it in words with `ask_owner`. Whoever builds
+  and checks the card gets it. Changes the owner asks for later need no new one.
+- **After every hand-in** the server first merges the default branch into the card (`engine/check.ts`). So everybody checks what would
+  be merged, and a conflict goes to the developer at once.
+- **The check** is the company's `checkCommand`, say `scripts/check.sh`. It runs in the card's folder and in the
+  sandbox, because it's code that the owner hasn't approved, for at most 30 minutes. If it fails, the
+  developer gets the end of its output. After two such fixes in a row, or if it can't run at all, the
   card needs the owner (`failed`), and trying again starts over. The output is then in `checks/` in the data folder. It takes a place among the
-  `maxConcurrentTurns` but uses nothing of the plan, so only pausing the company or a missing folder (see Jobs) holds it back. It sees
-  the card's branch, not what came into the default branch since. The command and the tests are the
-  card's own, so the Code Reviewer and the owner are who notice when a card weakens them.
-- **InfoSec** looks at the whole card for ways to misuse it. Only what they can show an attack
-  for is blocking. The server makes one task for the Senior Developer out of it, and the card
-  goes through everything again. After two such rounds InfoSec has to ask the owner.
-  `card.security` is their verdict on the work as it is now, so new tasks clear it, and the PM's
-  report says so when nobody checked.
+  `maxConcurrentTurns` but uses nothing of the plan, so only pausing the company or a missing folder (see Jobs) holds it back.
+  The command and the tests are the card's own, so the Code Reviewer and the owner are who notice when a card weakens them.
+- **A round of checking** is one job for everybody who checks: the Code Reviewer reads, QA uses the result, and InfoSec looks for ways
+  to misuse it. They work side by side, don't see what the others find, and each hand in a verdict with `submit_review`:
+  what they found (what, where, how they know, what instead), what they looked at, and what they couldn't check. If nobody found anything, the
+  card goes to the owner. Otherwise the developer gets everything at once, and fixes it or says why not. In the
+  next round only those who found something look again, with what all found before and the developer's
+  answer. If only Markdown changed, only the Code Reviewer looks.
+- **After three rounds** the card goes to the owner with what is still open, and `autoMerge` leaves it alone.
+- **The report** is put together by ordinary code: the developer's summary, who checked, what is still open and
+  what nobody could check. So it can't leave out what somebody found.
+- **Changes the owner asks for** are one `dev.fix` with their words, in the same session. Then everybody looks at the whole card again.
+- **A conflict at approval** goes to the developer too. Then the check runs, and only the Code Reviewer looks at
+  whether the merge kept both sides, from what was done to merge the two. The owner has to approve it again.
+- **Cards from before** there was one developer per card have several tasks, a design and reports by the PM, QA and InfoSec.
+  They stay readable. Those in the middle of the old steps went back to the inbox once.
 - **When a card changes a lockfile,** the server runs `osv-scanner` first and tells InfoSec which
   known vulnerabilities the card adds. It compares copies of the lockfiles with public databases
   that it downloads whole, so nothing about the project leaves the Mac. If it can't, InfoSec is
   told that the dependencies weren't scanned, and why.
-- **Requests for changes** by the owner start a new `architect.design` job with
-  the owner's words. Existing merged tasks stay; new tasks are added.
-- **A finished task** also sends the Architect a `report` message. This is only a
-  record and starts no turn.
-- **QA failure** starts `dev.fix` with QA's report. When a task has failed
-  `maxQaFailures` times, the next job is `architect.escalation`: the Architect
-  rewrites the task with `revise_task` (optionally for the other developer),
-  which resets the count, or asks the owner. A second escalation of the same task
-  goes straight to the owner.
 
 ## Deploying
 
@@ -223,18 +205,14 @@ this Mac. So the server does it, with the company's `deployCommand`, say `script
   stopped. Putting the old version back after a failure is the command's own job, because only
   the project knows how.
 
-Without a deploy command, the PM's report says that approving doesn't put the work live.
-
 ## Talking
 
-- **Asking ends the turn.** `ask_owner`, `ask_pm` and `ask_architect` store a
-  question and tell the agent to stop. When the answer arrives, the engine resumes
+- **Asking ends the turn.** `ask_owner` stores a
+  question and tells the agent to stop. When the answer arrives, the engine resumes
   the same session with it. Nothing waits in memory, so a question can stay open
   for days and through restarts.
-- **Being asked is a job.** The colleague gets an `answer` job, and calls `reply`.
-  The Architect may ask the owner first.
-- **The owner can write to the Architect** on any card at any time. That is also an
-  `answer` job.
+- **The owner can write to a card's developer** at any time. That is an `answer` job, and they call `reply`. It
+  waits while they work on something, because an agent does one thing at a time.
 - **The owner can talk with the PM** (and with Muse, see below) about a card or about anything (`engine/chat.ts`), and
   the PM can act on it: add a card, pass on an answer, send a finished card back, retry or cancel.
   Approving stays with the owner. This isn't a job. It runs beside the PM's work, takes no
@@ -247,14 +225,12 @@ Without a deploy command, the PM's report says that approving doesn't put the wo
   owner says so, and leaves the work itself to the PM. The PM knows only which ideas are open.
   Messages that Muse hasn't answered when they are let go get an answer from the server.
 - A question to the owner sets the card's `needsYou`. It clears when answered.
-- At most 5 questions per task between a developer and the Architect. After that
-  the tool tells the developer to decide, or the Architect to ask the owner.
 - Every message takes a `bubble`: one short in-character line for the office.
 
 ## Pictures
 
-Agents show the owner pictures: mock-ups, and the finished work of a task (`pictures` in
-`submit_work`, which replaces those of the hand-in before).
+Agents show the owner pictures: mock-ups, and the finished work (`pictures` in
+`submit_work`, which replace those of the hand-in before).
 
 - **Agents make PNGs with commands** in the folder `compainy-pictures` at the top of their working
   folder, and name them in the tool call. The server copies them to `pictures/<id>.png` in the data
@@ -276,7 +252,6 @@ cancelled jobs. A job starts when:
 - its agent isn't busy; an agent does one thing at a time,
 - fewer than `maxConcurrentTurns` (2) turns are running,
 - no usage pause is active,
-- for `dev.work`, every task it depends on is merged,
 - the folders that the owner opened (`readPaths`, `writePaths`) are there.
 
 Answers go first, then the oldest job.
@@ -303,9 +278,8 @@ A failed job sets `needsYou` (`failed`) with a plain explanation, and the owner
 can retry. **After a restart**, running jobs go back in the queue and resume their
 session if they have one.
 
-**Sessions.** The PM, the Architect and InfoSec keep one session per card. The
-developers, the Code Reviewer and QA keep one per task, and QA one more for reproducing a bug. The UI/UX Engineer has one for the
-mock-up and one per task. Agents share knowledge through
+**Sessions.** Everybody has one session per card, except that whoever checks gets a new one each
+round, so they look with fresh eyes. The UI/UX Engineer's is the same for the mock-up and the work. Agents share knowledge through
 stored documents and the repo, never through each other's transcripts.
 
 **The designer's turn** isn't a job, because it has no card (`engine/designer.ts`). Its
@@ -357,7 +331,7 @@ companies go on working.
 - **Everybody has a channel of their own,** and posts nowhere else, through a webhook with their name
   and face (`face.ts` draws it from the office's art). The PM has `pm`, and whoever is hired as Muse,
   the UI/UX Engineer or the Coach has `muse`, `design` or `coach`. Anybody else gets one with their
-  first question, such as `architect`, `qa` or `security`. Channels stay when somebody goes.
+  first question, such as `developer`. Channels stay when somebody goes.
 - **A card has at most one thread in each channel.** A question is in the asker's. Approval, failures
   and what became of the card are in the PM's. Only the latest need has buttons, in whichever
   thread. When the card is done, the other threads are put away without a word.
@@ -371,7 +345,7 @@ companies go on working.
 - **The whole team used to post in `pm`.** Questions and suggestions from then can still be answered
   there. Those threads are the PM's now.
 - **Pictures** are attached to the post they belong to, at most 10 in one: a mock-up, which has a
-  button that answers "Looks good.", and the finished work of all tasks when a card waits for
+  button that answers "Looks good.", and the finished work when a card waits for
   approval. If they can't be read or sent, the text goes out without them.
 - **Nothing is missed or said twice.** The bot reads the event log from where it was, so news
   waits until Discord can be reached. After every reconnect it asks for messages that came in
@@ -382,20 +356,14 @@ companies go on working.
 ## Git
 
 - The company owns one repo. The server does every git write; agents do none.
-- Card branch: `compainy/card-<n>`, from the default branch. Task branch:
-  `compainy/card-<n>-task-<m>`, from the card branch when the task starts. Each has
-  its own worktree outside the repo.
+- Each card has a branch, `compainy/card-<n>`, from the default branch, and a worktree of it outside the repo
+  that its developer works in.
 - `submit_work` makes the server commit the worktree. It refuses, with a reason the
   agent can act on, if nothing changed or if the change includes dependency folders,
   likely secrets, or files over 5 MB.
-- QA tests in the task's worktree. Anything QA changed in tracked or new files is
-  thrown away afterwards.
-- InfoSec, and the UI/UX Engineer for a mock-up, work in the card's worktree, where the PM's docs
-  are committed from later. So it is put back to the last commit before their job and after it, also
-  when the job was cut short or skipped.
-- On a pass, the server merges the task branch into the card branch. A conflict goes
-  back to the developer as a fix: the server merges the card branch into the task
-  branch, leaves the conflict markers, and the developer resolves them.
+- Whoever checks gets a detached worktree of their own, `card-<n>-<role>`, which is thrown away afterwards with everything
+  they left in it. Nothing of a mock-up or a check command stays in the card's worktree either: it is put back to the last commit.
+- On a conflict the server leaves the conflict markers in the card's worktree, and the developer resolves them.
 - Approval merges the card branch into the default branch. While a deploy runs, it's refused. If the owner has that
   branch checked out with uncommitted changes, the merge is refused and nothing is
   touched. If another branch is checked out, the owner's checkout isn't touched.
@@ -403,7 +371,7 @@ companies go on working.
   owner picks another. Uncommitted work in the owner's checkout is never part of a card.
 - `copyPaths` (say `target`) are cloned from the owner's checkout into each new worktree
   with APFS copy-on-write (`cp -c -R`), so a large build cache costs little disk and a
-  build starts warm. A task's worktree clones them from the card's worktree if it has
+  build starts warm. A checker's worktree clones them from the card's if it has
   them. Failing to copy is a warning, not a failure. Worktrees are removed as soon as
   they aren't needed, because these folders grow.
 - Nothing is ever pushed, force-updated or rewritten. Worktrees and branches that
