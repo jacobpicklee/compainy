@@ -85,11 +85,13 @@ export class Hands {
     this.sudo = new Sudo({ run: parts.sudo, store: options.locks, allowed: (command) => isAdminCommand(command, paths), now: parts.mac.now });
   }
 
-  /** What could be freed: `storage.scan()` looks, `storage.reclaimable()` tells. */
-  get storage(): Storage {
-    if (!this.parts.storage) throw new Error("There is no storage here.");
-    return this.parts.storage;
+  /** What could be freed: `storage.scan()` looks, `storage.reclaimable()` tells. Null in tests that need none. */
+  get storage(): Storage | null {
+    return this.parts.storage ?? null;
   }
+
+  /** The apps that run, and what the owner does: see `MacHelper`. */
+  apps = () => this.parts.mac.helper.apps();
 
   /** Looks at what a request would do, and changes nothing. */
   async prepare({ action, params }: ActionRequest): Promise<Prepared> {

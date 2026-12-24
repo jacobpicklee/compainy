@@ -267,6 +267,10 @@ export interface OrderItem {
   admin: boolean;
   /** The result, once it ran. */
   result: string | null;
+  /** Its own state: on Discord some of an order can be approved while the rest goes on waiting. */
+  state?: OrderState;
+  /** "Always allow" can be offered for it. */
+  canAlways?: boolean;
 }
 
 /** A work order: something that waits for the owner's yes (an approval). */

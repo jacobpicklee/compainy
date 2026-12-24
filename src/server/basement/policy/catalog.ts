@@ -162,7 +162,7 @@ const CATALOG: { [A in Action]: Entry<ActionParams[A]> } = {
     // No items and an empty list mean the same: the whole category.
     complete: ({ categoryIds, itemIds }) => (itemIds?.length ? { categoryIds, itemIds } : { categoryIds }),
     problem: storageProblem,
-    tier: ({ categoryIds }, _, env) => (categoryIds.every((id) => categoryOf(env, id)?.tier === "T1") ? "T1" : "T2"),
+    tier: ({ categoryIds }, found, env) => (!found.careful && categoryIds.every((id) => categoryOf(env, id)?.tier === "T1") ? "T1" : "T2"),
     removes: true,
     paths: "home",
     rules: ({ categoryIds }) => (categoryIds.includes(LEFTOVERS) ? "ask" : "auto"),

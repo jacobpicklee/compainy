@@ -69,6 +69,8 @@ export interface Found {
   rootOwned?: boolean;
   /** The program is part of macOS. */
   partOfMacos?: boolean;
+  /** Something among it is less safe than its kind of storage usually is. Only ever makes it stricter. */
+  careful?: boolean;
   /** Checked: no installed app belongs to this helper or these leftovers. */
   orphan?: boolean;
 }

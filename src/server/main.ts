@@ -5,6 +5,7 @@ import type { HTMLBundle } from "bun";
 import { keyLink, localAddress } from "../shared/auth.ts";
 import { Basement } from "./basement/index.ts";
 import { servedPorts } from "./basement/observe/served.ts";
+import { openHands } from "./basement/ops/index.ts";
 import { startDiscord } from "./discord/index.ts";
 import { Engine } from "./engine/index.ts";
 import { messageOf } from "./errors.ts";
@@ -35,7 +36,7 @@ async function loadWebsite(): Promise<HTMLBundle | undefined> {
 /** The agents can work without it, so whatever is wrong with it doesn't stop the server. */
 function openBasement(store: Store, home: string): Basement | undefined {
   try {
-    return new Basement({ store, home, served: servedPorts });
+    return new Basement({ store, home, served: servedPorts, hands: (asks) => openHands({ data: home, dryRun: Boolean(process.env.COMPAINY_FAKE), ...asks }) });
   } catch (error) {
     console.error("The basement couldn't open:", error);
   }

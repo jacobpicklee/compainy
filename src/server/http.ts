@@ -4,7 +4,7 @@
 import type { HTMLBundle, Server, ServerWebSocket } from "bun";
 import { z } from "zod";
 import { SOCKET_PROTOCOL } from "../shared/auth.ts";
-import { BASEMENT, type GuardRequest } from "../shared/basement.ts";
+import { type ActionRequest, type ActRequest, type AnswerRequest, BASEMENT, type BasementSettings, type GuardRequest, type ModeRequest } from "../shared/basement.ts";
 import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatus, OPTIONAL_ROLES, type ServerMessage } from "../shared/types.ts";
 import type { Basement } from "./basement/index.ts";
 import { RANGE_IDS, SERIES } from "./basement/observe/history.ts";
@@ -40,6 +40,9 @@ const companySettings = z
   })
   .partial();
 
+const modelName = z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "That isn't a model name.");
+const itemIds = z.array(z.string().min(1).max(100)).min(1).max(25);
+
 const schemas = {
   createCompany: z.object({ name, repoPath: z.string().trim().min(1).max(4000), createRepo: z.boolean().optional(), defaultBranch: branch.optional() }),
   updateCompany: z.object({ name: name.optional(), defaultBranch: branch.optional(), paused: z.boolean().optional(), settings: companySettings.optional(), theme: z.unknown().transform((theme) => (theme === null ? null : parseTheme(theme))).optional() }),
@@ -47,7 +50,7 @@ const schemas = {
   staff: z.object({ role: z.enum(OPTIONAL_ROLES), hired: z.boolean() }),
   updateAgent: z.object({
     name: name.optional(),
-    model: z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "That isn't a model name.").optional(),
+    model: modelName.optional(),
     effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
   }),
   createCard: z.object({ title: z.string().trim().min(1).max(300), body: z.string().max(100_000) }),
@@ -62,7 +65,32 @@ const schemas = {
     z.object({ confirm: z.string().min(1).max(5000) }),
     z.object({ add: z.object({ name, path: z.string().trim().min(1).max(4000).optional(), bundleId: name.optional(), label: z.string().trim().min(1).max(250).optional() }) }),
   ]) satisfies z.ZodType<GuardRequest>,
+  // Which actions there are, and what each takes, is the policy's to say.
+  act: z.object({
+    items: z.array(z.object({ action: z.string().max(100), params: z.record(z.string(), z.unknown()) })).min(1).max(25) as unknown as z.ZodType<ActionRequest[]>,
+    override: z.boolean().optional(),
+  }) satisfies z.ZodType<ActRequest>,
+  answer: z.object({ answer: z.enum(["approve", "deny"]), items: itemIds.optional(), always: z.boolean().optional(), rev: z.number().int().min(1) }) satisfies z.ZodType<AnswerRequest>,
+  mode: z.object({ mode: z.enum(["observe", "assist", "autopilot"]).optional(), paused: z.boolean().optional() }) satisfies z.ZodType<ModeRequest>,
+  rule: z.object({ on: z.boolean().optional(), accept: z.literal(true).optional() }),
+  note: z.object({ text: z.string().max(10_000) }),
+  changeNote: z.object({ text: z.string().max(10_000).optional(), reviewed: z.literal(true).optional() }),
+  basementSettings: z
+    .strictObject({
+      quietHours: z.union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/, "Write quiet hours like 23:00-08:00.")]),
+      maxNoticesPerHour: z.number().int().min(0).max(100),
+      localOnlyLoopback: z.boolean(),
+      idleQuitHours: z.number().min(1).max(720),
+      model: modelName,
+      effort: z.enum(["low", "medium", "high", "xhigh", "max"]),
+      dailyBudgetUsd: z.number().min(0).max(100_000),
+    })
+    .partial() satisfies z.ZodType<Partial<BasementSettings>>,
 };
+/** With the admin password, everything but the password itself is in the headers. */
+const passwordHeaders = z.object({ rev: z.coerce.number().int().min(1), items: itemIds.optional() });
+const auditQuery = z.object({ before: z.coerce.number().int().min(0).optional(), q: z.string().max(200).optional() });
+const MAX_PASSWORD = 1024;
 const historyQuery = z.object({ series: z.enum(SERIES), range: z.enum(RANGE_IDS) });
 
 const clientMessage = z.object({
@@ -138,6 +166,26 @@ export function startServer({ engine, basement, port, key, website, addresses, d
   const downstairs = (): Basement => {
     if (!basement) throw new Refusal("The basement is closed. The server's log says why.", 503);
     return basement;
+  };
+
+  /** The browser is on this Mac, and not on another device over Tailscale. */
+  const loopback = (request: Request) => /^(127\.0\.0\.1|localhost):\d+$/.test(request.headers.get("host") ?? "");
+
+  /** The admin password is the raw body. It's passed on as bytes, overwritten here too, and is in nothing that is thrown. */
+  const withPassword = async (request: Bun.BunRequest<"/api/basement/orders/:id/sudo">) => {
+    const { acting } = downstairs();
+    const { headers } = request;
+    // Any program with the key could send the rest. A browser always says which page asks, and `refusal` compared it.
+    if (headers.get("origin") === null) throw new Refusal("The admin password is only taken from the basement's own page.", 403);
+    if (headers.get("content-type") !== "application/octet-stream") throw new Refusal("The admin password is sent as plain bytes.", 415);
+    const answer = check({ rev: headers.get("x-card-rev"), items: headers.get("x-items")?.split(",") }, passwordHeaders);
+    if (!(Number(headers.get("content-length")) <= MAX_PASSWORD)) throw new Refusal("That's too long for a password.", 413);
+    const password = new Uint8Array(await request.arrayBuffer());
+    try {
+      return await acting.answerWithPassword(request.params.id, password, answer, { via: "basement", loopback: loopback(request) });
+    } finally {
+      password.fill(0);
+    }
   };
 
   // ---- The API. See shared/types.ts, and shared/basement.ts.
@@ -237,6 +285,33 @@ export function startServer({ engine, basement, port, key, website, addresses, d
         return {};
       }),
     },
+    "/api/basement/audit": {
+      GET: route((request) => {
+        const { before, q } = check(Object.fromEntries(new URL(request.url).searchParams), auditQuery);
+        return downstairs().acting.logbook.read({ ...(before !== undefined && { before }), ...(q && { q }) });
+      }),
+    },
+    "/api/basement/mode": { POST: route(async (request) => done(downstairs().acting.setMode(await read(request, schemas.mode), "basement"))) },
+    "/api/basement/actions": { POST: route(async (request) => downstairs().acting.act(await read(request, schemas.act), { loopback: loopback(request) })) },
+    "/api/basement/orders/:id": {
+      POST: route<"/api/basement/orders/:id">(async (request) =>
+        downstairs().acting.answer(request.params.id, await read(request, schemas.answer), { via: "basement", loopback: loopback(request) }),
+      ),
+    },
+    "/api/basement/orders/:id/sudo": { POST: route<"/api/basement/orders/:id/sudo">(withPassword) },
+    "/api/basement/undo/:auditId": {
+      POST: route<"/api/basement/undo/:auditId">((request) => downstairs().acting.undo(request.params.auditId, { loopback: loopback(request) })),
+    },
+    "/api/basement/rules/:id": {
+      PATCH: route<"/api/basement/rules/:id">(async (request) => downstairs().acting.rules.change(request.params.id, await read(request, schemas.rule))),
+      DELETE: route<"/api/basement/rules/:id">((request) => done(downstairs().acting.rules.remove(request.params.id))),
+    },
+    "/api/basement/notebook": { POST: route(async (request) => downstairs().acting.notebook.add((await read(request, schemas.note)).text, "you").entry) },
+    "/api/basement/notebook/:id": {
+      PATCH: route<"/api/basement/notebook/:id">(async (request) => downstairs().acting.notebook.change(request.params.id, await read(request, schemas.changeNote), "you")),
+      DELETE: route<"/api/basement/notebook/:id">((request) => done(downstairs().acting.notebook.remove(request.params.id, "you"))),
+    },
+    "/api/basement/settings": { PATCH: route(async (request) => done(downstairs().acting.records.change(await read(request, schemas.basementSettings)))) },
     "/api/*": route(() => {
       throw new Refusal("There is nothing at this address.", 404);
     }),
@@ -322,6 +397,8 @@ export function startServer({ engine, basement, port, key, website, addresses, d
   });
 }
 
+/** For what has nothing to say: the change itself comes as an event. */
+const done = (_: void) => new Response(null, { status: 204 });
 const fail = (error: string, status: number) => Response.json({ error }, { status });
 
 function check<T>(value: unknown, schema: z.ZodType<T>): T {

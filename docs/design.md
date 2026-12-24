@@ -442,8 +442,8 @@ there, and aren't here.
   `bun:ffi` (libproc, sysctl, Mach, IOKit), never by starting a program on a timer: every 2
   seconds while somebody watches the basement, every 15 otherwise. The last hour stays in memory,
   and minutes (7 days) and quarter hours (90 days) in the database. What changes slowly (hardware,
-  apps, startup items, ports, security settings, storage) is looked at now and then, at low
-  priority, with a time limit.
+  apps, startup items, ports, security settings) is looked at now and then, at low priority, with
+  a time limit.
   A source that changed is stored as a new version, says so with `basement.changed`, and waits
   while the Mac is short of memory or hot. What can't be read says why. Other users' processes
   can't be measured without admin rights, so they're one row together.
@@ -453,10 +453,18 @@ there, and aren't here.
   between the room and Discord, and the owner can start it over.
 - **Policy is code.** Every action has a tier, and the policy decides before anything runs, in
   this order: forbidden (T3) is refused, protected is refused, then the mode and the rules say
-  whether it runs or waits for the owner. The tech can propose, never decide: what needs the
-  owner becomes a work order, and the server runs exactly what was approved, after checking
-  again that it is still the same process or file. The policy (`src/server/basement/policy/`) is
-  pure: whoever calls it looks up the Mac, the clock and the settings, and passes them in.
+  whether it runs or waits for the owner. The tech can propose, never decide. The policy
+  (`policy/`) is pure: whoever calls it looks up the Mac, the clock and the settings, and passes
+  them in. Its parameters are the only shape of an action, from the website to the hands.
+- **One way in** (`act/orders.ts`), for the tech, the owner's clicks, an undo and a rule: the hands
+  look at it, the policy decides, and then it runs, is refused, or becomes a work order that waits
+  half an hour. The owner's clicks are all or nothing; of what the tech asks for, each thing goes
+  its own way. An answer names the version of the order it saw, and is checked and stored in one
+  step. What isn't ticked in the room is left out; on Discord it goes on waiting.
+- **One at a time** (`act/line.ts`). Right before something runs, the policy is asked again and the
+  hands compare it with what was approved. The database says "running" before it runs and has the
+  result after, so after a crash the next start asks the Mac whether it happened: then it's done;
+  what is harmless to do twice runs again; the rest is marked and told.
 - **Modes.** In Observe nothing runs by itself; in Assist only what a rule allows; on autopilot
   also what is T1, with a notice and an undo. Autopilot is turned on only in the room. The red
   button stops everything, but saying no to a work order always works.
@@ -478,21 +486,26 @@ there, and aren't here.
 - **Local-only.** Some work orders can be answered only in the room, never on Discord: anything
   that needs the admin password, removing more than 20 GB in a day, turning off a startup item
   the basement didn't make, and overriding the protected set. The admin password is typed for one
-  work order, sent as the raw body of one request and wiped in the browser, goes to `sudo -S` on stdin, and is forgotten. It is never stored, logged, shown to
-  the tech or sent to Discord.
+  work order, sent as the raw body of one request that has to come from the room's own page, and
+  wiped in the browser. It goes to `sudo -S` on stdin, and is overwritten whatever happens. It is
+  never stored, logged, shown to the tech or sent to Discord.
 - **Reversible first.** Files go to the Trash and can be put back, startup items go into the cage
-  (quarantine), quit apps can be opened again. Every call is in the logbook (append-only), with
-  its undo where there is one.
-- **Acting** is a library (`ops/index.ts`): `prepare` looks and says exactly what would be done,
-  `run` looks again and does it only if it's still the same thing, and the outcome has its undo as
-  another ordinary action. Files are told apart by device and inode, processes by number and start
+  (quarantine), quit apps can be opened again. An undo is an ordinary action, too.
+- **The logbook** (`act/logbook.ts`) has every tool call, action, refusal and answer, without
+  secrets. Rows are only added, and each has a hash of itself and the one before; once a day the
+  newest hash is also noted in a file. A row that was changed is told as a critical notice. Reads
+  lose their details after 30 days, and rows go after a year.
+- **The hands** (`ops/index.ts`): `prepare` looks and says exactly what would be done,
+  `run` looks again and does it only if it's still the same thing. Files are told apart by device and inode, processes by number and start
   time. Refusals ignore case, like the disk. No action goes through a shell.
 - **The helper** (`helper/helper.swift`) does what only AppKit can: running apps, quitting and
   opening them, the Trash, the lock screen, who signed a file. It is built with the Command Line
   Tools into the data folder when it's first needed, and again when its source changes. Without
-  the tools, what needs it says how to install them.
+  the tools, what needs it says how to install them. When an app was last in front is noted here:
+  macOS doesn't keep it.
 - **Storage** (`storage/`) is a fixed list of kinds of space, each with the only folders it may
-  touch. A scan reads names and sizes, in a program of its own at low priority. Caches are deleted
+  touch. A scan reads names and sizes, in a program of its own at low priority, every six hours
+  and, for what was cleaned, right after. Caches are deleted
   with the tool's own command where there is one; whatever could be missed is chosen one by one
   and goes to the Trash. The space freed is measured on the disk. What uninstalled apps left is a
   guess from several clues, and only likely ones are offered.
