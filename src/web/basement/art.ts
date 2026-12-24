@@ -1,10 +1,10 @@
 // The basement's own drawings, in the art's pixels and the style of the rest: a dark line
 // around everything, light from the top left, a few tones per material. Most of them are drawn
 // in code, because what they show changes: the water in the tank is the memory in use.
-import { worn, type Drawing } from "../../office/props.ts";
-import { rows } from "../../office/art/christmas.ts";
-import type { Look } from "../../office/art/art.ts";
-import type { Pressure, Thermal } from "./sample.ts";
+import { worn, type Drawing } from "../office/props.ts";
+import { rows } from "../office/art/christmas.ts";
+import type { Look } from "../office/art/art.ts";
+import type { Pressure, Thermal } from "../../shared/basement.ts";
 
 type Pen = CanvasRenderingContext2D;
 export const LINE = "#16121a";
@@ -364,21 +364,23 @@ export function breakers(pen: Pen, x: number, y: number, switches: { on: boolean
 // ---- The padlocks: security settings ----------------------------------------
 
 export const LOCKS_SIZE = { w: 40, h: 20 };
-export function padlocks(pen: Pen, x: number, y: number, locks: boolean[]) {
+/** One that couldn't be read is closed, and grey. */
+export function padlocks(pen: Pen, x: number, y: number, locks: (boolean | null)[]) {
   const { w, h } = LOCKS_SIZE;
   block(pen, x, y, w, h, WOOD);
   for (let i = 0; i < 18; i++) fill(pen, x + 3 + ((i * 7) % (w - 6)), y + 3 + ((i * 5) % (h - 6)), 1, 1, WOOD.lo);
-  const step = (w - 4) / locks.length;
+  const step = (w - 4) / Math.max(1, locks.length);
   locks.forEach((locked, i) => {
     const lx = Math.round(x + 3 + i * step + step / 2 - 3);
     const ly = y + 9;
     fill(pen, lx + 2, y + 3, 2, 2, STEEL.deep);
     // The shackle: closed, or lifted and turned when open.
-    const lift = locked ? 0 : 2;
-    fill(pen, lx + (locked ? 1 : 2), ly - 4 - lift, 4, 1, LINE);
-    fill(pen, lx + (locked ? 1 : 2), ly - 4 - lift, 1, 4, LINE);
-    fill(pen, lx + (locked ? 4 : 5), ly - 4 - lift, 1, locked ? 4 : 2, LINE);
-    block(pen, lx, ly, 6, 6, locked ? BRASS : { hi: "#ffb0a0", mid: "#e5604f", lo: "#a8322a" });
+    const closed = locked !== false;
+    const lift = closed ? 0 : 2;
+    fill(pen, lx + (closed ? 1 : 2), ly - 4 - lift, 4, 1, LINE);
+    fill(pen, lx + (closed ? 1 : 2), ly - 4 - lift, 1, 4, LINE);
+    fill(pen, lx + (closed ? 4 : 5), ly - 4 - lift, 1, closed ? 4 : 2, LINE);
+    block(pen, lx, ly, 6, 6, locked === null ? STEEL : locked ? BRASS : { hi: "#ffb0a0", mid: "#e5604f", lo: "#a8322a" });
     fill(pen, lx + 2, ly + 2, 2, 2, LINE);
   });
 }

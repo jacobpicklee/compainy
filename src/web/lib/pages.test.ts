@@ -21,6 +21,8 @@ test("every address leads back to its screen", () => {
   expect(parsePath(urls.companySettings("co"))).toEqual({ page: "company-settings", companyId: "co" });
   expect(parsePath(urls.card("co", 12))).toEqual({ page: "card", companyId: "co", number: 12 });
   expect(parsePath("/new")).toEqual({ page: "new-company" });
+  expect(parsePath(urls.basement())).toEqual({ page: "basement", thing: null });
+  expect(parsePath(urls.basement("cage"))).toEqual({ page: "basement", thing: "cage" });
   expect(parsePath(urls.thing("co", "tray"))).toEqual({ page: "thing", companyId: "co", thing: "tray" });
   expect(parsePath(urls.person("co", "a/1"))).toEqual({ page: "person", companyId: "co", agentId: "a/1" });
   for (const path of ["/nope", "/new/one", "/companies/co/people", "/companies/co/cellar", "/companies/co/ideas", "/companies", "/companies/co/cards/x", "/companies/co/cards/1/2", "/companies/%zz"])
@@ -58,4 +60,8 @@ test("splits a diff into files and counts only real changes", () => {
   ]);
   expect(files[0]?.lines.map((line) => line.kind)).toEqual(["hunk", "same", "remove", "add"]);
   expect(parseDiff("")).toEqual([]);
+});
+
+test("the basement has no other addresses, and the red button isn't one", () => {
+  for (const path of ["/basement/stop", "/basement/nonsense", "/basement/cage/1"]) expect(parsePath(path)).toEqual({ page: "missing" });
 });
