@@ -1,15 +1,17 @@
 // The contract between the engine (which decides who works on what) and the
 // thing that runs one agent turn. Two implementations: Claude and a fake.
 import type { z } from "zod";
+import type { TECH } from "../../shared/basement.ts";
 import type { ActivityState, DESIGNER, Effort, Role, TurnOutcome, TurnUsage } from "../../shared/types.ts";
 
 /**
  * What an agent may do in its working folder.
+ * - none: nothing there at all, only the tools it is given (the basement's tech)
  * - read: read files only (PM, designer, and whoever answers the owner)
  * - code: read, edit, and run sandboxed commands (developers)
  * - test: read and run sandboxed commands, no edit tools (Code Reviewer, QA)
  */
-export type Access = "read" | "code" | "test";
+export type Access = "none" | "read" | "code" | "test";
 
 /** A tool the engine gives an agent to act on the company, e.g. submit_work. */
 export interface OfficeTool<S extends z.ZodRawShape = z.ZodRawShape> {
@@ -32,7 +34,7 @@ export interface UsageLimit {
 }
 
 export interface RunRequest {
-  role: Role | typeof DESIGNER;
+  role: Role | typeof DESIGNER | typeof TECH;
   model: string;
   effort: Effort;
   systemPrompt: string;

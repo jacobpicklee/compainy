@@ -42,6 +42,7 @@ function listen(after: number, stopWhen: (event: CompanyEvent) => boolean, heade
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data as string) as ServerMessage;
       if (message.type === "error") return reject(new Error(message.error));
+      if (message.type !== "event") return;
       events.push(message.event);
       if (stopWhen(message.event)) {
         socket.close();

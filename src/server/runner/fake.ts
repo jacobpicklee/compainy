@@ -16,10 +16,16 @@
 //   [error]            the developer's turns crash. In a wish for the office, the designer's do
 //   [hang]             the developer never finishes (cancel the card to stop them)
 //
+// Said to the basement's tech:
+//   [quit]             they ask to quit the biggest app that isn't protected, or [quit com.example.app]
+//   [clean]            they ask to clean the first kind of space that can be cleaned whole
+//   [limit], [error], [hang]  as above
+//
 // The text is only in a job's full prompt, not in follow-ups, so "ask first" and
 // "hit a limit" happen once per job without the fake remembering anything.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { TECH } from "../../shared/basement.ts";
 import type { ActivityState, Finding } from "../../shared/types.ts";
 import { EXAMPLE_THEME } from "../example-theme.ts";
 import { PICTURES_FOLDER } from "../pictures.ts";
@@ -58,8 +64,8 @@ export function createFakeRunner({ delayMs = 1100 }: FakeOptions = {}): AgentRun
       try {
         request.onSession(sessionId);
         await step("thinking");
-        await play(request, step);
-        return result("completed");
+        const said = await play(request, step);
+        return { ...result("completed"), finalText: said ?? null };
       } catch (error) {
         if (error instanceof Stop) return result(error.outcome);
         return result("error", error instanceof Error ? error.message : String(error));
@@ -100,7 +106,11 @@ async function drawPage(cwd: string, name: string, width: number, height: number
 }
 const drawPages = async (cwd: string) => [await drawPage(cwd, "phone", 24, 48), await drawPage(cwd, "desktop", 72, 45)];
 
-async function play(request: RunRequest, step: (state: ActivityState, detail?: string | null) => Promise<void>) {
+type Step = (state: ActivityState, detail?: string | null) => Promise<void>;
+
+/** Returns what they say at the end, if anybody reads that. */
+async function play(request: RunRequest, step: Step): Promise<string | void> {
+  if (request.role === TECH) return support(request, step);
   const { prompt, cwd } = request;
   const has = (trigger: string) => prompt.includes(`[${trigger}]`);
   const tool = (name: string) => request.tools.find((candidate) => candidate.name === name);
@@ -195,4 +205,54 @@ async function play(request: RunRequest, step: (state: ActivityState, detail?: s
     return call("submit_theme", { ...EXAMPLE_THEME });
   }
   throw new Error("The fake agent doesn't know this job.");
+}
+
+/** The basement's tech: looks at the Mac with the tools, and answers with what they say. */
+async function support(request: RunRequest, step: Step): Promise<string> {
+  // Only the newest words, not what was said before.
+  const words = request.prompt.slice(request.prompt.indexOf("<owner_message"));
+  const has = (trigger: string) => words.includes(`[${trigger}]`);
+  const use = async (name: string, input: Record<string, unknown> = {}) => {
+    await step("talking");
+    const answer = JSON.parse(await request.tools.find((tool) => tool.name === name)!.handler(input));
+    await step("thinking");
+    return answer;
+  };
+  const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  const outcome = ({ ran, waiting, refused }: { ran?: { untrusted: { title: string } }; waiting?: { answeredIn: string[]; untrusted: { title: string } }[]; refused?: { untrusted: { what: string; why: string } }[] }) =>
+    [
+      ran && `${ran.untrusted.title}: done.`,
+      ...(waiting ?? []).map(({ answeredIn, untrusted }) => `**${untrusted.title}** waits for your yes, ${answeredIn.length > 1 ? "here or on Discord" : "in the basement"}.`),
+      ...(refused ?? []).map(({ untrusted }) => `I can't: ${untrusted.what}. ${untrusted.why}`),
+    ].filter(Boolean).join("\n\n");
+
+  if (has("limit")) {
+    request.onUsageLimit({ type: "five_hour", utilization: 1, resetsAt: Date.now() + 10_000, rejected: true, usingOverage: false });
+    throw new Stop("rate_limited");
+  }
+  if (has("error")) throw new Error("The fake tech tripped over a cable.");
+  if (has("hang")) while (true) await step("thinking").then(() => pause(50, request.signal));
+  if (!request.prompt.includes("<owner_message")) {
+    const { status, order, untrusted } = JSON.parse(/<basement_event [^>]*>(.*)<\/basement_event>/.exec(request.prompt)![1]!);
+    await use("approval_status", { order });
+    return `${untrusted.title}: ${status === "done" ? "that worked" : "that didn't work"}. I had a look, and all is quiet.`;
+  }
+  const [, named] = /\[quit ([\w.-]+)\]/.exec(words) ?? [];
+  if (named || has("quit")) {
+    const { processes } = await use("processes_top", { by_app: true, include_system: false, limit: 50 });
+    const bundleId = named ?? processes.find((one: { protected: boolean; kind: string; untrusted: { bundleId: string | null } }) => one.kind === "app" && !one.protected && one.untrusted.bundleId)?.untrusted.bundleId;
+    return bundleId ? outcome(await use("app_quit", { bundleId, reason: "You asked for it." })) : "No app is open that I could quit.";
+  }
+  if (has("clean")) {
+    const { reclaimable } = await use("storage_reclaimable");
+    const found = reclaimable.find((one: { chooseItems?: boolean; onlyCounted?: string; bytes: number }) => !one.chooseItems && !one.onlyCounted && one.bytes > 0);
+    return found ? outcome(await use("storage_clean", { categoryIds: [found.category], reason: `Frees ${gb(found.bytes)}.` })) : "The shelves are tidy already.";
+  }
+  const { headline, biggest } = await use("system_snapshot");
+  if (/disk|space|full|storage/i.test(words)) {
+    const { free, reclaimable } = await use("storage_overview");
+    return `${gb(free)} are free, and there are ${reclaimable.length} kinds of space to look at.`;
+  }
+  const [first] = biggest as { memoryBytes: number; untrusted: { name: string } }[];
+  return `${headline}.${first ? ` The biggest program is ${first.untrusted.name}, with ${gb(first.memoryBytes)}.` : ""} Nothing beeps.`;
 }

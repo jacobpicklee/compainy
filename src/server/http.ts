@@ -4,7 +4,10 @@
 import type { HTMLBundle, Server, ServerWebSocket } from "bun";
 import { z } from "zod";
 import { SOCKET_PROTOCOL } from "../shared/auth.ts";
+import { type ActionRequest, type ActRequest, type AnswerRequest, BASEMENT, type BasementSettings, type GuardRequest, type ModeRequest, type SayRequest } from "../shared/basement.ts";
 import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatus, OPTIONAL_ROLES, type ServerMessage } from "../shared/types.ts";
+import type { Basement } from "./basement/index.ts";
+import { RANGE_IDS, SERIES } from "./basement/observe/history.ts";
 import type { Engine } from "./engine/index.ts";
 import { cleaning, cleanNow } from "./engine/janitor.ts";
 import { messageOf, Refusal } from "./errors.ts";
@@ -37,6 +40,9 @@ const companySettings = z
   })
   .partial();
 
+const modelName = z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "That isn't a model name.");
+const itemIds = z.array(z.string().min(1).max(100)).min(1).max(25);
+
 const schemas = {
   createCompany: z.object({ name, repoPath: z.string().trim().min(1).max(4000), createRepo: z.boolean().optional(), defaultBranch: branch.optional() }),
   updateCompany: z.object({ name: name.optional(), defaultBranch: branch.optional(), paused: z.boolean().optional(), settings: companySettings.optional(), theme: z.unknown().transform((theme) => (theme === null ? null : parseTheme(theme))).optional() }),
@@ -44,7 +50,7 @@ const schemas = {
   staff: z.object({ role: z.enum(OPTIONAL_ROLES), hired: z.boolean() }),
   updateAgent: z.object({
     name: name.optional(),
-    model: z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "That isn't a model name.").optional(),
+    model: modelName.optional(),
     effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
   }),
   createCard: z.object({ title: z.string().trim().min(1).max(300), body: z.string().max(100_000) }),
@@ -54,7 +60,40 @@ const schemas = {
   settings: z
     .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable(), christmas: z.enum(["auto", "on", "off"]) })
     .partial(),
+  // How long a message may be is the tech's to say.
+  say: z.object({ text: z.string().max(100_000) }) satisfies z.ZodType<SayRequest>,
+  rescan: z.object({ parts: z.array(z.enum(["drawers", "reclaimable", "volumes", "cage", "startup", "locks", "ports", "guarded", "suggested"])).min(1).max(9) }),
+  guard: z.union([
+    z.object({ confirm: z.string().min(1).max(5000) }),
+    z.object({ add: z.object({ name, path: z.string().trim().min(1).max(4000).optional(), bundleId: name.optional(), label: z.string().trim().min(1).max(250).optional() }) }),
+  ]) satisfies z.ZodType<GuardRequest>,
+  // Which actions there are, and what each takes, is the policy's to say.
+  act: z.object({
+    items: z.array(z.object({ action: z.string().max(100), params: z.record(z.string(), z.unknown()) })).min(1).max(25) as unknown as z.ZodType<ActionRequest[]>,
+    override: z.boolean().optional(),
+  }) satisfies z.ZodType<ActRequest>,
+  answer: z.object({ answer: z.enum(["approve", "deny"]), items: itemIds.optional(), always: z.boolean().optional(), rev: z.number().int().min(1) }) satisfies z.ZodType<AnswerRequest>,
+  mode: z.object({ mode: z.enum(["observe", "assist", "autopilot"]).optional(), paused: z.boolean().optional() }) satisfies z.ZodType<ModeRequest>,
+  rule: z.object({ on: z.boolean().optional(), accept: z.literal(true).optional() }),
+  note: z.object({ text: z.string().max(10_000) }),
+  changeNote: z.object({ text: z.string().max(10_000).optional(), reviewed: z.literal(true).optional() }),
+  basementSettings: z
+    .strictObject({
+      quietHours: z.union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/, "Write quiet hours like 23:00-08:00.")]),
+      maxNoticesPerHour: z.number().int().min(0).max(100),
+      localOnlyLoopback: z.boolean(),
+      idleQuitHours: z.number().min(1).max(720),
+      model: modelName,
+      effort: z.enum(["low", "medium", "high", "xhigh", "max"]),
+      dailyBudgetUsd: z.number().min(0).max(100_000),
+    })
+    .partial() satisfies z.ZodType<Partial<BasementSettings>>,
 };
+/** With the admin password, everything but the password itself is in the headers. */
+const passwordHeaders = z.object({ rev: z.coerce.number().int().min(1), items: itemIds.optional() });
+const auditQuery = z.object({ before: z.coerce.number().int().min(0).optional(), q: z.string().max(200).optional() });
+const MAX_PASSWORD = 1024;
+const historyQuery = z.object({ series: z.enum(SERIES), range: z.enum(RANGE_IDS) });
 
 const clientMessage = z.object({
   type: z.literal("subscribe"),
@@ -69,11 +108,15 @@ const eventsQuery = z.object({
 
 interface SocketData {
   companyId: string | null;
+  /** Ends what the basement sends it. */
+  leave?: () => void;
 }
 type Socket = ServerWebSocket<SocketData>;
 
 export interface ServerOptions {
   engine: Engine;
+  /** Without it, everything about the basement is refused. */
+  basement?: Basement | undefined;
   port: number;
   /** Wanted for everything but the website's own files. See shared/auth.ts. */
   key: string;
@@ -84,7 +127,7 @@ export interface ServerOptions {
   development?: boolean;
 }
 
-export function startServer({ engine, port, key, website, addresses, development = false }: ServerOptions): Server<SocketData> {
+export function startServer({ engine, basement, port, key, website, addresses, development = false }: ServerOptions): Server<SocketData> {
   const { store } = engine;
   const sockets = new Set<Socket>();
   const send = (socket: Socket, message: ServerMessage) => socket.send(JSON.stringify(message));
@@ -122,7 +165,32 @@ export function startServer({ engine, port, key, website, addresses, development
       }
     };
 
-  // ---- The API. See shared/types.ts.
+  const downstairs = (): Basement => {
+    if (!basement) throw new Refusal("The basement is closed. The server's log says why.", 503);
+    return basement;
+  };
+
+  /** The browser is on this Mac, and not on another device over Tailscale. */
+  const loopback = (request: Request) => /^(127\.0\.0\.1|localhost):\d+$/.test(request.headers.get("host") ?? "");
+
+  /** The admin password is the raw body. It's passed on as bytes, overwritten here too, and is in nothing that is thrown. */
+  const withPassword = async (request: Bun.BunRequest<"/api/basement/orders/:id/sudo">) => {
+    const { acting } = downstairs();
+    const { headers } = request;
+    // Any program with the key could send the rest. A browser always says which page asks, and `refusal` compared it.
+    if (headers.get("origin") === null) throw new Refusal("The admin password is only taken from the basement's own page.", 403);
+    if (headers.get("content-type") !== "application/octet-stream") throw new Refusal("The admin password is sent as plain bytes.", 415);
+    const answer = check({ rev: headers.get("x-card-rev"), items: headers.get("x-items")?.split(",") }, passwordHeaders);
+    if (!(Number(headers.get("content-length")) <= MAX_PASSWORD)) throw new Refusal("That's too long for a password.", 413);
+    const password = new Uint8Array(await request.arrayBuffer());
+    try {
+      return await acting.answerWithPassword(request.params.id, password, answer, { via: "basement", loopback: loopback(request) });
+    } finally {
+      password.fill(0);
+    }
+  };
+
+  // ---- The API. See shared/types.ts, and shared/basement.ts.
 
   const api = {
     "/api/status": { GET: route(() => engine.status()) },
@@ -196,6 +264,59 @@ export function startServer({ engine, port, key, website, addresses, development
         return new Response(file, { headers: { "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "private, max-age=31536000, immutable" } });
       }),
     },
+    "/api/basement": { GET: route(() => downstairs().snapshot()) },
+    "/api/basement/history": {
+      GET: route((request) => {
+        const { series, range } = check(Object.fromEntries(new URL(request.url).searchParams), historyQuery);
+        return downstairs().read(series, range);
+      }),
+    },
+    "/api/basement/processes/:pid": {
+      GET: route<"/api/basement/processes/:pid">((request) => downstairs().process(check(Number(request.params.pid), z.number().int().min(1)))),
+    },
+    "/api/basement/rescan": {
+      POST: route(async (request) => {
+        await downstairs().rescan((await read(request, schemas.rescan)).parts);
+        return {};
+      }),
+    },
+    "/api/basement/guarded": { POST: route(async (request) => downstairs().protect(await read(request, schemas.guard))) },
+    "/api/basement/guarded/:id": {
+      DELETE: route<"/api/basement/guarded/:id">((request) => {
+        downstairs().unprotect(request.params.id);
+        return {};
+      }),
+    },
+    "/api/basement/audit": {
+      GET: route((request) => {
+        const { before, q } = check(Object.fromEntries(new URL(request.url).searchParams), auditQuery);
+        return downstairs().acting.logbook.read({ ...(before !== undefined && { before }), ...(q && { q }) });
+      }),
+    },
+    "/api/basement/messages": { POST: route(async (request) => downstairs().tech.say((await read(request, schemas.say)).text, "basement")) },
+    "/api/basement/conversation/new": { POST: route(() => done(downstairs().tech.newConversation("basement"))) },
+    "/api/basement/stop": { POST: route(() => done(downstairs().tech.stop())) },
+    "/api/basement/mode": { POST: route(async (request) => done(downstairs().acting.setMode(await read(request, schemas.mode), "basement"))) },
+    "/api/basement/actions": { POST: route(async (request) => downstairs().acting.act(await read(request, schemas.act), { loopback: loopback(request) })) },
+    "/api/basement/orders/:id": {
+      POST: route<"/api/basement/orders/:id">(async (request) =>
+        downstairs().acting.answer(request.params.id, await read(request, schemas.answer), { via: "basement", loopback: loopback(request) }),
+      ),
+    },
+    "/api/basement/orders/:id/sudo": { POST: route<"/api/basement/orders/:id/sudo">(withPassword) },
+    "/api/basement/undo/:auditId": {
+      POST: route<"/api/basement/undo/:auditId">((request) => downstairs().acting.undo(request.params.auditId, { loopback: loopback(request) })),
+    },
+    "/api/basement/rules/:id": {
+      PATCH: route<"/api/basement/rules/:id">(async (request) => downstairs().acting.rules.change(request.params.id, await read(request, schemas.rule))),
+      DELETE: route<"/api/basement/rules/:id">((request) => done(downstairs().acting.rules.remove(request.params.id))),
+    },
+    "/api/basement/notebook": { POST: route(async (request) => downstairs().acting.notebook.add((await read(request, schemas.note)).text, "you").entry) },
+    "/api/basement/notebook/:id": {
+      PATCH: route<"/api/basement/notebook/:id">(async (request) => downstairs().acting.notebook.change(request.params.id, await read(request, schemas.changeNote), "you")),
+      DELETE: route<"/api/basement/notebook/:id">((request) => done(downstairs().acting.notebook.remove(request.params.id, "you"))),
+    },
+    "/api/basement/settings": { PATCH: route(async (request) => done(downstairs().acting.records.change(await read(request, schemas.basementSettings)))) },
     "/api/*": route(() => {
       throw new Refusal("There is nothing at this address.", 404);
     }),
@@ -205,7 +326,10 @@ export function startServer({ engine, port, key, website, addresses, development
 
   const subscribe = (socket: Socket, { companyId, after }: ClientMessage) => {
     socket.data.companyId = null;
-    if (!store.company(companyId)) throw new Refusal("That company doesn't exist.");
+    socket.data.leave?.();
+    delete socket.data.leave;
+    if (companyId === BASEMENT) downstairs();
+    else if (!store.company(companyId)) throw new Refusal("That company doesn't exist.");
     // Happens when the data folder was replaced. The website then loads everything again.
     if (!store.hasEventsSince(after)) throw new Refusal("The event log doesn't go on from there. Load the company again.");
     // Nothing else runs between reading the log and subscribing, so no event is missed or sent twice.
@@ -216,6 +340,7 @@ export function startServer({ engine, port, key, website, addresses, development
       seq = events.at(-1)!.seq;
     }
     socket.data.companyId = companyId;
+    if (companyId === BASEMENT) socket.data.leave = downstairs().watch((live) => send(socket, { type: "basement.live", live }));
   };
 
   // Not stored, so it has no number.
@@ -262,7 +387,10 @@ export function startServer({ engine, port, key, website, addresses, development
         sockets.add(socket);
         send(socket, { type: "event", event: statusEvent(engine.status()) });
       },
-      close: (socket) => void sockets.delete(socket),
+      close(socket) {
+        sockets.delete(socket);
+        socket.data.leave?.();
+      },
       message(socket, data) {
         try {
           subscribe(socket, check(JSON.parse(String(data)), clientMessage));
@@ -274,6 +402,8 @@ export function startServer({ engine, port, key, website, addresses, development
   });
 }
 
+/** For what has nothing to say: the change itself comes as an event. */
+const done = (_: void) => new Response(null, { status: 204 });
 const fail = (error: string, status: number) => Response.json({ error }, { status });
 
 function check<T>(value: unknown, schema: z.ZodType<T>): T {

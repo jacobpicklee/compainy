@@ -2,11 +2,13 @@
 // in memory, it wants no key, and a script plays one company at work. It is not the real engine.
 //   PORT=4601         where to listen
 //   MOCK_SPEED=1      how fast the script runs
-//   MOCK=empty        start with no companies and no Tailscale
+//   MOCK=empty        start with no companies, no Tailscale and a bare basement
 //   MOCK=limits       start while work is held back by plan limits
 import type { ServerWebSocket } from "bun";
 import { SOCKET_PROTOCOL } from "../../shared/auth.ts";
 import page from "../index.html";
+import { BASEMENT, type BasementEventBody } from "../../shared/basement.ts";
+import { mockBasement } from "./basement-mock.ts";
 import { AGREED, draw, FINISHED, MOCKUP } from "./pictures.ts";
 import { greenhouse, guild, market } from "./themes.ts";
 import { BIG_ACCEPTANCE, BIG_DESIGN, BIG_NAME, BIG_PATCH, BIG_PATH, BIG_REPORT, BIG_REQUIREMENTS, BIG_TASKS, BIG_TITLE } from "./big-project.ts";
@@ -53,7 +55,7 @@ const status: EngineStatus = {
 
 const send = (socket: Socket, message: ServerMessage) => void socket.send(JSON.stringify(message));
 
-function emit(companyId: string | null, body: EventBody, at = Date.now()) {
+function emit(companyId: string | null, body: EventBody | BasementEventBody, at = Date.now()) {
   const event = structuredClone<CompanyEvent>({ seq: companyId ? events.length + 1 : 0, companyId, at, body });
   if (companyId) events.push(event);
   for (const socket of sockets) if (companyId === null || socket.data.companyId === companyId) send(socket, { type: "event", event });
@@ -648,6 +650,21 @@ function merge(card: Card) {
   return setCard(card, { column: "done", needsYou: null, merging: false, checking: false });
 }
 
+// The basement knows the companies on the floors above it, so it comes last.
+const basement = mockBasement({
+  emit: (body) => emit(BASEMENT, body),
+  position: () => events.length,
+  floors: () => [...companies.values()].map(({ id, name }) => ({ id, name })),
+  refuse: (message, status) => new Refused(message, status),
+  empty: process.env.MOCK === "empty",
+});
+setInterval(() => {
+  const watching = [...sockets].filter(({ data }) => data.companyId === BASEMENT);
+  if (watching.length === 0) return;
+  const live = basement.live();
+  for (const socket of watching) send(socket, { type: "basement.live", live });
+}, 2000).unref();
+
 // ---- HTTP and WebSocket ----------------------------------------------------
 
 function find<T>(map: Map<string, T>, id: string | undefined, what: string): T {
@@ -658,6 +675,7 @@ function find<T>(map: Map<string, T>, id: string | undefined, what: string): T {
 const of = <T extends { companyId: string }>(map: Map<string, T>, company: Company) => [...map.values()].filter((x) => x.companyId === company.id);
 
 async function api(request: Request, url: URL): Promise<unknown> {
+  if (/^\/api\/basement(\/|$)/.test(url.pathname)) return basement.api(request, url);
   const [kind, id, action] = url.pathname.split("/").slice(2);
   const route = `${request.method} ${kind}${id ? "/:id" : ""}${action ? `/${action}` : ""}`;
   const body = async <T>() => (await request.json()) as T;
@@ -837,7 +855,7 @@ const server = Bun.serve<{ companyId: string | null }>({
     close: (socket) => void sockets.delete(socket),
     message(socket, text) {
       const { companyId, after } = JSON.parse(String(text)) as ClientMessage;
-      if (after > events.length || !companies.has(companyId)) return send(socket, { type: "error", error: "Start again from a new snapshot." });
+      if (after > events.length || (companyId !== BASEMENT && !companies.has(companyId))) return send(socket, { type: "error", error: "Start again from a new snapshot." });
       socket.data.companyId = companyId;
       for (const event of events) if (event.companyId === companyId && event.seq > after) send(socket, { type: "event", event });
     },

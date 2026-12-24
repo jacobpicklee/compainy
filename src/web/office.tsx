@@ -1,6 +1,7 @@
 // A company's office, as it is right now, and what the owner looks at closely in it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Place, useApp } from "./app.tsx";
+import { useReturningFocus } from "./focus.ts";
 import { isWorker } from "../shared/types.ts";
 import { api } from "./lib/api.ts";
 import { cameFrom, leave, navigate, urls, type Route } from "./lib/router.tsx";
@@ -101,7 +102,7 @@ function Held({ route, state, close }: Close & { route: Route }) {
       switch (route.thing) {
         case "board": return <Board state={state} close={close} />;
         case "tray": return <Tray state={state} close={close} />;
-        case "lift": return <Lift state={state} close={close} />;
+        case "lift": return <Lift here={state.company!.id} close={close} />;
         case "shelf": return <Shelf state={state} close={close} />;
         case "news": return <Newspaper state={state} close={close} />;
       }
@@ -118,18 +119,6 @@ function focusOf(route: Route): string | null {
     case "thing": return route.thing === "tray" ? "papers" : route.thing;
     default: return null;
   }
-}
-
-/** After a link straight to something, there's no button that the browser can give the focus back to. */
-function useReturningFocus(focus: string | null) {
-  const last = useRef(focus);
-  useEffect(() => {
-    if (focus === null && last.current !== null && document.activeElement === document.body) {
-      const name = CSS.escape(last.current);
-      document.querySelector<HTMLElement>(`[data-use="${name}"], [data-person="${name}"]`)?.focus({ preventScroll: true });
-    }
-    last.current = focus;
-  }, [focus]);
 }
 
 /** New messages become walks and words. What was said before the owner came in isn't repeated. */

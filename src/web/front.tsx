@@ -3,7 +3,8 @@ import { useMemo } from "react";
 import { Place, useApp } from "./app.tsx";
 import { leave, navigate, urls, type Route } from "./lib/router.tsx";
 import { overLimit } from "./lib/room.ts";
-import { teamOf } from "./lib/text.ts";
+import { count, teamOf } from "./lib/text.ts";
+import { pendingOrders } from "./lib/basement.ts";
 import { FrontDesk } from "./near/front-desk.tsx";
 import { Lease } from "./near/lease.tsx";
 import { Building } from "./office/building.tsx";
@@ -14,7 +15,7 @@ import { useHour } from "./ui.tsx";
 
 /** `route` is null while the owner is on their way to another place. */
 export function Front({ route, entering }: { route: Route | null; entering: string | null }) {
-  const { companies, waiting, status, notices, live } = useApp();
+  const { companies, waiting, status, notices, live, basement } = useApp();
   const { hour, christmas } = useHour(status?.settings.christmas);
   const storeys = useMemo(
     () => (companies ?? []).map(({ company, agents }): Storey => ({
@@ -35,6 +36,8 @@ export function Front({ route, entering }: { route: Route | null; entering: stri
       company.paused && "The lights are off", overLimit(company, todayUsd) && "Today's limit is used up",
     ].filter(Boolean).join(". ");
   };
+  const orders = basement ? pendingOrders(basement).length : 0;
+  const below = ["The basement: tech support for this Mac", basement?.paused ? "Paused" : basement?.headline, orders > 0 && `${count(orders, "work order waits", "work orders wait")} for you`].filter(Boolean).join(". ");
   const [notice] = notices;
   return (
     <main>
@@ -44,6 +47,7 @@ export function Front({ route, entering }: { route: Route | null; entering: stri
         onFloor={(id) => navigate(id === "new" ? "/new" : urls.company(id))}
         entrance={{ label: "The entrance, with the settings of the building", onClick: () => navigate("/settings") }}
         sign={notice && { text: notice.short, label: notice.long, onClick: notice.kind === "lost" ? live.retryNow : () => navigate("/settings") }}
+        basement={{ state: basement, label: below, onClick: () => navigate(urls.basement()) }}
         floorSigns={Object.fromEntries(companies.filter(({ company, todayUsd }) => overLimit(company, todayUsd)).map(({ company }) => [company.id, "Daily limit used up"]))}
       />
       {route?.page === "new-company" && <Lease first={companies.length === 0} close={() => leave("/")} />}

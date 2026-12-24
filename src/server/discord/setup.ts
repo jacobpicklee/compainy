@@ -40,10 +40,11 @@ try {
   saveSettings(home, { token, guildId });
   const isThere = await rest.get(Routes.guild(guildId)).then(() => true, (error) => (refusal(error) ? false : Promise.reject(error)));
   const rights = RIGHTS.reduce((sum, name) => sum | PermissionFlagsBits[name], 0n);
-  if (!isThere) {
-    console.log(`\nOpen this link to add the bot to your server:\n\n  https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot&permissions=${rights}&guild_id=${guildId}&disable_guild_select=true`);
-  }
-  console.log(`\n${isThere ? "The bot is on your server." : "Once it's there,"} ${isThere ? "Restart" : "restart"} compAIny, and your companies get their channels.`);
+  const link = `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot%20applications.commands&permissions=${rights}&guild_id=${guildId}&disable_guild_select=true`;
+  if (!isThere) console.log(`\nOpen this link to add the bot to your server:\n\n  ${link}`);
+  console.log(`\n${isThere ? "The bot is on your server. Restart" : "Once it's there, restart"} compAIny, and your companies and the basement get their channels.`);
+  // A bot that was added long ago may not have been allowed them.
+  if (isThere) console.log(`\nIf /status and the other commands don't show up there, open this link once:\n\n  ${link}`);
 } catch (error) {
   stop(refusal(error)?.code === 0 || /401|Unauthorized/i.test(messageOf(error)) ? "Discord doesn't know that token. Nothing was changed." : `That didn't work: ${messageOf(error)}`);
 }

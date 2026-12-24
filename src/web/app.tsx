@@ -1,12 +1,16 @@
-// The building. The address says where the owner is: on the street, or in a company's
-// office, with or without something held close. The lift's doors shut on the way.
+// The building. The address says where the owner is: on the street, in a company's
+// office or in the basement, with or without something held close. The lift's doors shut on the way.
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Card, CompanySummary, EngineStatus } from "../shared/types.ts";
 import { Confetti } from "./confetti.tsx";
 import { Front } from "./front.tsx";
+import { Basement } from "./basement/basement.tsx";
 import { access } from "./lib/access.ts";
-import { api, ApiError } from "./lib/api.ts";
-import { Live, type LiveDeps, type LiveView } from "./lib/live.ts";
+import { api, ApiError, basement as basementApi } from "./lib/api.ts";
+import { BasementConnection } from "./lib/basement-live.ts";
+import { pendingOrders, type BasementState } from "./lib/basement.ts";
+import type { ConnectionDeps } from "./lib/connection.ts";
+import { Live, type LiveView } from "./lib/live.ts";
 import { navigate, parsePath, usePath, type Route } from "./lib/router.tsx";
 import { isWaiting, noticesFor, visitorFor, type Notice } from "./lib/room.ts";
 import { fromSnapshot, type CompanyState } from "./lib/state.ts";
@@ -25,6 +29,8 @@ interface AppData {
   /** Who waits for the owner in each company, by company id. */
   waiting: Record<string, Waiting>;
   live: Live;
+  /** Known on the street and down there, once it has loaded. */
+  basement: BasementState | null;
   /** Signs that hang everywhere. */
   notices: Notice[];
   celebrate: () => void;
@@ -88,6 +94,13 @@ function useCompanies(currentId: string | null) {
   return { companies, error, details, reload };
 }
 
+const connecting: ConnectionDeps = {
+  openSocket: () => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`, access.socketProtocols()),
+  isMissing: (problem) => problem instanceof ApiError && problem.status === 404,
+};
+/** Without anything to follow. */
+const nothing = { subscribe: () => () => {}, view: () => null };
+
 export function App() {
   const path = usePath();
   const route = useMemo(() => parsePath(path), [path]);
@@ -96,30 +109,33 @@ export function App() {
   const { companies, error, details, reload } = useCompanies(companyId);
   const [party, setParty] = useState(0);
 
-  const live = useMemo(() => {
-    const deps: LiveDeps = {
-      fetchSnapshot: api.company,
-      fetchHistory: api.history,
-      fetchStatus: api.status,
-      openSocket: () => new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`, access.socketProtocols()),
-      onStatus: setStatus,
-      isMissing: (problem) => problem instanceof ApiError && problem.status === 404,
-    };
-    return new Live(companyId, deps);
-  }, [companyId]);
+  const live = useMemo(
+    () => new Live(companyId, { ...connecting, fetchSnapshot: api.company, fetchHistory: api.history, fetchStatus: api.status, onStatus: setStatus }),
+    [companyId],
+  );
   const view = useSyncExternalStore(live.subscribe, live.getView);
+  // The street shows the basement too, so it's the same connection on the way down.
+  const inBasement = route.page === "basement";
+  const outside = companyId === null && route.page !== "missing";
+  const cellar = useMemo(() => (outside ? new BasementConnection({ ...connecting, isMissing: () => false, fetchSnapshot: basementApi.snapshot }) : null), [outside]);
+  const below = useSyncExternalStore(cellar?.subscribe ?? nothing.subscribe, cellar?.getView ?? nothing.view);
 
   useEffect(() => {
     live.start();
+    cellar?.start();
     const wake = () => {
       live.wake();
+      cellar?.wake();
       void reload();
     };
     let hiddenAt = Date.now();
     const onVisibility = () => {
       if (document.visibilityState === "hidden") hiddenAt = Date.now();
       else if (Date.now() - hiddenAt > ASLEEP) wake();
-      else live.retryNow();
+      else {
+        live.retryNow();
+        cellar?.retryNow();
+      }
     };
     // Safari can also bring back a whole page as it was left.
     const onShow = (event: PageTransitionEvent) => event.persisted && wake();
@@ -131,15 +147,17 @@ export function App() {
       window.removeEventListener("pageshow", onShow);
       window.removeEventListener("online", wake);
       live.stop();
+      cellar?.stop();
     };
-  }, [live, reload]);
+  }, [live, cellar, reload]);
 
   const locked = useLocked();
   useEffect(() => {
     if (locked) return;
     live.retryNow();
+    cellar?.retryNow();
     void reload();
-  }, [locked, live, reload]);
+  }, [locked, live, cellar, reload]);
 
   const waiting = useMemo(() => {
     const all: Record<string, Waiting> = {};
@@ -148,35 +166,38 @@ export function App() {
     return all;
   }, [view.state, companies, details, companyId]);
 
-  const lost = useLasting(view.link === "lost");
+  const lost = useLasting(view.link === "lost" || (inBasement && below?.link === "lost"));
   const notices = useMemo(() => noticesFor({ lost, pause: status?.usagePause ?? null, when: formatWhen }), [lost, status?.usagePause]);
   const reloadCompanies = () => void reload();
-  const data: AppData = { status, companies, reloadCompanies, waiting, live, notices, celebrate: () => setParty((n) => n + 1) };
+  const data: AppData = { status, companies, reloadCompanies, waiting, live, basement: below?.state ?? null, notices, celebrate: () => setParty((n) => n + 1) };
 
   const people = Object.values(waiting).reduce((sum, { cards }) => sum + cards, 0);
+  const orders = below?.state ? pendingOrders(below.state).length : 0;
   const title = titleOf(route, view);
   useEffect(() => {
-    document.title = `${people ? `(${people}) Needs you · ` : ""}${title ? `${title} · ` : ""}compAIny`;
-  }, [title, people]);
+    document.title = `${people + orders ? `(${people + orders}) Needs you · ` : ""}${title ? `${title} · ` : ""}compAIny`;
+  }, [title, people, orders]);
 
   const trouble =
     route.page === "missing" ? { title: "There's nothing at this address", body: "It may have moved, or the link may be wrong." }
     : companyId && view.error?.missing ? { title: "This floor is empty", body: "The company you're looking for isn't here." }
     : companyId && !view.state && view.error ? { title: "The door is stuck", body: view.error.text, retry: live.retryNow }
-    : !companyId && !companies && error ? { title: "The building is closed", body: error, retry: reloadCompanies }
+    : inBasement && !below?.state && below?.error ? { title: "The door is stuck", body: below.error.text, retry: cellar!.retryNow }
+    : !companyId && !inBasement && !companies && error ? { title: "The building is closed", body: error, retry: reloadCompanies }
     : null;
   return (
     <AppContext value={data}>
       <Journey
-        to={route.page === "missing" ? "nowhere" : (companyId ?? "street")}
-        ready={companyId ? view.state !== null : companies !== null}
+        to={route.page === "missing" ? "nowhere" : (companyId ?? (inBasement ? "basement" : "street"))}
+        ready={companyId ? view.state !== null : inBasement ? below?.state != null : companies !== null}
         trouble={trouble}
-        route={route} state={view.state}
+        route={route} state={view.state} basement={cellar && below?.state ? { state: below.state, live: cellar } : null}
       />
       {party > 0 && <Confetti key={party} />}
       <div className="sr-only" role="status">
         {notices.map(({ kind, long }) => <p key={kind}>{long}</p>)}
         {people > 0 && <p>{count(people, "card needs", "cards need")} you</p>}
+        {orders > 0 && <p>{count(orders, "work order in the basement needs", "work orders in the basement need")} you</p>}
       </div>
       <Locked />
     </AppContext>
@@ -187,13 +208,14 @@ function titleOf(route: Route, { state }: LiveView): string {
   if (route.page === "settings") return "Front desk";
   if (route.page === "new-company") return "New company";
   if (route.page === "missing") return "Not found";
+  if (route.page === "basement") return "The basement";
   const card = route.page === "card" && Object.values(state?.cards ?? {}).find(({ number }) => number === route.number);
   return [card && card.title, state?.company?.name].filter(Boolean).join(" · ");
 }
 
 // ---- Going from one place to another ---------------------------------------
 
-/** "street", "nowhere" or a company's id. */
+/** "street", "basement", "nowhere" or a company's id. */
 type Place = string;
 interface Trouble {
   title: string;
@@ -202,14 +224,16 @@ interface Trouble {
 }
 
 /** Shows the place you were in until the doors have shut, and the new one once there's something to see. */
-function Journey({ to, ready, trouble, route, state }: { to: Place; ready: boolean; trouble: Trouble | null; route: Route; state: CompanyState | null }) {
+function Journey({ to, ready, trouble, route, state, basement }: {
+  to: Place; ready: boolean; trouble: Trouble | null; route: Route; state: CompanyState | null; basement: { state: BasementState; live: BasementConnection } | null;
+}) {
   const still = useStill();
   const [shown, setShown] = useState(to);
   const [shut, setShut] = useState(to !== "street");
   const there = shown === to;
-  // The office that's being left keeps what it had.
-  const last = useRef(state);
-  if (there) last.current = state;
+  // The place that's being left keeps what it had.
+  const last = useRef({ state, basement });
+  if (there) last.current = { state, basement };
 
   useEffect(() => {
     if (shown === to) return;
@@ -236,7 +260,9 @@ function Journey({ to, ready, trouble, route, state }: { to: Place; ready: boole
   const here = there ? route : null;
   return (
     <>
-      {shown === "street" ? <Front route={here} entering={there ? null : to} /> : last.current?.company && <Office key={shown} route={here} state={last.current} />}
+      {shown === "street" ? <Front route={here} entering={there ? null : to} />
+        : shown === "basement" ? last.current.basement && <Basement route={here} {...last.current.basement} />
+        : last.current.state?.company && <Office key={shown} route={here} state={last.current.state} />}
       <Doors shut={shut || (there && (trouble !== null || (!ready && to !== "street")))} trouble={there ? trouble : null} waiting={there && !ready} onStreet={to === "street"} />
     </>
   );

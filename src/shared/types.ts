@@ -1,6 +1,7 @@
 // The contract between the server and the website. See docs/design.md.
 // Timestamps are epoch milliseconds. Ids are opaque strings.
 
+import type { BasementEventBody, BasementLive } from "./basement.ts";
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
 /** Every job that somebody can have here. */
@@ -314,7 +315,7 @@ export const DESIGNER = "designer";
 export interface Turn {
   id: string;
   companyId: string;
-  /** An agent id, or DESIGNER. */
+  /** An agent id, DESIGNER, or the basement's TECH. */
   agentId: string;
   cardId: string | null;
   taskId: string | null;
@@ -370,7 +371,9 @@ export type EventBody =
       cardId: string | null;
       taskId: string | null;
     }
-  | { type: "engine.status"; status: EngineStatus };
+  | { type: "engine.status"; status: EngineStatus }
+  /** Only under `BASEMENT` (shared/basement.ts). */
+  | BasementEventBody;
 
 export interface CompanyEvent {
   seq: number;
@@ -512,6 +515,10 @@ export interface Addresses {
 
 // ---- WebSocket /ws --------------------------------------------------------
 
-/** One subscription per socket. Missed events after `after` are sent first. */
+/** One subscription per socket. Missed events after `after` are sent first. `companyId` may be `BASEMENT`. */
 export type ClientMessage = { type: "subscribe"; companyId: string; after: number };
-export type ServerMessage = { type: "event"; event: CompanyEvent } | { type: "error"; error: string };
+export type ServerMessage =
+  | { type: "event"; event: CompanyEvent }
+  | { type: "error"; error: string }
+  /** Only to sockets subscribed to `BASEMENT`. Not stored. */
+  | { type: "basement.live"; live: BasementLive };

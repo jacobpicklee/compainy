@@ -4,6 +4,7 @@ A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager passes each to one of two developers, who builds all of it, and
 a Code Reviewer and a QA tester check the result side by side. If the company has them, a UI/UX Engineer
 takes care of what people see, and the Janitor throws away old build leftovers. The website is a pixel-art office building where you see them at work.
+In its basement, a tech support agent looks after the Mac itself.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -36,11 +37,12 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
 | Leftovers | `src/server/leftovers.ts` | Finds old build leftovers, and which of them are safe to throw away |
 | Cleaning | `src/server/engine/janitor.ts` | When the Janitor throws them away, and what the owner hears |
-| Turns without a card | `src/server/engine/aside.ts`, `chat.ts`, `designer.ts` | Talking with the PM, and the designer |
+| Turns without a card | `src/server/engine/aside.ts`, `chat.ts`, `designer.ts`, `apart.ts` | Talking with the PM, the designer, and the basement's tech, who has no company either |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
 | HTTP | `src/server/http.ts`, `main.ts` | API, WebSocket, serves the website |
+| The basement | `src/shared/basement.ts`, `src/server/basement/`, `src/web/basement/` | Tech support for the Mac: measuring, what's on it, acting under a policy, the tech |
 | Website | `src/web/` | React. The drawing is in `office/`, what you hold close in `near/`, and everything without a page in `lib/` |
 
 Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
@@ -285,9 +287,9 @@ catches up the same day, missed days aren't made up for, and changing the clock 
 
 ## The office
 
-- **The address says where you are.** `/` is the street, `/companies/<id>` an office, and
-  anything after that is something held close over it: a card, the board, a person, the
-  computer. So links, reloading and the back button work. The lift's doors stay shut until
+- **The address says where you are.** `/` is the street, `/companies/<id>` an office, `/basement`
+  the basement, and anything after that is something held close over it: a card, the board, a
+  person, the computer. So links, reloading and the back button work. The lift's doors stay shut until
   the next place has loaded.
 - **The room shows everything the owner needs.** There are no bars or counters around it.
   `src/web/lib/room.ts` turns a company's state into the room: who does what, who stands at the
@@ -316,7 +318,7 @@ catches up the same day, missed days aren't made up for, and changing the clock 
 ## Discord
 
 An extra that starts only if `discord.json` is there. Whatever goes wrong with it, the
-companies go on working.
+companies and the basement go on working.
 
 - **A category per company, a thread per card that needs the owner.** The category has the
   company's name. Only what needs the owner, or is finished, is posted.
@@ -340,6 +342,9 @@ companies go on working.
 - **Nothing is missed or said twice.** The bot reads the event log from where it was, so news
   waits until Discord can be reached. After every reconnect it asks for messages that came in
   between. What it has shown for each card is stored.
+- **The basement** (`basement.ts`) has a category too, with one channel, `tech-support`: see "The
+  basement". It takes its turn in the same queue, but on its own, so trouble with it doesn't keep
+  the companies from being told.
 - **The connection** (`gateway.ts`) is our own, because the usual library can throw where
   nobody can catch it, which would end the agents' turns too.
 
@@ -427,6 +432,134 @@ companies go on working.
   where another program could serve a page on the same port. This only holds while agents
   can't read the data folder or the owner's browser profile, so the sandbox has to deny both.
 - Text from cards, code and messages is shown as Markdown without raw HTML.
+
+## The basement
+
+Tech support for the Mac that compAIny runs on. It took over from mac-commander, a separate Go
+daemon with its own dashboard and Discord bot, so that everything is in one place. It does what
+mac-commander had built: measuring, what is on the Mac, talking with a tech, Discord, and acting
+safely. Dialogs, screenshots, incidents, the daily digest and autopilot rules were never built
+there, and aren't here.
+
+- **Measuring is code; the tech does the thinking.** The server measures the Mac through
+  `bun:ffi` (libproc, sysctl, Mach, IOKit), never by starting a program on a timer: every 2
+  seconds while somebody watches the basement, every 15 otherwise. The last hour stays in memory,
+  and minutes (7 days) and quarter hours (90 days) in the database. What changes slowly (hardware,
+  apps, startup items, ports, security settings) is looked at now and then, at low priority, with
+  a time limit.
+  A source that changed is stored as a new version, says so with `basement.changed`, and waits
+  while the Mac is short of memory or hot. What can't be read says why. Other users' processes
+  can't be measured without admin rights, so they're one row together.
+- **The tech** (Ozzie, `tech/`) is an agent like the designer: no team, no card, no files and no
+  commands, only the basement's tools (`access: "none"`, which also needs no sandbox). His turns run
+  on the engine's plan and limits, beside the cards, and count towards today's usage under the
+  basement's id. He has a daily budget and a model of his own. One turn goes on at a time, for at most
+  10 minutes.
+- **One conversation** goes on between the room and Discord, in one session, until the owner starts
+  it over. What the owner says is stored until it's answered, so a restart or a plan limit loses
+  nothing, and several messages get one answer, where the last was written. While a limit holds him
+  back he says so once. An error is tried once more; the next try is told what
+  the first already did.
+- **He hears how his work orders went.** One that ran starts a turn of its own, in which he checks
+  the result, and his answer goes where the owner said yes. A no, or no answer, he hears with the
+  next message. Hanging up on him, or pausing the basement, ends his turn at once and lets go
+  of what it was about: what runs is finished, and what a rule or autopilot allowed in that turn and
+  hasn't begun doesn't run.
+- **What tools tell him is data.** Text from the Mac is only ever under `untrusted`, and the tags with
+  which the server speaks to him (`owner_message`, `basement_event`) are escaped in everything
+  else (`tech/result.ts`). Even if he believed such a text, the policy still
+  decides what comes of it.
+- **Policy is code.** Every action has a tier, and the policy decides before anything runs, in
+  this order: forbidden (T3) is refused, protected is refused, then the mode and the rules say
+  whether it runs or waits for the owner. The tech can propose, never decide. The policy
+  (`policy/`) is pure: whoever calls it looks up the Mac, the clock and the settings, and passes
+  them in. Its parameters are the only shape of an action, from the website to the hands.
+- **One way in** (`act/orders.ts`), for the tech, the owner's clicks, an undo and a rule: the hands
+  look at it, the policy decides, and then it runs, is refused, or becomes a work order that waits
+  half an hour. The owner's clicks are all or nothing; of what the tech asks for, each thing goes
+  its own way. An answer names the version of the order it saw, and is checked and stored in one
+  step. What isn't ticked in the room is left out; on Discord it goes on waiting.
+- **One at a time** (`act/line.ts`). Right before something runs, the policy is asked again and the
+  hands compare it with what was approved. The database says "running" before it runs and has the
+  result after, so after a crash the next start asks the Mac whether it happened: then it's done;
+  what is harmless to do twice runs again; the rest is marked and told.
+- **Modes.** In Observe nothing runs by itself; in Assist only what a rule allows; on autopilot
+  also what is T1, with a notice and an undo. Autopilot is turned on only in the room. The red
+  button stops everything, but saying no to a work order always works.
+- **Rules** allow, ask or forbid one kind of action. Forbidding beats asking, which beats
+  allowing. One that allows has to name its app, label or storage exactly, and can never be about
+  something that needs the admin password, is local-only or is protected. "Always allow" makes one
+  for exactly the same thing, for 30 days from the room and 7 from Discord. The tech can propose
+  a rule; the owner turns it on in the room. Triggers are stored, but nothing fires them yet.
+- **The protected set** is worked out by the server: everything under `~/.t3/` and the data
+  folder, the processes started from there and what they started, compAIny itself, and macOS's
+  own. Also what started those processes, programs they're connected to, programs installed from a
+  project (a link to it, or the same file as its build), and launch agents that name one. What only
+  looks related, such as a program with a project's name, is suggested, and counts once the owner
+  confirms it. Nothing in the set is quit, cleaned or turned off; the owner can override it in the
+  room, one action at a time. Not for everything: compAIny's own data, cage and service, keys,
+  passwords, mail and browser profiles are forbidden outright, and nothing with the admin password
+  can be overridden. `Basement.protects` is asked right before acting: it looks at the processes
+  again, and until everything was looked at once after a start, it says yes to all.
+- **Local-only.** Some work orders can be answered only in the room, never on Discord: anything
+  that needs the admin password, removing more than 20 GB in a day, turning off a startup item
+  the basement didn't make, and overriding the protected set. The admin password is typed for one
+  work order, sent as the raw body of one request that has to come from the room's own page, and
+  wiped in the browser. It goes to `sudo -S` on stdin, and is overwritten whatever happens. It is
+  never stored, logged, shown to the tech or sent to Discord.
+- **Reversible first.** Files go to the Trash and can be put back, startup items go into the cage
+  (quarantine), quit apps can be opened again. An undo is an ordinary action, too.
+- **The logbook** (`act/logbook.ts`) has every tool call, action, refusal and answer, without
+  secrets. Rows are only added, and each has a hash of itself and the one before; once a day the
+  newest hash is also noted in a file. A row that was changed is told as a critical notice. Reads
+  lose their details after 30 days, and rows go after a year.
+- **The hands** (`ops/index.ts`): `prepare` looks and says exactly what would be done,
+  `run` looks again and does it only if it's still the same thing. Files are told apart by device and inode, processes by number and start
+  time. Refusals ignore case, like the disk. No action goes through a shell.
+- **The helper** (`helper/helper.swift`) does what only AppKit can: running apps, quitting and
+  opening them, the Trash, the lock screen, who signed a file. It is built with the Command Line
+  Tools into the data folder when it's first needed, and again when its source changes. Without
+  the tools, what needs it says how to install them. When an app was last in front is noted here:
+  macOS doesn't keep it.
+- **Storage** (`storage/`) is a fixed list of kinds of space, each with the only folders it may
+  touch. A scan reads names and sizes, in a program of its own at low priority, every six hours
+  and, for what was cleaned, right after. Caches are deleted
+  with the tool's own command where there is one; whatever could be missed is chosen one by one
+  and goes to the Trash. The space freed is measured on the disk. What uninstalled apps left is a
+  guess from several clues, and only likely ones are offered.
+- **Two cages.** The owner's is in `basement/cage/` in the data folder, root's in
+  `/Library/Application Support/compAIny/cage/`. Nothing empties them by itself. All records are in the
+  data folder, so root believes nothing in them without checking it.
+- **As root** only commands from a short list run (`ops/commands.ts`), each with the password given
+  anew. Three wrong passwords in a row lock this for 15 minutes, also across a restart. If sudo
+  asks for no password at all, admin actions are refused: typing one would prove nothing.
+- **With pretend agents** (`COMPAINY_FAKE=1`) nothing is done to the Mac: actions only say what
+  they would have done.
+- **The room is the dashboard** (`src/web/basement/`, in the office's manner). The lights on the racks
+  are the CPU, the water in the tank is memory, and so on; each thing opens what belongs to it at
+  `/basement/<thing>`. The tech walks to where he works, and to the help desk with a clipboard when a
+  work order waits. On the street the basement is cut open under the pavement, with the same light,
+  and the lift has a B.
+- **The website keeps up like in an office.** `lib/connection.ts` is what a company and the basement
+  share: a snapshot, then events after its `seq`, and reconnecting. The basement also gets
+  `basement.live` every 2 seconds while somebody is there or on the street, and fetches the
+  snapshot again for what `basement.changed` names. The contract has bytes, shares and times;
+  `lib/basement-text.ts` puts them in words, and `lib/basement-actions.ts` is the only place in the
+  website that knows the names of an action's parameters.
+- **On Discord** (`src/server/discord/basement.ts`) the owner talks with the tech in
+  `tech-support`. Only what he answers to words from there is posted there. What looks like a
+  password or a token isn't passed on, and nothing is while the basement is paused. After a break,
+  messages older than half an hour are listed but not acted on.
+- **A work order is one card** that is edited until the order is over (`cards.ts`). Its buttons
+  name the order's version, and count only on the newest card. Local-only orders have Deny and
+  where to approve them, and so have those that don't fit on a card, unless they're safe (T1).
+  "Always allow" asks once more. A wrong admin password shows on the card. Names from the Mac are
+  shown without Markdown.
+- **Notices** (`notices.ts`): warnings are posted, critical ones mention the owner. Warnings are
+  held back in quiet hours and over the limit per hour, and summed up later. The same one isn't
+  told again for six hours.
+- **Slash commands** (`commands.ts`) work everywhere on the owner's server, so that `/pause` and
+  `/stop` are never in the wrong place. Pausing takes one tap, resuming two.
 
 ## Later
 
