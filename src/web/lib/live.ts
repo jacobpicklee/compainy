@@ -131,6 +131,8 @@ export class Live {
         this.socket = null;
         socket.close();
         this.waitAndRetry();
+      } else if (message.type !== "event") {
+        // The basement's measurements are for the basement's own page.
       } else if (message.event.body.type === "engine.status") {
         this.deps.onStatus(message.event.body.status);
       } else if (this.view.state && message.event.companyId === this.companyId) {
