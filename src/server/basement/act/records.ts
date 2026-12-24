@@ -38,8 +38,8 @@ export class Records {
   }
 
   /** Something the owner should know. Discord passes on `warn` and `crit`. `print: false` when the printer has it already. */
-  notice(level: Notice["level"], text: string, { print = true } = {}) {
-    const notice: Notice = { id: newId("n"), at: this.options.now(), level, text: clean(text, 1000) };
+  notice(level: Notice["level"], text: string, { print = true, wrongPassword }: { print?: boolean } & Pick<Notice, "wrongPassword"> = {}) {
+    const notice: Notice = { id: newId("n"), at: this.options.now(), level, text: clean(text, 1000), ...(wrongPassword && { wrongPassword }) };
     this.store.tx(() => {
       this.tables.set("notice", notice, KEEP.notices);
       this.emit({ type: "basement.notice", notice });
