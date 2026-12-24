@@ -74,7 +74,7 @@ async function main(): Promise<() => Promise<void>> {
     if (list.length) console.log(`On your other devices, over Tailscale:\n\n  ${list.map((address) => keyLink(address, key)).join("\n  ")}\n`);
   });
 
-  const stopDiscord = startDiscord(engine, home);
+  const stopDiscord = startDiscord({ engine, home, basement, addresses: async () => ({ shared: (await addresses.list())[0] ?? null, local: localAddress(server.port!) }) });
 
   return async () => {
     noteStopped(home);

@@ -103,6 +103,11 @@ say to you has a channel of their own:
 - `design`: the mock-ups and questions of the UI/UX Engineer.
 - `developer`, which both developers share, appears when one of them first has a question for you.
 
+The basement has a category of its own with `tech-support`: talk to Ozzie about this Mac, answer his
+work orders, and hear when something is wrong. `/status`, `/top`, `/storage`, `/mode`, `/new`,
+`/stop`, `/pause` and `/resume` work everywhere on your server. What needs your admin password can
+only be approved in the basement itself.
+
 A question is asked in a thread about its card, and you answer it there. To talk about anything
 else, write to the Project Manager. The others don't chat, and will tell you so.
 
@@ -113,7 +118,7 @@ bun run discord
 It tells you how to make the bot, and gives you the link that adds it to your server. Then
 restart compAIny. Only the owner of the server is listened to, and only they can see the
 channels, unless you change that. What you and your people write there is stored
-by Discord.
+by Discord. If the slash commands are missing, run `bun run discord` again and open the link it gives you.
 
 To stop it, delete `~/.compainy/discord.json` and restart.
 

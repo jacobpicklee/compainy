@@ -1,11 +1,11 @@
 // What the bot asks Discord to do, in our own words. The tests have a pretend one.
 import { DiscordAPIError, REST } from "@discordjs/rest";
 import {
-  ButtonStyle, ChannelType, ComponentType, MessageFlags, OverwriteType, PermissionFlagsBits, Routes, TextInputStyle, ThreadAutoArchiveDuration,
+  ApplicationCommandOptionType, ApplicationCommandType, ButtonStyle, ChannelType, ComponentType, MessageFlags, OverwriteType, PermissionFlagsBits, Routes, TextInputStyle, ThreadAutoArchiveDuration,
 } from "discord-api-types/v10";
 import type {
   APIActionRowComponent, APIButtonComponent, APIChannel, APIMessage, APIThreadChannel, RESTGetAPIGuildResult, RESTPostAPIGuildChannelJSONBody,
-  RESTPostAPIWebhookWithTokenJSONBody,
+  RESTPostAPIWebhookWithTokenJSONBody, RESTPutAPIApplicationGuildCommandsJSONBody,
 } from "discord-api-types/v10";
 
 /** Discord asks every bot to name itself. */
@@ -15,11 +15,17 @@ export interface Hook {
   id: string;
   token: string;
 }
-export interface Button {
-  /** Comes back when it is pressed. */
-  id: string;
-  label: string;
-  look: "good" | "plain";
+export type Button =
+  /** The id comes back when it is pressed. */
+  | { id: string; label: string; look: "good" | "bad" | "plain" }
+  /** Opens a page. */
+  | { url: string; label: string };
+/** What can be typed after a slash. */
+export interface Command {
+  name: string;
+  description: string;
+  /** One choice to make. The value comes back. */
+  option?: { name: string; description: string; required: boolean; choices: { name: string; value: string }[] };
 }
 export interface Post {
   content: string;
@@ -36,6 +42,8 @@ export interface Said {
   /** Of the channel or the thread. */
   channel: string;
   author: string;
+  /** When it was written. */
+  at: number;
   text: string;
   attachments: { name: string; url: string; size: number; isText: boolean }[];
 }
@@ -62,6 +70,8 @@ export interface Discord {
   updateHook(hook: Hook, name: string, face: Buffer): Promise<void>;
   /** Posts as whoever the hook belongs to. Returns the message's id. */
   post(hook: Hook, post: Post): Promise<string>;
+  /** Changes the text and the buttons of a message. */
+  edit(hook: Hook, message: string, post: Pick<Post, "content" | "buttons">): Promise<void>;
   removeButtons(hook: Hook, message: string, thread?: string): Promise<void>;
   /** Posts as the bot itself. */
   say(channel: string, content: string): Promise<void>;
@@ -71,6 +81,12 @@ export interface Discord {
   react(channel: string, message: string, emoji: string): Promise<void>;
   /** Oldest first, at most 100. */
   messagesAfter(channel: string, after: string): Promise<Said[]>;
+  /** Only on this server, and in place of those that were there. */
+  setCommands(commands: Command[]): Promise<void>;
+  /** Answers a command or a press with a message, which only the one who asked sees unless it's `open` to all. */
+  reply(interaction: Interaction, content: string, more?: { buttons?: Button[]; open?: boolean }): Promise<void>;
+  /** Puts this text in the place of the message whose button was pressed. */
+  replace(interaction: Interaction, content: string): Promise<void>;
   /** Takes note of a press without showing anything. */
   acknowledge(interaction: Interaction): Promise<void>;
   /** Tells only the one who pressed, after `acknowledge`. */
@@ -85,10 +101,11 @@ export const refusal = (error: unknown): { code: number; gone: boolean } | null 
     ? { code: Number(error.code), gone: error.status === 404 }
     : null;
 
-export const saidOf = (message: Pick<APIMessage, "id" | "channel_id" | "author" | "content" | "attachments">): Said => ({
+export const saidOf = (message: Pick<APIMessage, "id" | "channel_id" | "author" | "timestamp" | "content" | "attachments">): Said => ({
   id: message.id,
   channel: message.channel_id,
   author: message.author.id,
+  at: Date.parse(message.timestamp),
   text: message.content,
   attachments: message.attachments.map(({ filename, url, size, content_type }) => ({ name: filename, url, size, isText: /^text\//.test(content_type ?? "") })),
 });
@@ -100,9 +117,11 @@ const NO_MENTIONS = { parse: [] };
 
 const row = (buttons: Button[]): APIActionRowComponent<APIButtonComponent> => ({
   type: ComponentType.ActionRow,
-  components: buttons.map(({ id, label, look }) => ({
-    type: ComponentType.Button, custom_id: id, label, style: look === "good" ? ButtonStyle.Success : ButtonStyle.Secondary,
-  })),
+  components: buttons.map((button) =>
+    "url" in button
+      ? { type: ComponentType.Button, label: button.label, url: button.url, style: ButtonStyle.Link }
+      : { type: ComponentType.Button, label: button.label, custom_id: button.id, style: ({ good: ButtonStyle.Success, bad: ButtonStyle.Danger, plain: ButtonStyle.Secondary } as const)[button.look] },
+  ),
 });
 
 export async function openDiscord(token: string, guildId: string): Promise<Discord> {
@@ -142,6 +161,8 @@ export async function openDiscord(token: string, guildId: string): Promise<Disco
       const query = new URLSearchParams({ wait: "true", ...(thread && { thread_id: thread }) });
       return ((await rest.post(Routes.webhook(hook.id, hook.token), { body, files, query, auth: false })) as APIMessage).id;
     },
+    edit: async (hook, message, { content, buttons }) =>
+      void (await rest.patch(Routes.webhookMessage(hook.id, hook.token, message), { body: { content, components: buttons?.length ? [row(buttons)] : [], allowed_mentions: NO_MENTIONS }, auth: false })),
     removeButtons: async (hook, message, thread) =>
       void (await rest.patch(Routes.webhookMessage(hook.id, hook.token, message), {
         body: { components: [], allowed_mentions: NO_MENTIONS },
@@ -156,6 +177,22 @@ export async function openDiscord(token: string, guildId: string): Promise<Disco
     react: async (id, message, emoji) => void (await rest.put(Routes.channelMessageOwnReaction(id, message, encodeURIComponent(emoji)))),
     messagesAfter: async (id, after) =>
       ((await rest.get(Routes.channelMessages(id), { query: new URLSearchParams({ after, limit: "100" }) })) as APIMessage[]).map(saidOf).sort((a, b) => compareIds(a.id, b.id)),
+    async setCommands(commands) {
+      const body = commands.map(({ name, description, option }) => ({
+        name, description, type: ApplicationCommandType.ChatInput,
+        // Hidden from everybody but the owner and admins, and only the owner is answered.
+        default_member_permissions: "0",
+        ...(option && { options: [{ ...option, type: ApplicationCommandOptionType.String }] }),
+      }));
+      await rest.put(Routes.applicationGuildCommands(app.id, guildId), { body: body as RESTPutAPIApplicationGuildCommandsJSONBody });
+    },
+    // 4: a new message. 7: another text in the place of this one.
+    reply: async ({ id, token }, content, { buttons, open = false } = {}) =>
+      void (await rest.post(Routes.interactionCallback(id, token), {
+        body: { type: 4, data: { content, flags: MessageFlags.SuppressEmbeds | (open ? 0 : MessageFlags.Ephemeral), allowed_mentions: NO_MENTIONS, ...(buttons && { components: [row(buttons)] }) } },
+        auth: false,
+      })),
+    replace: async ({ id, token }, content) => void (await rest.post(Routes.interactionCallback(id, token), { body: { type: 7, data: { content, components: [], allowed_mentions: NO_MENTIONS } }, auth: false })),
     // 6: nothing changes on the screen. 9: a window with a text box.
     acknowledge: async ({ id, token }) => void (await rest.post(Routes.interactionCallback(id, token), { body: { type: 6 }, auth: false })),
     whisper: async ({ token }, content) => void (await rest.post(Routes.webhook(app.id, token), { body: { content, flags: MessageFlags.Ephemeral, allowed_mentions: NO_MENTIONS }, auth: false })),

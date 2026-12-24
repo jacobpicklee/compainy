@@ -28,9 +28,9 @@ test("comes back after every kind of interruption", async () => {
     });
   let server = serve();
   const { port } = server;
-  let ready = 0;
+  let [ready, lost] = [0, 0];
   const events: unknown[] = [];
-  const stop = connect({ token: "secret", url: `ws://127.0.0.1:${port}`, firstWaitMs: 5, onReady: () => ready++, onEvent: (type, data) => {
+  const stop = connect({ token: "secret", url: `ws://127.0.0.1:${port}`, firstWaitMs: 5, onReady: () => ready++, onLost: () => lost++, onEvent: (type, data) => {
     events.push([type, data]);
     if (type === "BREAK") throw new Error("a listener that breaks");
   } });
@@ -50,6 +50,7 @@ test("comes back after every kind of interruption", async () => {
 
   sockets.at(-1)!.close(1001);
   await connected(2);
+  expect(lost).toBe(1);
   sockets.at(-1)!.send(JSON.stringify({ op: 7, d: null }));
   await connected(3);
   answers = false; // a line that looks open and isn't

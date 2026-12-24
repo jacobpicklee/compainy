@@ -1,7 +1,8 @@
 // A picture of somebody from the team, for their messages on Discord. The office's art is
 // drawn on canvases, which only browsers have, so this brings the few parts of one it uses.
+import { TECH_LOOK } from "../../web/basement/art.ts";
 import { isWorker, type Agent, type Company } from "../../shared/types.ts";
-import { drawOn, person, PORTRAIT } from "../../web/office/art/art.ts";
+import { drawOn, person, PORTRAIT, type Look } from "../../web/office/art/art.ts";
 import { dressed } from "../../web/office/christmas.ts";
 import { lookOf, styleOf } from "../../web/office/looks.ts";
 import { png } from "../png.ts";
@@ -65,12 +66,19 @@ const SIDE = 34;
 
 /** Head and shoulders in front of the office's wall, as a PNG. */
 export function faceOf(agent: Agent, company: Company, christmas: boolean): Buffer {
+  return portrait(christmas && isWorker(agent) ? dressed(lookOf(agent), agent.role) : lookOf(agent), styleOf(company.theme ?? null).wallColour);
+}
+
+/** The basement's tech, dressed as the room dresses him, in front of its bricks. */
+export const techFace = (christmas: boolean): Buffer => portrait(christmas ? dressed(TECH_LOOK, "pm") : TECH_LOOK, BRICKS);
+const BRICKS = "#3b4152";
+
+function portrait(look: Look, wall: string): Buffer {
   drawOn(() => new Raster() as unknown as HTMLCanvasElement);
-  const look = christmas && isWorker(agent) ? dressed(lookOf(agent), agent.role) : lookOf(agent);
   const figure = person(look, "standing").picture as unknown as Raster;
   const picture = new Raster();
   picture.width = picture.height = SIDE;
-  picture.fillStyle = styleOf(company.theme ?? null).wallColour;
+  picture.fillStyle = wall;
   picture.fillRect(0, 0, SIDE, SIDE);
   picture.drawImage(figure, Math.round(SIDE / 2 - figure.width / 2), 3 - PORTRAIT.y);
   return png(picture, 8);

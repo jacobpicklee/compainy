@@ -26,13 +26,15 @@ export interface GatewayOptions {
   url?: string;
   /** Connected, for the first time or again. Anything may have happened since the last time. */
   onReady(): void;
+  /** The connection that was ready is gone. */
+  onLost?(): void;
   onEvent(type: string, data: unknown): void;
   /** For the tests. */
   firstWaitMs?: number;
 }
 
 /** Stays connected until the returned function is called. */
-export function connect({ token, url = "wss://gateway.discord.gg/?v=10&encoding=json", onReady, onEvent, firstWaitMs = FIRST_WAIT_MS }: GatewayOptions): () => void {
+export function connect({ token, url = "wss://gateway.discord.gg/?v=10&encoding=json", onReady, onLost, onEvent, firstWaitMs = FIRST_WAIT_MS }: GatewayOptions): () => void {
   let socket: WebSocket | null = null;
   let stopped = false;
   let wait = firstWaitMs;
@@ -59,6 +61,7 @@ export function connect({ token, url = "wss://gateway.discord.gg/?v=10&encoding=
         // It was closed already.
       }
       if (stopped) return;
+      if (readyAt) onLost?.();
       // A connection that keeps breaking right away shouldn't be asked for all the time.
       if (readyAt && Date.now() - readyAt > STEADY_MS) wait = firstWaitMs;
       const fatal = code === null ? undefined : FATAL[code];

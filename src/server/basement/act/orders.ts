@@ -308,7 +308,7 @@ export class Orders {
       if (!password.length || password.length > MAX_PASSWORD) throw new Refusal("Type the admin password, on one line.", 400);
       await this.options.around.ready();
       unlocked = await hands.unlock(password);
-      this.tried(unlocked);
+      this.tried(id, unlocked);
       if (!unlocked.ok) throw new Refusal(unlocked.said, unlocked.why === "wrong" || unlocked.why === "locked" ? 403 : 409);
       await line.add(this.store(id, answer, from, true), unlocked.session);
       return this.get(id);
@@ -320,15 +320,16 @@ export class Orders {
   }
 
   /** Writes down that a password was tried, and how that ended. */
-  private tried(unlocked: Unlocked) {
+  private tried(orderId: string, unlocked: Unlocked) {
     const { situation, logbook, records, tables } = this.options;
     situation.block(unlocked.ok ? null : unlocked.why === "no password needed" ? "no_password" : unlocked.why === "not an admin" ? "not_admin" : null);
     tables.store.tx(() => {
       const wrong = !unlocked.ok && unlocked.wrong !== undefined ? { wrong: unlocked.wrong } : {};
       logbook.write({ kind: "password", tool: "admin_password", tier: "T2", what: "The admin password was typed", decision: unlocked.ok ? "allowed" : "failed", by: "you", result: unlocked.ok ? "It was right." : unlocked.said, more: wrong });
       if (unlocked.ok) return;
-      if (unlocked.why === "locked") records.notice("crit", `A wrong admin password was typed 3 times in the basement. ${unlocked.said}`);
-      else if (unlocked.why === "wrong") records.notice("warn", unlocked.said);
+      const about = unlocked.wrong === undefined ? {} : { wrongPassword: { orderId, n: unlocked.wrong } };
+      if (unlocked.why === "locked") records.notice("crit", `A wrong admin password was typed 3 times in the basement. ${unlocked.said}`, about);
+      else if (unlocked.why === "wrong") records.notice("warn", unlocked.said, about);
     });
   }
 

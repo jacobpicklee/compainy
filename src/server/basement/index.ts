@@ -1,7 +1,7 @@
 // The basement: looks after the Mac that compAIny runs on. This is its service, which starts and
 // stops with the server. Here it measures, looks at what's on the Mac, and works out what may
-// not be touched. Acting on it is `acting` (act/index.ts). The tech and Discord come on top, see
-// later.ts, and these are their ways in:
+// not be touched. Acting on it is `acting` (act/index.ts). The tech comes on top, see later.ts, and
+// Discord (../discord/basement.ts). These are their ways in:
 //
 //   acting.propose(requests, { why, turn, ownerStarted })   the tech wants something done
 //   acting.answer(orderId, { answer, items, always, rev }, { via: "discord" })
@@ -11,6 +11,7 @@
 //   acting.rules.propose(draft)       a rule, which waits for the owner
 //   acting.records.mode() / paused() / settings(), and acting.setMode(change, "discord")
 //   snapshot(), read(series, range), process(pid)            what is known about the Mac
+//   onDiscord(state)                  how the bot stands, for the room
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { cpus, homedir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +42,7 @@ import { extensions, locksOf, macos, network, security, type Setting } from "./o
 import { openTable, type ProcessTable } from "./observe/table.ts";
 import type { Hands } from "./ops/index.ts";
 import { BasementStore, MINUTE } from "./store.ts";
+import { TechStub } from "./tech-stub.ts";
 
 export type { Mark, Target } from "./observe/guard.ts";
 
@@ -94,6 +96,7 @@ export class Basement {
   readonly inventory: Inventory;
   /** Doing something about it all: work orders, the logbook, rules, the notebook. */
   readonly acting: Acting;
+  readonly tech: TechStub;
   private meter: Meter;
   private sweep: Sweep;
   private history: History;
@@ -109,6 +112,7 @@ export class Basement {
   private toldGuardAt = -Infinity;
   private bundles = new Map<string, string | null>();
   private stopped = false;
+  private discord: BasementSnapshot["discord"] = null;
   private refreshing: Promise<void> = Promise.resolve();
 
   constructor(private options: BasementOptions) {
@@ -116,6 +120,7 @@ export class Basement {
     this.table = table;
     this.clock = clock;
     this.store = new BasementStore(store);
+    this.tech = new TechStub(store);
     this.meter = new Meter(read);
     this.sweep = new Sweep(table);
     this.history = new History(this.store, clock().wall);
@@ -190,8 +195,16 @@ export class Basement {
       ports: this.items<Listener>("ports").sort((a, b) => a.port - b.port).map((listener) => portRow(listener, this.sweep, this.guard)),
       guarded: this.guard.entries(),
       suggested: this.guard.suggested(),
+      discord: this.discord,
       seq: this.options.store.lastSeq(),
     };
+  }
+
+  /** The bot was set up, or its line opened or broke. */
+  onDiscord(state: NonNullable<BasementSnapshot["discord"]>) {
+    if (this.stopped || (this.discord?.connected === state.connected && this.discord.channel === state.channel)) return;
+    this.discord = state;
+    this.changed("discord");
   }
 
   read(series: SeriesId, range: Range): MetricsHistory {

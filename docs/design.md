@@ -318,7 +318,7 @@ catches up the same day, missed days aren't made up for, and changing the clock 
 ## Discord
 
 An extra that starts only if `discord.json` is there. Whatever goes wrong with it, the
-companies go on working.
+companies and the basement go on working.
 
 - **A category per company, a thread per card that needs the owner.** The category has the
   company's name. Only what needs the owner, or is finished, is posted.
@@ -342,6 +342,9 @@ companies go on working.
 - **Nothing is missed or said twice.** The bot reads the event log from where it was, so news
   waits until Discord can be reached. After every reconnect it asks for messages that came in
   between. What it has shown for each card is stored.
+- **The basement** (`basement.ts`) has a category too, with one channel, `tech-support`: see "The
+  basement". It takes its turn in the same queue, but on its own, so trouble with it doesn't keep
+  the companies from being told.
 - **The connection** (`gateway.ts`) is our own, because the usual library can throw where
   nobody can catch it, which would end the agents' turns too.
 
@@ -528,9 +531,20 @@ there, and aren't here.
   snapshot again for what `basement.changed` names. The contract has bytes, shares and times;
   `lib/basement-text.ts` puts them in words, and `lib/basement-actions.ts` is the only place in the
   website that knows the names of an action's parameters.
-- **Discord.** The tech posts in a channel of his own, `tech-support`, and reads only the owner
-  there. Work orders come with buttons; local-only ones only with Deny. Notices obey quiet hours
-  and a limit per hour.
+- **On Discord** (`src/server/discord/basement.ts`) the owner talks with the tech in
+  `tech-support`. Only what he answers to words from there is posted there. What looks like a
+  password or a token isn't passed on, and nothing is while the basement is paused. After a break,
+  messages older than half an hour are listed but not acted on.
+- **A work order is one card** that is edited until the order is over (`cards.ts`). Its buttons
+  name the order's version, and count only on the newest card. Local-only orders have Deny and
+  where to approve them, and so have those that don't fit on a card, unless they're safe (T1).
+  "Always allow" asks once more. A wrong admin password shows on the card. Names from the Mac are
+  shown without Markdown.
+- **Notices** (`notices.ts`): warnings are posted, critical ones mention the owner. Warnings are
+  held back in quiet hours and over the limit per hour, and summed up later. The same one isn't
+  told again for six hours.
+- **Slash commands** (`commands.ts`) work everywhere on the owner's server, so that `/pause` and
+  `/stop` are never in the wrong place. Pausing takes one tap, resuming two.
 
 ## Later
 
