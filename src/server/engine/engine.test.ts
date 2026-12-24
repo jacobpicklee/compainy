@@ -66,6 +66,23 @@ test("autoMerge finishes without the owner, but a dirty checkout still brings it
   expect(await readFile(join(world.repo, "README.md"), "utf8")).toBe("# Half an idea\n");
 });
 
+test("a card that conflicts while it merges by itself is sorted out, its merge read, and then merged", async () => {
+  await create();
+  await world.engine.updateCompany(world.company.id, { settings: { autoMerge: true } });
+  let hasMoved = false;
+  world.script = (request) => {
+    if (request.role !== "qa" || hasMoved) return;
+    hasMoved = true;
+    return ownersOwnLine().then(() => call(request, "submit_review", { findings: [], looked: "l", bubble: "b" })).then(() => ok());
+  };
+  const { id } = world.add("Add a thing [conflict]");
+  await world.inColumn(id, "done");
+  expect(world.store.task(id)!.verdicts!.map(({ role, onlyMerge }) => `${role} ${onlyMerge ?? false}`).sort()).toEqual(["qa false", "reviewer false", "reviewer true"]);
+  const text = await readFile(join(world.repo, "fake-work/shared.txt"), "utf8");
+  expect(text).toContain("The owner's own line");
+  expect(text).toContain("Add a thing: card 1");
+});
+
 /** A company whose deploy copies the files in its checkout, unless `broken` is there. Not .git, where the server may be tidying up. */
 async function createDeploying(options?: Partial<EngineOptions>) {
   await create(options);
