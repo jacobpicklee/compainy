@@ -181,7 +181,7 @@ function finish(it: Room, { fillers, tree, view, walls, ...rest }: Plan, { theme
   const at = (place: Placed["prop"]["place"]) => props.filter((prop) => prop.place === place);
   const wall = hang(walls, at("wall"), floor, christmas ? 13 : 8, [rest.lift, rest.lights, ...it.things.filter(({ z }) => z < floor + 20)]);
   const space: Space = {
-    w, h, floor, owner,
+    w, h, floor, owner, rugs: it.rugs,
     blocked: [...it.blocked, ...blocked],
     solid: [
       ...it.things, rest.board, rest.lift, rest.lights, tray, { x: owner.x, y: owner.y - 2, w: 56, h: 62 },
@@ -206,7 +206,7 @@ function finish(it: Room, { fillers, tree, view, walls, ...rest }: Plan, { theme
 /** Candy canes, where there's still a corner for them. */
 const canes = (w: number, h: number): Filler[] => [["cane", w - 18, h - 8, 4], ["cane", 5, h - 8, 4]];
 
-export const WIDE = { w: 470, h: 290 };
+export const WIDE = { w: 470, h: 270 };
 export const TALL = { w: 250, h: 470 };
 
 const fit = (width: number, height: number, room: typeof WIDE) => Math.min(width / room.w, height / room.h);
@@ -227,10 +227,18 @@ export function arrange(width: number, height: number, christmas = false, theme:
   return isWide(width, height) ? wide(Math.max(WIDE.w, width), Math.max(WIDE.h, height), style) : tall(Math.max(TALL.w, width), Math.max(TALL.h, height), style);
 }
 
+/** Two who do the same kind of work, side by side on a rug. `x` is its middle. */
+function pair<Left extends DeskRole, Right extends DeskRole>({ rugs }: Room, x: number, y: number, facing: Desk["facing"], left: Left, right: Right) {
+  const from = Math.round(x) - PAIR / 2;
+  rugs.push({ x: from - 10, w: PAIR + 20, ...(facing === "south" ? { y: y + 12, h: 36 } : { y: y + 20, h: 44 }) });
+  return { [left]: desk(left, from, y, facing), [right]: desk(right, from + PAIR - 56, y, facing) } as Record<Left | Right, Desk>;
+}
+const PAIR = 148;
+
 function wide(w: number, h: number, style: Style): Layout {
   const it = room(), { put, rugs } = it;
   const spare = h - WIDE.h;
-  const floor = Math.round(92 + spare * 0.22);
+  const floor = Math.round(88 + spare * 0.22);
   const big = w >= 560;
 
   // Along the wall, from the kitchen to the lift.
@@ -245,26 +253,27 @@ function wide(w: number, h: number, style: Style): Layout {
   const boardW = Math.min(150, to - from);
   const board = { x: Math.round((from + to - boardW) / 2), y: 12, w: boardW, h: floor - 32 };
 
-  // The lounge on the left, the desks in the middle, yours at the front.
-  const couches = lounge(it, 16, Math.round(floor + 46 + spare * 0.3), true);
-  const start = 124;
-  const pitch = Math.min(150, (w - 8 - start) / 3);
-  const column = (i: number) => Math.round(start + (w - 8 - start - pitch * 3) / 2 + i * pitch + (pitch - 56) / 2 + 6);
-  const back = Math.round(floor + 46 + spare * 0.2), front = Math.round(back + 74 + spare * 0.36);
+  // The lounge on the left. Then the way a card goes: the PM by the board, those who build in front
+  // of them, those who check on the other side, and you in front of those.
+  const couches = lounge(it, 16, Math.round(floor + 36 + spare * 0.3), true);
+  const start = 118;
+  const left = start + (w - 8 - start) * 0.27;
+  // The Code Reviewer's head is next to the Janitor, not in front of them.
+  const right = big ? brooms - 50 : w - 84;
+  const back = Math.round(floor + 42 + spare * 0.2), front = Math.round(back + 70 + spare * 0.36);
+  const pm = Math.round(left) - 28;
+  rugs.push({ x: pm - 10, y: back + 12, w: 76, h: 36 });
   const desks: Layout["desks"] = {
-    pm: desk("pm", column(0), back, "south"),
-    qa: desk("qa", column(1), back, "south"),
-    reviewer: desk("reviewer", column(2), back, "south"),
-    senior_dev: desk("senior_dev", column(0), front, "north"),
-    // Visitors stand behind the desk, to leave the space next to it free.
-    uiux: { ...desk("uiux", column(1), front, "north"), visit: stand("uiux-visit", column(1) + 28, front - 3) },
+    pm: desk("pm", pm, back, "south"),
+    ...pair(it, left, front, "north", "senior_dev", "uiux"),
+    ...pair(it, right, back, "south", "qa", "reviewer"),
   };
-  const yours = owner(Math.min(column(2) - 12, w - 100), front + 10);
+  const yours = owner(right - 28, front + 2);
   rugs.push({ x: yours.x - 46, y: yours.y + 20, w: 112, h: Math.min(48, h - yours.y - 22) });
   const fillers: Filler[] = [["plant_flower", 2, floor + 42, 8]];
-  if (!style.christmas && column(0) > 200) fillers.push(["printer", 136, h - 12, 10]);
-  if (column(2) + 58 < w - 28) fillers.push(["plant_tall", w - 28, floor + 52, 8]);
-  if (pitch > 130) fillers.push(["fish_tank", column(1) + 72, back + 34, 14]);
+  const between = [pm + 66, desks.qa.x - 10] as const;
+  if (between[1] - between[0] > 52) fillers.push(["printer", Math.round((between[0] + between[1]) / 2) - 14, back + 34, 10]);
+  if (big) fillers.push(["fish_tank", w - 66, h - 12, 14], ["plant_tall", w - 28, floor + 52, 8]);
 
   return finish(it, {
     w, h, floor, lift, lights, board, desks, owner: yours, fillers, closet: closet(it, brooms, floor),
@@ -286,7 +295,6 @@ function tall(w: number, h: number, style: Style): Layout {
   const it = room(), { put, rugs } = it;
   const spare = h - TALL.h;
   const floor = Math.round(92 + spare * 0.12);
-  const column = (i: number) => Math.round((w / 2) * i + (w / 2 - 56) / 2 + 8);
 
   put("pantry_small", 4, floor + 10, 12);
   const lift = { x: w - 68, y: floor - 53, w: 64, h: 56 };
@@ -295,19 +303,19 @@ function tall(w: number, h: number, style: Style): Layout {
   const boardW = Math.min(style.theme ? 110 : 118, lift.x - 26);
   const board = { x: style.theme ? 7 : Math.round((lift.x - 16 - boardW) / 2 + 4), y: 8, w: boardW, h: Math.min(46, floor - 52) };
 
-  const first = Math.round(floor + 46 + spare * 0.15), second = Math.round(first + 66 + spare * 0.2), third = Math.round(second + 66 + spare * 0.25);
+  // From top to bottom the way a card goes: the PM, those who build, those who check, and you.
+  const first = Math.round(floor + 46 + spare * 0.16), second = Math.round(first + 72 + spare * 0.26), third = Math.round(second + 96 + spare * 0.27);
+  const pm = Math.round(w / 4) - 24;
+  rugs.push({ x: pm - 10, y: first + 12, w: 76, h: 36 });
   const desks: Layout["desks"] = {
-    pm: desk("pm", column(0), first, "south"),
-    qa: desk("qa", column(1), first, "south"),
-    reviewer: desk("reviewer", column(0), second, "south"),
-    senior_dev: desk("senior_dev", column(0), third, "north"),
-    // Visitors stand on the right, to leave the middle of the room free.
-    uiux: { ...desk("uiux", column(1), third, "north"), visit: stand("uiux-visit", column(1) + 69, third + 46) },
+    pm: desk("pm", pm, first, "south"),
+    ...pair(it, w / 2, second, "north", "senior_dev", "uiux"),
+    ...pair(it, w / 2, third, "south", "qa", "reviewer"),
   };
-  put("bookshelf", column(0) + 62, first + 31, 12, "shelf");
-  const couches = lounge(it, w - 94, Math.round(third + 72 + spare * 0.15), false);
+  const couches = lounge(it, w - 94, first - 16, false);
   const yours = owner(Math.round(w / 2) - 22, h - 60);
   rugs.push({ x: yours.x - 48, y: yours.y + 20, w: 114, h: 38 });
+  put("bookshelf", w - 38, h - 12, 12, "shelf");
 
   return finish(it, {
     w, h, floor, lift, lights, board, desks, owner: yours, closet: closet(it, 88, floor),

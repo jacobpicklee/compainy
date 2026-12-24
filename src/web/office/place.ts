@@ -83,6 +83,8 @@ export interface Room extends Pick<Layout, "w" | "h" | "floor"> {
   solid: Box[];
   /** Where the floor isn't free. */
   blocked: Box[];
+  /** Better left to the desks and couches on them. */
+  rugs: Box[];
   /** Where people go. They have to be able to get there, and be seen there. */
   spots: Spot[];
   /** Where somebody waits for the owner. Nothing distracts from that. */
@@ -108,7 +110,7 @@ const STEP = 4;
 export function stand(room: Room, props: OfficeProp[]): Placed[] {
   const placed: Placed[] = [];
   // All over the room, however large it is.
-  const apart = Math.max(80, room.w * 0.27);
+  const apart = Math.max(80, Math.max(room.w, room.h) * 0.27);
   for (const prop of props) {
     const { w, h } = cut(prop);
     if (!w) continue;
@@ -121,7 +123,8 @@ export function stand(room: Room, props: OfficeProp[]): Placed[] {
         const edge = Math.min(x - 3, room.w - 3 - w - x, last - base, base - first);
         const near = placed.reduce((sum, other) => sum + Math.max(0, apart - Math.hypot(other.x + other.w / 2 - x - w / 2, other.z - base)), 0);
         const owner = Math.max(0, 70 - Math.hypot(room.owner.x - x - w / 2, room.owner.y - base));
-        places.push({ box, cost: edge + near * 0.4 + owner * 0.8 });
+        const onRug = room.rugs.some((rug) => overlap(footprint(box), rug, 2)) ? 100 : 0;
+        places.push({ box, cost: edge + near * 0.4 + owner * 0.8 + onRug });
       }
     places.sort((a, b) => a.cost - b.cost);
     const spot = places.find(({ box }) => fits(room, box));
