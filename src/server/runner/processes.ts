@@ -21,8 +21,9 @@ export interface Measured {
   written: number;
 }
 
-function load() {
-  const { symbols: c } = dlopen("/usr/lib/libSystem.B.dylib", {
+/** What is called in macOS's own library, here and by the basement (src/server/basement/observe/). */
+const openLibSystem = () =>
+  dlopen("/usr/lib/libSystem.B.dylib", {
     sandbox_check: {
       // The path is a variadic argument, which arm64 macOS passes on the stack:
       // the unused ones fill the registers.
@@ -32,9 +33,25 @@ function load() {
     proc_listpids: { args: [T.u32, T.u32, T.ptr, T.i32], returns: T.i32 },
     proc_pid_rusage: { args: [T.i32, T.i32, T.ptr], returns: T.i32 },
     proc_name: { args: [T.i32, T.ptr, T.u32], returns: T.i32 },
+    proc_pidpath: { args: [T.i32, T.ptr, T.u32], returns: T.i32 },
+    proc_pidinfo: { args: [T.i32, T.i32, T.u64, T.ptr, T.i32], returns: T.i32 },
+    proc_pidfdinfo: { args: [T.i32, T.i32, T.i32, T.ptr, T.i32], returns: T.i32 },
     sysctlbyname: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.u64], returns: T.i32 },
-  });
-  const text = (value: string) => Buffer.from(`${value}\0`);
+    sysctl: { args: [T.ptr, T.u32, T.ptr, T.ptr, T.ptr, T.u64], returns: T.i32 },
+    mach_host_self: { args: [], returns: T.u32 },
+    mach_timebase_info: { args: [T.ptr], returns: T.i32 },
+    host_statistics64: { args: [T.u32, T.i32, T.ptr, T.ptr], returns: T.i32 },
+    notify_register_check: { args: [T.ptr, T.ptr], returns: T.u32 },
+    notify_get_state: { args: [T.i32, T.ptr], returns: T.u32 },
+  }).symbols;
+let opened: ReturnType<typeof openLibSystem> | null = null;
+export const libSystem = () => (opened ??= openLibSystem());
+
+/** Text as C has it. */
+export const text = (value: string) => Buffer.from(`${value}\0`);
+
+function load() {
+  const c = libSystem();
   const operation = text("file-read-data");
   const usage = new BigUint64Array(64);
   const name = Buffer.alloc(64);

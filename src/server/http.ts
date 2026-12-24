@@ -4,7 +4,10 @@
 import type { HTMLBundle, Server, ServerWebSocket } from "bun";
 import { z } from "zod";
 import { SOCKET_PROTOCOL } from "../shared/auth.ts";
+import { BASEMENT, type GuardRequest } from "../shared/basement.ts";
 import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatus, OPTIONAL_ROLES, type ServerMessage } from "../shared/types.ts";
+import type { Basement } from "./basement/index.ts";
+import { RANGE_IDS, SERIES } from "./basement/observe/history.ts";
 import type { Engine } from "./engine/index.ts";
 import { cleaning, cleanNow } from "./engine/janitor.ts";
 import { messageOf, Refusal } from "./errors.ts";
@@ -54,7 +57,13 @@ const schemas = {
   settings: z
     .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable(), christmas: z.enum(["auto", "on", "off"]) })
     .partial(),
+  rescan: z.object({ parts: z.array(z.enum(["drawers", "reclaimable", "volumes", "cage", "startup", "locks", "ports", "guarded", "suggested"])).min(1).max(9) }),
+  guard: z.union([
+    z.object({ confirm: z.string().min(1).max(5000) }),
+    z.object({ add: z.object({ name, path: z.string().trim().min(1).max(4000).optional(), bundleId: name.optional(), label: z.string().trim().min(1).max(250).optional() }) }),
+  ]) satisfies z.ZodType<GuardRequest>,
 };
+const historyQuery = z.object({ series: z.enum(SERIES), range: z.enum(RANGE_IDS) });
 
 const clientMessage = z.object({
   type: z.literal("subscribe"),
@@ -69,11 +78,15 @@ const eventsQuery = z.object({
 
 interface SocketData {
   companyId: string | null;
+  /** Ends what the basement sends it. */
+  leave?: () => void;
 }
 type Socket = ServerWebSocket<SocketData>;
 
 export interface ServerOptions {
   engine: Engine;
+  /** Without it, everything about the basement is refused. */
+  basement?: Basement | undefined;
   port: number;
   /** Wanted for everything but the website's own files. See shared/auth.ts. */
   key: string;
@@ -84,7 +97,7 @@ export interface ServerOptions {
   development?: boolean;
 }
 
-export function startServer({ engine, port, key, website, addresses, development = false }: ServerOptions): Server<SocketData> {
+export function startServer({ engine, basement, port, key, website, addresses, development = false }: ServerOptions): Server<SocketData> {
   const { store } = engine;
   const sockets = new Set<Socket>();
   const send = (socket: Socket, message: ServerMessage) => socket.send(JSON.stringify(message));
@@ -122,7 +135,12 @@ export function startServer({ engine, port, key, website, addresses, development
       }
     };
 
-  // ---- The API. See shared/types.ts.
+  const downstairs = (): Basement => {
+    if (!basement) throw new Refusal("The basement is closed. The server's log says why.", 503);
+    return basement;
+  };
+
+  // ---- The API. See shared/types.ts, and shared/basement.ts.
 
   const api = {
     "/api/status": { GET: route(() => engine.status()) },
@@ -196,6 +214,29 @@ export function startServer({ engine, port, key, website, addresses, development
         return new Response(file, { headers: { "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "private, max-age=31536000, immutable" } });
       }),
     },
+    "/api/basement": { GET: route(() => downstairs().snapshot()) },
+    "/api/basement/history": {
+      GET: route((request) => {
+        const { series, range } = check(Object.fromEntries(new URL(request.url).searchParams), historyQuery);
+        return downstairs().read(series, range);
+      }),
+    },
+    "/api/basement/processes/:pid": {
+      GET: route<"/api/basement/processes/:pid">((request) => downstairs().process(check(Number(request.params.pid), z.number().int().min(1)))),
+    },
+    "/api/basement/rescan": {
+      POST: route(async (request) => {
+        await downstairs().rescan((await read(request, schemas.rescan)).parts);
+        return {};
+      }),
+    },
+    "/api/basement/guarded": { POST: route(async (request) => downstairs().protect(await read(request, schemas.guard))) },
+    "/api/basement/guarded/:id": {
+      DELETE: route<"/api/basement/guarded/:id">((request) => {
+        downstairs().unprotect(request.params.id);
+        return {};
+      }),
+    },
     "/api/*": route(() => {
       throw new Refusal("There is nothing at this address.", 404);
     }),
@@ -205,7 +246,10 @@ export function startServer({ engine, port, key, website, addresses, development
 
   const subscribe = (socket: Socket, { companyId, after }: ClientMessage) => {
     socket.data.companyId = null;
-    if (!store.company(companyId)) throw new Refusal("That company doesn't exist.");
+    socket.data.leave?.();
+    delete socket.data.leave;
+    if (companyId === BASEMENT) downstairs();
+    else if (!store.company(companyId)) throw new Refusal("That company doesn't exist.");
     // Happens when the data folder was replaced. The website then loads everything again.
     if (!store.hasEventsSince(after)) throw new Refusal("The event log doesn't go on from there. Load the company again.");
     // Nothing else runs between reading the log and subscribing, so no event is missed or sent twice.
@@ -216,6 +260,7 @@ export function startServer({ engine, port, key, website, addresses, development
       seq = events.at(-1)!.seq;
     }
     socket.data.companyId = companyId;
+    if (companyId === BASEMENT) socket.data.leave = downstairs().watch((live) => send(socket, { type: "basement.live", live }));
   };
 
   // Not stored, so it has no number.
@@ -262,7 +307,10 @@ export function startServer({ engine, port, key, website, addresses, development
         sockets.add(socket);
         send(socket, { type: "event", event: statusEvent(engine.status()) });
       },
-      close: (socket) => void sockets.delete(socket),
+      close(socket) {
+        sockets.delete(socket);
+        socket.data.leave?.();
+      },
       message(socket, data) {
         try {
           subscribe(socket, check(JSON.parse(String(data)), clientMessage));

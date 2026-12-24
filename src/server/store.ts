@@ -173,6 +173,11 @@ export class Store {
     this.db.close();
   }
 
+  /** For a part with tables of its own, such as the basement's. It writes inside `tx`. */
+  get database(): Database {
+    return this.db;
+  }
+
   /** Called with the events of each transaction, once it has committed. */
   onCommit(listener: (events: CompanyEvent[]) => void): () => void {
     this.listeners.add(listener);
