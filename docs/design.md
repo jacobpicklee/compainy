@@ -3,9 +3,7 @@
 A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager passes each to one developer, who builds all of it, and
 a Code Reviewer and a QA tester check the result side by side. If the company has them, a UI/UX Engineer
-takes care of what people see, InfoSec checks too, Muse suggests what to do next,
-the Janitor throws away old build leftovers, and the Coach suggests how to keep mistakes from
-repeating. The website is a pixel-art office building where you see them at work.
+takes care of what people see, and the Janitor throws away old build leftovers. The website is a pixel-art office building where you see them at work.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -38,9 +36,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
 | Leftovers | `src/server/leftovers.ts` | Finds old build leftovers, and which of them are safe to throw away |
 | Cleaning | `src/server/engine/janitor.ts` | When the Janitor throws them away, and what the owner hears |
-| Once a day or a week | `src/server/engine/daily.ts` | When something that happens daily or weekly is due |
-| Looking back | `src/server/engine/coach.ts` | What the Coach reads, and when |
-| Turns without a card | `src/server/engine/aside.ts`, `errand.ts` | Talking, the designer, Muse's ideas and the Coach's week |
+| Turns without a card | `src/server/engine/aside.ts`, `chat.ts`, `designer.ts` | Talking with the PM, and the designer |
 | Themes | `src/server/theme.ts`, `example-theme.ts` | Checks how an office looks; one finished example |
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
@@ -61,22 +57,19 @@ vulnerabilities in `vulnerabilities/`.
 | UI/UX Engineer (optional) | Opus 5.6, medium | code | `submit_mockup`, `finish_mockup`, `submit_work`, `ask_owner`, `reply` |
 | Code Reviewer (optional) | Opus 5.6, high | test | `submit_review` |
 | QA | Sonnet 5.6, high | test | `submit_review` |
-| InfoSec (optional) | Opus 5.6, high | test | `submit_review` |
-| Muse (optional) | Opus 5.5, medium | read | `suggest_ideas`, `make_card`, `pass_on_idea`, `reply` |
 | Janitor (optional) | none | none | none: they are ordinary code |
-| Coach (optional) | Opus 5.5, medium | read | `submit_coaching` |
 
-New companies get one of each except InfoSec, with a name and a small personality. Model and
+New companies get one of each, with a name and a small personality. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
-that job. An Architect and a Junior Developer used to work here too. Nobody can hire them any more, and
-those there were are `away`, because old cards name them.
+that job. An Architect, a Junior Developer, InfoSec, Muse and a Coach used to work here too: they are `away`
+for good, and only their names are left, for the old cards that have them (`FORMER_ROLES`).
 
 **How they work.** Every role that has turns gets rules of its own in its system prompt (`CRAFT` in
 `engine/prompts.ts`), and each job adds what only that job needs. They are based on
 [pstack](https://github.com/cursor/plugins/tree/main/pstack), which isn't installed: it is made
 for one agent that does everything, starts helpers and commits, and here the server does that.
 
-**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer, InfoSec, Muse, the Janitor and the Coach go, and hire them, at any time.
+**Hiring.** The owner can let the UI/UX Engineer, the Code Reviewer and the Janitor go, and hire them, at any time.
 Companies from before these roles existed start without them. Whoever is let go is only marked
 `away`, because old cards name them, and it's the same person who comes back. They get no jobs and
 no prompt names them as a colleague. A job they haven't finished is stopped, and the card goes on
@@ -88,31 +81,6 @@ medium, read access, only the tool `submit_theme`): colours, the view, pets and 
 drawings from the project's world, plus some for Christmas. It comes once by itself when a
 company is created on a repo with files, and again when the owner asks, with a wish if they
 like. A theme with mistakes goes back to it with the drawing and the row to fix.
-
-**Muse** suggests what the project could have next (`engine/muse.ts`). They have no part in the cards,
-so their colleagues aren't told about them.
-
-- **Once a day,** from 9:00, one turn reads the project and hands in up to three ideas, or none if
-  nothing is good enough. It knows the earlier ideas, what became of them and why. It's skipped
-  when 9 ideas are still open.
-- **Only the owner decides** about an idea: on the website, on Discord, or by telling Muse. It becomes
-  a card with its title and text, or they pass on it. One they passed on can still become a card.
-- **Letting them go** stops their turns. Their ideas stay and can still be decided.
-
-**The Coach** reads why work was sent back, and suggests what to change in the project so that a
-mistake can't happen again (`engine/coach.ts`). Like Muse, they have no part in the cards.
-
-- **Once a week,** on Monday from 8:00 or later that week, one turn tells the owner in two or three
-  sentences how the week went, and hands in one suggestion or none. The week is skipped, at no cost,
-  if nothing was checked or handed to the owner since the last time, or if the last suggestion is
-  still open.
-- **What they read** is put together from what is stored anyway, for the cards worked on in the last 60
-  days: what the Code Reviewer, QA and InfoSec found or couldn't check, and what the owner wanted changed, with
-  a table that counts them. It's at most
-  about 120,000 characters, and the oldest are left out first.
-- **A suggestion is an idea** like Muse's, with `by: "coach"`. It hangs on the same board and is decided
-  in the same way. Neither of the two sees the other's. The PM sees which are open from both.
-- **Nobody talks with them.** What the owner wants to say goes to the PM.
 
 **The Janitor** throws away old build leftovers in the owner's checkout (`engine/janitor.ts`). They are
 ordinary code, so they cost nothing, nobody can write to them, and no prompt names them.
@@ -140,7 +108,7 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 | Design | `uiux.mockup` | The owner agrees to a mock-up. Only if the PM asked for one |
 | In Progress | `dev.work`, `dev.fix` | The developer hands the card in |
 | QA | none | The default branch is merged in and the company's check command passes, or the developer gets the card back |
-| QA | `reviewer.review`, `qa.test`, `infosec.check` | Everybody has looked, and nobody found anything. Otherwise the developer gets the card back |
+| QA | `reviewer.review`, `qa.test` | Everybody has looked, and nobody found anything. Otherwise the developer gets the card back |
 | Approval | none | Owner approves (skipped when `autoMerge` is on), or asks for changes |
 | Deploying | none | The company's deploy command has put it live. Only in companies that have one |
 | Done | none | The card's branch is merged into the default branch, and live if there is a deploy command |
@@ -166,11 +134,14 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
   `maxConcurrentTurns` but uses nothing of the plan, so only pausing the company or a missing folder (see Jobs) holds it back.
   The developer and QA are told not to run all of it themselves. On the first real cards, whole test suites took about half of QA's time.
   The command and the tests are the card's own, so the Code Reviewer and the owner are who notice when a card weakens them.
-- **A round of checking** is one job for everybody who checks: the Code Reviewer reads, QA uses the result, and InfoSec looks for ways
-  to misuse it. They work side by side, don't see what the others find, and each hand in a verdict with `submit_review`:
+- **A round of checking** is one job for everybody who checks: the Code Reviewer reads, and QA uses the result.
+  They work side by side, don't see what the others find, and each hand in a verdict with `submit_review`:
   what they found (what, where, how they know, what instead), what they looked at, and what they couldn't check. If nobody found anything, the
   card goes to the owner. Otherwise the developer gets everything at once, and fixes it or says why not.
   If only Markdown changed, only the Code Reviewer looks.
+- **Security is the Code Reviewer's.** When they look at a whole card, they also ask who could misuse it, and look
+  closest at files that build, deploy or run something, because after the approval those run on the owner's Mac
+  outside the sandbox. Something found needs an attack that they can show.
 - **The next round is short.** Only those who found something look again, with what all found before and the
   developer's answer. They see whether that is settled, and check what was done since the last round and what it
   touches. On the first real card, looking at everything again took the Code Reviewer longer than the first time.
@@ -182,11 +153,12 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 - **Changes the owner asks for** are one `dev.fix` with their words and the report they read, in the same session. Then everybody looks at the whole card again.
 - **A conflict at approval** goes to the developer too. Then the check runs, and only the Code Reviewer looks at
   whether the merge kept both sides, from what was done to merge the two. Without a Code Reviewer, QA does. The owner has to approve it again.
-- **Cards from before** there was one developer per card have several tasks, a design and reports by the PM, QA and InfoSec.
-  They stay readable. Those in the middle of the old steps went back to the inbox once.
-- **When a card changes a lockfile,** the server runs `osv-scanner` first and tells InfoSec which
-  known vulnerabilities the card adds. It compares copies of the lockfiles with public databases
-  that it downloads whole, so nothing about the project leaves the Mac. If it can't, InfoSec is
+- **Cards from before** there was one developer per card have several tasks, a design and reports.
+  They stay readable. At every start, a card in the middle of the old steps goes back to the inbox, and whatever
+  somebody with a former role still had to check is skipped.
+- **When a card changes a lockfile,** the server runs `osv-scanner` first and tells the Code Reviewer which
+  known vulnerabilities the card adds, and again when a fix changes one. It compares copies of the lockfiles with public databases
+  that it downloads whole, so nothing about the project leaves the Mac. If it can't, they are
   told that the dependencies weren't scanned, and why.
 
 ## Deploying
@@ -220,17 +192,13 @@ this Mac. So the server does it, with the company's `deployCommand`, say `script
   for days and through restarts.
 - **The owner can write to a card's developer** at any time. That is an `answer` job, and they call `reply`. It
   waits while they work on something, because an agent does one thing at a time.
-- **The owner can talk with the PM** (and with Muse, see below) about a card or about anything (`engine/chat.ts`), and
+- **The owner can talk with the PM** about a card or about anything (`engine/chat.ts`), and
   the PM can act on it: add a card, pass on an answer, send a finished card back, retry or cancel.
   Approving stays with the owner. This isn't a job. It runs beside the PM's work, takes no
   place among the `maxConcurrentTurns`, and goes on while the company is paused, because the
   owner is waiting. The daily budget and a usage pause do hold it back. Every answer is a
   new session that gets the state of the board and what was last said. What was already done
   is stored with the unanswered messages, so a turn that is cut off doesn't do it twice.
-- **Talking with Muse** is the same with other tools, and only about ideas. Each of the two has their
-  own queue, so one doesn't wait for the other. Muse makes a card or passes on an idea only when the
-  owner says so, and leaves the work itself to the PM. The PM knows only which ideas are open.
-  Messages that Muse hasn't answered when they are let go get an answer from the server.
 - A question to the owner sets the card's `needsYou`. It clears when answered.
 - Every message takes a `bubble`: one short in-character line for the office.
 
@@ -297,15 +265,9 @@ It works in a detached worktree that is removed afterwards. Its turns are stored
 other, with `designer` as the agent, so they count towards today's usage. After two failed
 turns `company.decorating` says why, and the old theme stays.
 
-**Muse's daily turn** works like the designer's (`engine/errand.ts` is shared), but it waits for a
-paused company too. The second try is for the same day only, and a failure is just a line in the log.
-
-**The Coach's weekly turn** is the same, with a second try in the same week.
-
-**Once a day.** The store has the day on which something last happened, marked when it starts.
-`dailyDue` compares that with today in the Mac's time zone. So a Mac that was asleep or off at the hour
-catches up the same day, missed days aren't made up for, and changing the clock does no harm. `weeklyDue` does the same with the
-week's Monday.
+**The Janitor's round** isn't a job either. The store has the day of the last one, marked when it starts, and
+that is compared with today in the Mac's time zone. So a Mac that was asleep or off at the hour
+catches up the same day, missed days aren't made up for, and changing the clock does no harm.
 
 ## The office
 
@@ -342,20 +304,18 @@ companies go on working.
 - **A category per company, a thread per card that needs the owner.** The category has the
   company's name. Only what needs the owner, or is finished, is posted.
 - **Everybody has a channel of their own,** and posts nowhere else, through a webhook with their name
-  and face (`face.ts` draws it from the office's art). The PM has `pm`, and whoever is hired as Muse,
-  the UI/UX Engineer or the Coach has `muse`, `design` or `coach`. Anybody else gets one with their
-  first question, such as `developer`. Channels stay when somebody goes.
+  and face (`face.ts` draws it from the office's art). The PM has `pm`, and the UI/UX Engineer
+  has `design` while they are hired. Anybody else gets one with their
+  first question, such as `developer`. Channels stay when somebody goes, also those of former roles.
 - **A card has at most one thread in each channel.** A question is in the asker's. Approval, failures
   and what became of the card are in the PM's. Only the latest need has buttons, in whichever
   thread. When the card is done, the other threads are put away without a word.
-- **What the owner writes** in `pm` goes to the PM, and in `muse` to Muse. In a card's thread it answers the
+- **What the owner writes** in `pm` goes to the PM. In a card's thread it answers the
   open question, if it's shown there. Otherwise it goes to the PM if the thread is theirs. In the other
   threads and channels the bot says that nobody waits for an answer there, and where the PM's
   channel is. The bot reads nobody else, and the channels are made private.
-- **Each of Muse's ideas is a post** in `muse`, with buttons to make it a card or pass on it, which asks why. Once it's
-  decided, anywhere, the post loses them and says what became of it.
-- **The Coach's** weekly words and suggestion are in `coach`, with the same buttons.
-- **The whole team used to post in `pm`.** Questions and suggestions from then can still be answered
+- **Old posts about ideas** still have buttons, and pressing one says that there are no ideas any more.
+- **The whole team used to post in `pm`.** Questions from then can still be answered
   there. Those threads are the PM's now.
 - **Pictures** are attached to the post they belong to, at most 10 in one: a mock-up, which has a
   button that answers "Looks good.", and the finished work when a card waits for

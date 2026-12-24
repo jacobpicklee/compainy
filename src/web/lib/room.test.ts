@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { Agent, Card, Company, NeedsYou, Role } from "../../shared/types.ts";
-import { agent, card, company, idea, message, snapshot, turn } from "./fixtures.ts";
+import type { Agent, Card, Company, NeedsYou } from "../../shared/types.ts";
+import { agent, card, company, message, snapshot, turn } from "./fixtures.ts";
 import { colourOf, happenings, noticesFor, roomOf, visits } from "./room.ts";
 import { fromSnapshot } from "./state.ts";
 
-const person = (role: Role, name: string, more: Partial<Agent> = {}) => agent({ id: role, role, name, ...more });
+const person = (role: Agent["role"], name: string, more: Partial<Agent> = {}) => agent({ id: role, role, name, ...more });
 const agents = [person("qa", "Juno"), person("pm", "Mabel"), person("reviewer", "Odile"), person("senior_dev", "Petra"), person("uiux", "Linnea")];
 const office = (more: Parameters<typeof snapshot>[0]) => fromSnapshot(snapshot({ agents, ...more }));
 const needing = (number: number, needsYou: Partial<NeedsYou>, more: Partial<Card> = {}) =>
@@ -69,16 +69,6 @@ describe("the room", () => {
     expect(room.notes).toEqual([[two], [], [], [], [], [one], [five, four]]);
     expect(room.papers).toBe(1);
     expect(room.team[0]).toMatchObject({ asking: true, about: "Mabel, Project Manager. Waiting for you at your desk" });
-  });
-
-  test("has an ideas board when there's a Muse, a Coach or an idea, with every open one on it, the newest first", () => {
-    const ideas = [idea({ id: "i1", number: 1 }), idea({ id: "i2", number: 2, status: "passed" }), idea({ id: "i3", number: 3 })];
-    expect(roomOf(office({}), 0).ideas).toBeNull();
-    expect(roomOf(office({ agents: [...agents, person("muse", "Isolde")] }), 0).ideas).toEqual([]);
-    expect(roomOf(office({ agents: [...agents, person("muse", "Isolde", { away: true })] }), 0).ideas).toBeNull();
-    expect(roomOf(office({ agents: [...agents, person("coach", "Sunniva")] }), 0).ideas).toEqual([]);
-    expect(roomOf(office({ ideas }), 0).ideas).toEqual([ideas[2]!, ideas[0]!].map(colourOf));
-    expect(roomOf(office({ ideas: [ideas[1]!] }), 0).ideas).toEqual([]);
   });
 
   test("piles up paper for work done today", () => {

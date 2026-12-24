@@ -2,7 +2,8 @@
 // say to the owner, and a thread for each card that needs them, in the channel of whoever asks.
 // Discord only passes things on. What happened comes from the event log, so what was missed while
 // the line was down is told later, and what the owner wrote meanwhile is asked for.
-import type { Agent, Card, Company, CompanyEvent, Idea, Message, Picture, Role } from "../../shared/types.ts";
+import type { Agent, Card, Company, CompanyEvent, Message, Picture } from "../../shared/types.ts";
+import { isWorker } from "../../shared/types.ts";
 import { isChristmas } from "../../shared/theme.ts";
 import { type Engine, WORK_IS_FINISHED } from "../engine/index.ts";
 import { ROLE_NAMES } from "../engine/prompts.ts";
@@ -50,44 +51,37 @@ interface Thread {
   merged?: boolean;
 }
 
-/** An idea's post in the channel of whoever had it. The Coach's older ones are in the PM's. */
-interface IdeaPost {
-  channel: string;
-  message: string;
-  /** What it says became of the idea, or null while it has its buttons. */
-  said: string | null;
-}
-
 /** The category that all companies once shared, until a company takes it over. */
 const SHARED_CATEGORY = "discord:category";
 const categoryKey = (companyId: string) => `discord:category:${companyId}`;
 const officeKey = (companyId: string) => `discord:office:${companyId}`;
+/** The channel of somebody who left is still known, to answer who writes in it. Muse's has a key of its own. */
 const roomKey = ({ companyId, role }: Agent) =>
   role === "pm" ? officeKey(companyId) : role === "muse" ? `discord:muse:${companyId}` : `discord:room:${companyId}:${role}`;
-const ideaKey = (ideaId: string) => `discord:idea:${ideaId}`;
 const threadKey = ({ role }: Agent, cardId: string) => `discord:thread:${cardId}${role === "pm" ? "" : `:${role}`}`;
 /** Which card a thread is about. */
 const placeKey = (thread: string) => `discord:place:${thread}`;
 /** The last message that was read in a channel or thread. */
 const seenKey = (channel: string) => `discord:seen:${channel}`;
-/** Messages to the PM or Muse that came from Discord and have no answer yet, with where they were written. */
+/** Messages to the PM that came from Discord and have no answer yet, with where they were written. */
 const WAITING = "discord:waiting:";
 
 /** Where a channel isn't called like the role. */
-const CHANNEL_NAMES: Partial<Record<Role, string>> = { senior_dev: "developer", uiux: "design", infosec: "security" };
+const CHANNEL_NAMES: Partial<Record<Agent["role"], string>> = { senior_dev: "developer", uiux: "design" };
 /** Who has a channel from the start, and what it's for. The others get one with their first question. */
-const HELLOS: Partial<Record<Role, string>> = {
+const HELLOS: Partial<Record<Agent["role"], string>> = {
   pm: "Tell me what you'd like built, or ask me how things are going. When a card needs you, I'll open a thread for it here.",
   uiux: "When I have a mock-up or a question for you, I'll open a thread for it here.",
-  muse: "Once a day I'll show you ideas for what it could have next. Make one a card, pass on it, or talk about it with me here.",
-  coach: "Once a week I'll tell you how the work went, and I may suggest a change. Make it a card, or pass on it.",
 };
 /** The others only take answers to what they have asked. */
-const canChat = ({ role }: Agent) => role === "pm" || role === "muse";
+const canChat = ({ role }: Agent) => role === "pm";
 
 const PICTURES_ELSEWHERE = "-# The pictures are on the website.";
 
 const DEALT_WITH = "This has been dealt with already.";
+/** What the buttons and the window of old posts about ideas ask for. */
+const ABOUT_IDEAS = ["make-card", "pass", "send-pass"];
+const NO_IDEAS = "There are no ideas here any more. Tell the Project Manager what you'd like built, and they'll add a card.";
 
 const RETRY_MS = 30_000;
 /** Discord shows that somebody is typing for ten seconds. */
@@ -161,12 +155,6 @@ export class Bot {
   /** A button was pressed. */
   async pressed(interaction: Interaction, by: string, message: string, button: string) {
     await this.act(interaction, by, button, async (what, id) => {
-      const idea = this.store.idea(id);
-      if (idea) {
-        // One that was passed on could still become a card, but not with an old button.
-        if (what !== "make-card" || idea.status !== "open") throw new Error(DEALT_WITH);
-        return void this.engine.makeCard(id);
-      }
       const card = this.engine.card(id);
       if (what === "changes") throw new Error(DEALT_WITH);
       const shown = this.threadsOf(card).find(({ thread }) => thread.buttons?.message === message)?.thread.shown;
@@ -181,8 +169,7 @@ export class Bot {
 
   /** A window that asks for a text was sent. */
   async submitted(interaction: Interaction, by: string, window: string, text: string) {
-    await this.act(interaction, by, window, async (what, id) => {
-      if (what === "send-pass") return void this.engine.passOnIdea(id, text.trim());
+    await this.act(interaction, by, window, async (_, id) => {
       this.engine.requestChanges(id, text.trim());
       const thread = this.threadOf(this.engine.byRole(this.engine.card(id).companyId, "pm"), id);
       // What is typed in a window isn't seen in the thread by itself.
@@ -196,13 +183,12 @@ export class Bot {
       if (by === this.owner) {
         // A window has to be the first answer, and Discord waits only three seconds for it.
         const card = what === "changes" && this.store.card(id);
-        if (card && card.column === "approval") return await this.discord.ask(interaction, `send-changes:${id}`, `Changes to card ${card.number}`, "What should change?", true);
-        const idea = what === "pass" && this.store.idea(id);
-        if (idea && idea.status === "open") return await this.discord.ask(interaction, `send-pass:${id}`, `Pass on idea ${idea.number}`, "Why not? It helps me come up with better ones", false);
+        if (card && card.column === "approval") return await this.discord.ask(interaction, `send-changes:${id}`, `Changes to card ${card.number}`, "What should change?");
       }
       await this.discord.acknowledge(interaction);
       try {
         if (by !== this.owner) throw new Error("Only the owner of this server can do that.");
+        if (ABOUT_IDEAS.includes(what)) throw new Error(NO_IDEAS);
         await work(what, id);
       } catch (error) {
         await this.discord.whisper(interaction, messageOf(error).slice(0, MAX_MESSAGE));
@@ -240,10 +226,10 @@ export class Bot {
           return;
         }
         if (!canChat(to)) {
-          problem = `${to.name} ${cardId ? "isn't waiting for an answer here" : "only reads answers in the threads of cards"}. ${this.whereToTalk(to.companyId)}`;
+          problem = `${to.name} ${!isWorker(to) ? "doesn't work here any more" : cardId ? "isn't waiting for an answer here" : "only reads answers in the threads of cards"}. ${this.whereToTalk(to.companyId)}`;
           return;
         }
-        const message = cardId ? engine.sendMessage(cardId, { to: to.id, body: text }) : engine.tell(to.companyId, text, to.id);
+        const message = cardId ? engine.sendMessage(cardId, { to: to.id, body: text }) : engine.tell(to.companyId, text);
         store.set(`${WAITING}${message.id}`, said.channel);
         asked = true;
       } catch (error) {
@@ -293,7 +279,7 @@ export class Bot {
     const channels = new Set<string>();
     for (const id of store.keys(WAITING)) {
       const message = store.message(id);
-      if (message && this.engine.silence(message.companyId) === null) channels.add(store.get<string>(`${WAITING}${id}`)!);
+      if (message && isWorker(store.agent(message.to)!) && this.engine.silence(message.companyId) === null) channels.add(store.get<string>(`${WAITING}${id}`)!);
     }
     // Nice to have, so nothing depends on it.
     for (const channel of channels) this.discord.typing(channel).catch(() => {});
@@ -317,7 +303,7 @@ export class Bot {
       for (;;) {
         const events = this.store.events(company.id, this.officeOf(company.id)!.seq, 500);
         for (const event of events) {
-          if (!["message.updated", "card.updated", "idea.updated"].includes(event.body.type)) continue;
+          if (!["message.updated", "card.updated"].includes(event.body.type)) continue;
           await this.tell(company, event);
           this.change(company.id, { seq: event.seq });
         }
@@ -331,7 +317,6 @@ export class Bot {
     const tellOnce = async () => {
       if (body.type === "message.updated") await this.passOn(company, body.message);
       if (body.type === "card.updated") await this.showCard(company, body.card.id);
-      if (body.type === "idea.updated") await this.showIdea(company, body.idea.id);
     };
     try {
       try {
@@ -369,19 +354,18 @@ export class Bot {
     return category.id;
   }
 
-  /** The channels of a company, made when they are missing. They stay when somebody goes. */
+  /** The channels of a company, made when they are missing. They stay when somebody goes, and those of former roles stay as they are. */
   private async openOffice(company: Company) {
     const { store, engine } = this;
     const cards = store.cards(company.id).filter((card) => card.needsYou);
     // Somebody's channel may have been removed together with their question.
     const asking = new Set(cards.filter((card) => !this.isShown(card)).map((card) => openQuestion(engine, card)?.from));
-    const team = store.agents(company.id);
+    const team = store.agents(company.id).filter(isWorker);
     // The PM is the first of the team, and the other channels say where theirs is.
     for (const agent of team) if (this.roomOf(agent) || (HELLOS[agent.role] && !agent.away) || asking.has(agent.id)) await this.openRoom(company, agent);
     const added = team.filter((agent) => this.roomOf(agent)?.isNew);
     if (!added.length) return;
     for (const card of cards) await this.showCard(company, card.id).catch((error) => this.giveUp("a message was refused", error));
-    for (const idea of store.ideas(company.id, 0)) await this.showIdea(company, idea.id).catch((error) => this.giveUp("an idea was refused", error));
     for (const agent of added) store.set(roomKey(agent), { ...this.roomOf(agent)!, isNew: undefined });
   }
 
@@ -394,7 +378,7 @@ export class Bot {
     const name = CHANNEL_NAMES[role] ?? role;
     const who = (of: string) => `${agent.name}, ${canChat(agent) ? `the ${ROLE_NAMES[role]} of` : `${ROLE_NAMES[role]} at`} ${of}`;
     const about = canChat(agent)
-      ? `Talk to ${who(company.name)}${role === "muse" ? ", about ideas" : ""}.`
+      ? `Talk to ${who(company.name)}.`
       : `From ${who(company.name)}, who only reads answers in the threads of cards. ${this.whereToTalk(company.id)}`;
     const topic = about.slice(0, 1000);
     const room = store.get<Room>(key);
@@ -414,11 +398,9 @@ export class Bot {
     await this.postAs(company, agent, { content: canChat(agent) ? hello : `${hello} I only read answers in the threads of cards. ${this.whereToTalk(company.id)}` });
   }
 
-  /** An answer to something that was written on Discord goes back there. The Coach's weekly words are always told. */
+  /** An answer to something that was written on Discord goes back there. */
   private async passOn(company: Company, message: Message) {
     const { store } = this;
-    const coach = message.kind === "report" && message.to === "user" ? store.agent(message.from) : null;
-    if (coach?.role === "coach") return void (await this.postAs(company, coach, { content: message.body }));
     if (message.to !== "user" || message.kind !== "answer" || !message.replyTo) return;
     const asked = store.message(message.replyTo);
     if (!asked) return;
@@ -528,30 +510,6 @@ export class Bot {
       for (const content of pieces([`${nameOfCard(card).replace("c", "C")}, is finished and ${merged}`, card.report].filter(Boolean).join("\n\n"))) await this.postAs(company, pm, { content });
       store.set(`discord:told:${cardId}`, true);
     }
-  }
-
-  /** Posts an idea that is open, and says on the post what became of it once the owner has decided. */
-  private async showIdea(company: Company, ideaId: string) {
-    const { store } = this;
-    const idea = store.idea(ideaId)!;
-    const agent = store.agents(company.id).find(({ role }) => role === (idea.by ?? "muse"));
-    if (!agent) return;
-    const post = store.get<IdeaPost>(ideaKey(ideaId));
-    const room = post && this.roomsOf(company.id).find(({ channel }) => channel === post.channel);
-    // Ideas are short enough for one message.
-    const content = pieces([`**Idea ${idea.number}: ${plain(idea.title)}**`, idea.summary && plain(idea.summary), idea.body].filter(Boolean).join("\n\n"), MAX_MESSAGE - 100)[0]!;
-    if (idea.status === "open") {
-      if (room || !this.roomOf(agent)) return;
-      const buttons: Post["buttons"] = [{ id: `make-card:${ideaId}`, label: "Make it a card", look: "good" }, { id: `pass:${ideaId}`, label: "Pass", look: "plain" }];
-      const message = await this.postAs(company, agent, { content, buttons });
-      store.set(ideaKey(ideaId), { channel: this.roomOf(agent)!.channel, message, said: null } satisfies IdeaPost);
-      return;
-    }
-    const said = becameOf(idea, idea.cardId ? store.card(idea.cardId) : null);
-    const hook = room?.hooks[agent.id];
-    if (!post || !hook || post.said === said) return;
-    await this.discord.removeButtons(hook, post.message, undefined, `${content}\n\n-# ${said}`);
-    store.set(ideaKey(ideaId), { ...post, said });
   }
 
   /** It holds back the whole company, so it's for the channel, and each reason once a day is enough. */
@@ -718,8 +676,6 @@ export class Bot {
 function needKey({ needsYou, report }: Card): string | null {
   return needsYou && `${needsYou.reason}:${needsYou.messageId ?? Bun.hash(`${needsYou.text}${report}`)}`;
 }
-
-const becameOf = ({ status }: Idea, card: Card | null) => (status === "card" && card ? `On the board as card ${card.number}.` : "Passed.");
 
 function openQuestion({ store }: Engine, { needsYou }: Card): Message | null {
   return needsYou?.messageId ? store.message(needsYou.messageId) : null;

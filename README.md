@@ -5,11 +5,8 @@
 Run small companies of Claude agents from a local website. You put cards on a
 board; a Project Manager passes each to a developer, who builds all of it, and a Code Reviewer
 and a QA tester check the result before you approve it. A UI/UX Engineer shows you a mock-up before a
-new screen is built, and builds what people see. You can also hire InfoSec, who looks for ways to misuse the work. Muse suggests ideas for the project, up to three every morning, and
-talks about them with you. The Janitor throws away old build leftovers. The Coach reads every Monday
-why work was sent back, tells you how the week went, and may suggest one change to the project that
-keeps a mistake from happening again. A company can do without these
-and the Code Reviewer.
+new screen is built, and builds what people see. The Janitor throws away old build leftovers.
+A company can do without these two and the Code Reviewer.
 
 The website is an office building. Every floor is a company, and you watch its people
 at work. Click on things to use them: the board has the cards, your computer the
@@ -35,7 +32,7 @@ Agents use your Claude plan's limits. `bun run dev:fake` runs the whole workflow
 with pretend agents and uses nothing.
 
 With [osv-scanner](https://google.github.io/osv-scanner/) installed (`brew install osv-scanner`),
-InfoSec also hears about known vulnerabilities in packages that a card adds. The scan runs on
+the Code Reviewer also hears about known vulnerabilities in packages that a card adds. The scan runs on
 your Mac and sends nothing about your project anywhere. It downloads public databases to
 `~/.compainy/vulnerabilities`, up to a few hundred MB.
 
@@ -57,7 +54,7 @@ again, scan a new code: Safari forgets the key of a site you haven't used for a 
 
 ## Checking work
 
-The Code Reviewer reads every card and QA uses the result. What they found, and what they couldn't check,
+The Code Reviewer reads every card, also for ways to misuse it, and QA uses the result. What they found, and what they couldn't check,
 is on the card under "Checks". But agents decide how they check. To be sure, give the company a check command, such as
 `scripts/check.sh`: click the computer on your desk, then "Company". It runs whenever
 a card is handed in, and the card reaches you only if it exits with 0. If it fails, the developer gets the end of
@@ -90,13 +87,11 @@ say to you has a channel of their own:
 
 - `pm`: the Project Manager. Ask for something and they add a card; ask how it's going and they tell
   you. A finished card gets a thread here, with pictures and buttons to approve it.
-- `muse`: Muse. Talk about ideas, and make one a card or pass on it with a button.
 - `design`: the mock-ups and questions of the UI/UX Engineer.
-- `coach`: what the Coach says and suggests every week, with the same buttons as Muse's ideas.
 - `developer` appears when they first have a question for you.
 
 A question is asked in a thread about its card, and you answer it there. To talk about anything
-else, write to the Project Manager or Muse. The others don't chat, and will tell you so.
+else, write to the Project Manager. The others don't chat, and will tell you so.
 
 ```sh
 bun run discord

@@ -4,7 +4,7 @@ import { lookedAgain, openFindings } from "../../shared/verdicts.ts";
 import { needsOwner, type CompanyState } from "./state.ts";
 import { count } from "./text.ts";
 
-const CHECKERS = new Set(["reviewer", "qa", "infosec"]);
+const CHECKERS = new Set<string>(["reviewer", "qa"]);
 const isOver = ({ column }: Card) => ["approval", "deploying", "done", "cancelled"].includes(column);
 const names = new Intl.ListFormat("en");
 

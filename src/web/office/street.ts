@@ -3,12 +3,11 @@
 import type { OfficeTheme } from "../../shared/theme.ts";
 import type { ActivityState, Role } from "../../shared/types.ts";
 import { blank, drawn, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
-import { furniture } from "./art/muse.ts";
 import { bows, bulb, bulbsFor, decoration, dressed, fir, petHat, snowOn, TWINKLE_MS, TWINKLES } from "./christmas.ts";
 import { mix, shade } from "./colour.ts";
 import type { Box } from "./layout.ts";
 import { styleOf } from "./looks.ts";
-import { broom, laptop, SCREEN, question } from "./paint.ts";
+import { broom, SCREEN, question } from "./paint.ts";
 import { cut, propsOf } from "./props.ts";
 import { chance, drawClouds, drawSnow, nightAt, outside, type Outside } from "./sky.ts";
 import { drawFloor, drawWall } from "./surfaces.ts";
@@ -193,19 +192,16 @@ export class StreetPainter {
       // Nobody's desk reaches into the next window.
       pen.rect(x - own / 2, top, own, height);
       pen.clip();
-      const standing = person.asking || person.role === "janitor" || person.role === "coach" || (works && person.role === "infosec");
-      const muse = person.role === "muse";
+      const standing = person.asking || person.role === "janitor";
       const atDesk = works || person.state === "waiting";
       const pose = standing ? "standing" : works ? "typing" : atDesk ? "seated" : "holding_coffee";
-      if (atDesk && !standing && muse) pen.drawImage(drawn(cut(furniture.beanbag)), x - 20, top + 22);
       const figure = figureOf(christmas ? dressed(person.look, person.role) : person.look, pose, works ? Math.floor(now / 140 + i) : 0);
       pen.drawImage(figure.picture, Math.round(x - figure.x), Math.round(top + (standing ? 64 : atDesk ? 48 : 58) - figure.y));
-      if (!standing && atDesk && !muse) {
+      if (!standing && atDesk) {
         pen.drawImage(picture("desk", 0, woodPaint), x - 28, top + 33);
         pen.drawImage(picture("desk_front"), x - 28, top + 33);
       }
       if (person.role === "janitor") broom(pen, x + 9, top + 60, works ? Math.floor(now / 220) : 0);
-      if (glow && muse) laptop(pen, x, top + 48, glow);
       if (glow) {
         const light = pen.createRadialGradient(x, top + 26, 1, x, top + 26, 26);
         light.addColorStop(0, `${glow}70`);

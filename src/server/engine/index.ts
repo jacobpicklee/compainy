@@ -2,7 +2,7 @@
 // a job's tool call records a result, and when the turn ends the result moves the
 // work on. Anything in memory here can be lost at any moment without harm.
 import { existsSync } from "node:fs";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import type {
   Agent,
@@ -15,7 +15,6 @@ import type {
   CreateCompanyRequest,
   DecorateRequest,
   EngineStatus,
-  Idea,
   Message,
   NeedsYou,
   SendMessageRequest,
@@ -26,24 +25,22 @@ import type {
   TaskStatus,
   UpdateAgentRequest,
   UpdateCompanyRequest,
+  Worker,
 } from "../../shared/types.ts";
-import { DESIGNER } from "../../shared/types.ts";
+import { DESIGNER, isWorker } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
 import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
 import { layOutPictures } from "../pictures.ts";
 import type { Access, AgentRunner, CommandResult, RunRequest, RunResult, UsageLimit } from "../runner/types.ts";
 import { type Checker, CHECKS, isCheck, type Job, type Store } from "../store.ts";
-import { ASIDE_FOLDERS } from "./aside.ts";
 import { chatDue, say, startChat } from "./chat.ts";
-import { checkProblem, dropCheck, passedCheck, retryCheck, startChecks } from "./check.ts";
-import { coachDue, dismissCoach, startCoach } from "./coach.ts";
-import { scanDependencies } from "./dependencies.ts";
+import { checkProblem, dropCheck, isCheckOpen, passedCheck, retryCheck, startChecks } from "./check.ts";
+import { isLockfile, scanDependencies } from "./dependencies.ts";
 import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
 import { folderHold, needsFolders } from "./folders.ts";
 import { dismissJanitor, giveWay, janitorDue, startCleaning } from "./janitor.ts";
 import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, LOOK_AGAIN_MS, RETRY_DELAY_MS, SILENCE_MS, UNKNOWN_RESET_MS } from "./limits.ts";
-import { dismissMuse, museDue, startMuse } from "./muse.ts";
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
 import { checkPaths } from "./settings.ts";
 import { currentVerdicts } from "./report.ts";
@@ -61,9 +58,6 @@ export const WORK_IS_FINISHED = "The work is finished. Approve it, or ask for ch
 
 /** What the card says about a hold on the whole company, such as a used-up budget. Anybody else who is stuck has sent a message. */
 const shownHold = ({ needsYou }: Card) => (needsYou?.reason === "stuck" && needsYou.messageId === null ? needsYou.text : null);
-
-/** Who has a turn without a card, once a day or a week. */
-const ERRANDS = [{ due: museDue, start: startMuse }, { due: coachDue, start: startCoach }];
 
 interface Limit extends UsageLimit {
   at: number;
@@ -177,7 +171,7 @@ export class Engine {
         // The session may or may not have received its last prompt, so it gets the whole job again.
         store.updateJob(job.id, { state: "queued", promptedSession: null });
       }
-      this.retireOldSteps();
+      this.retireFormerRoles();
       for (const company of store.companies()) for (const agent of store.agents(company.id)) this.rest(agent.id);
     });
     for (const company of store.companies()) {
@@ -193,30 +187,38 @@ export class Engine {
   }
 
   /**
-   * Once: cards used to be split into tasks that an Architect gave to several developers. Nobody
-   * can go on with that, so cards in the middle of it start again. Call inside a transaction.
+   * Nobody with a former role works here, and no card waits for them. What InfoSec still had to
+   * check is skipped, like the part of anybody who is let go. Cards used to be split into tasks that
+   * an Architect gave to several developers, and nobody can go on with that, so those in the middle
+   * of it start again. Changes nothing when it has been done. Call inside a transaction.
    */
-  private retireOldSteps() {
+  private retireFormerRoles() {
     const { store } = this;
-    if (store.get("one-developer")) return;
-    store.set("one-developer", true);
     for (const { id: companyId } of store.companies()) {
-      const gone = store.agents(companyId).filter(({ role }) => role === "architect" || role === "junior_dev");
-      for (const agent of gone) store.putAgent({ ...agent, away: true });
+      const former = store.agents(companyId).filter((agent) => !isWorker(agent));
+      for (const agent of former) if (!agent.away) store.putAgent({ ...agent, away: true });
       for (const card of store.cards(companyId)) {
-        const startsAgain = ["pm_review", "design", "in_progress", "qa"].includes(card.column);
-        for (const job of store.cardJobs(card.id)) {
-          if (job.state === "done" || job.state === "cancelled") continue;
-          if (startsAgain || gone.some(({ id }) => id === job.agentId)) store.updateJob(job.id, { state: "cancelled" });
+        const { id: cardId, column } = card;
+        const jobs = store.cardJobs(cardId).filter(({ state }) => state !== "done" && state !== "cancelled");
+        const kept = jobs.filter(({ kind, agentId }) => kind in JOB_LIMITS && !former.some(({ id }) => id === agentId));
+        const skipped = jobs.filter(({ kind, data }) => !(kind in JOB_LIMITS) && isCheck(kind) && data.round);
+        // Only former roles had work left on it, so nobody would ever go on.
+        const isStranded = jobs.length > 0 && !(kept.length || skipped.length || isCheckOpen(this, cardId));
+        // Whoever builds or checks a card today has its one task, which has the card's id.
+        const isOld = (column === "in_progress" || column === "qa") && !store.task(cardId);
+        const startsAgain = isOld || (isStranded && ["pm_review", "design", "in_progress", "qa"].includes(column));
+        for (const job of jobs) {
+          if (startsAgain || !(kept.includes(job) || skipped.includes(job))) store.updateJob(job.id, { state: "cancelled" });
+          else if (skipped.includes(job)) store.updateJob(job.id, { state: "queued", result: { type: "skipped" }, waitingOn: null });
         }
         if (startsAgain) {
-          for (const task of store.tasks(card.id)) if (task.status !== "merged") store.updateTask(task.id, { status: "cancelled" });
-          dropCheck(this, card.id);
-          store.set(`cleanup:${card.id}`, true);
-          store.updateCard(card.id, { column: "inbox", requirements: null, reproduction: null, design: null, security: null, checking: false });
+          for (const task of store.tasks(cardId)) if (task.status !== "merged") store.updateTask(task.id, { status: "cancelled" });
+          dropCheck(this, cardId);
+          store.set(`cleanup:${cardId}`, true);
+          store.updateCard(cardId, { column: "inbox", requirements: null, reproduction: null, design: null, security: null, checking: false });
           this.log(card, `Card ${card.number} starts again from the inbox, because one developer builds the whole card now.`, "warn");
         }
-        this.refreshNeedsYou(card.id);
+        this.refreshNeedsYou(cardId);
       }
     }
   }
@@ -231,7 +233,10 @@ export class Engine {
       for (const { branch } of this.store.cards(company.id)) {
         if (branch) await repo.clearStaleBranchLock(branch);
       }
-      for (const name of ASIDE_FOLDERS) await repo.removeWorktree(join(repo.worktreeRoot, name));
+      // Whatever isn't a card's was for one turn, and nobody is in it any more.
+      for (const name of await readdir(repo.worktreeRoot).catch(() => [])) {
+        if (!name.startsWith("card-")) await repo.removeWorktree(join(repo.worktreeRoot, name));
+      }
       this.inBackground(repo.emptyTrash());
     } catch (error) {
       console.warn(`Couldn't check ${company.repoPath}:`, messageOf(error));
@@ -283,7 +288,6 @@ export class Engine {
       agents: store.agents(companyId),
       cards: store.cards(companyId),
       tasks: store.companyTasks(companyId),
-      ideas: store.ideas(companyId),
       messages: store.recentMessages(companyId, 500),
       turns: store.recentTurns(companyId, 200),
       todayUsd: this.todayUsd(companyId),
@@ -301,15 +305,6 @@ export class Engine {
     const card = this.store.card(id);
     if (!card) throw new Refusal("That card doesn't exist.", 404);
     return card;
-  }
-
-  /** An idea that isn't on the board yet. */
-  private idea(id: string): Idea {
-    const idea = this.store.idea(id);
-    if (!idea) throw new Refusal("That idea doesn't exist.", 404);
-    const card = idea.cardId && this.card(idea.cardId);
-    if (card) throw new Refusal(`Idea ${idea.number} is on the board already, as card ${card.number}.`);
-    return idea;
   }
 
   async diff(cardId: string): Promise<CardDiff> {
@@ -394,7 +389,7 @@ export class Engine {
     return store.tx(() => {
       this.company(companyId);
       const team = store.agents(companyId);
-      const known = team.find((member) => member.role === role);
+      const known = team.filter(isWorker).find((member) => member.role === role);
       if (!known && !hired) throw new Refusal("Nobody has that job here.", 404);
       if (known && !known.away === hired) return known;
       if (known && !hired) this.refuseUnfinishedWork(known);
@@ -409,9 +404,7 @@ export class Engine {
           this.refreshNeedsYou(job.cardId);
         }
       }
-      if (role === "muse") dismissMuse(this, agent);
       if (role === "janitor") dismissJanitor(this, agent);
-      if (role === "coach") dismissCoach(this, agent);
       if (!this.isBusy(agent.id)) this.rest(agent.id);
       return store.agent(agent.id)!;
     });
@@ -447,26 +440,6 @@ export class Engine {
     });
   }
 
-  /** Puts an idea on the board, also one that the owner had passed on. */
-  makeCard(ideaId: string, changes: Partial<CreateCardRequest> = {}): Card {
-    return this.store.tx(() => {
-      const idea = this.idea(ideaId);
-      const card = this.createCard(idea.companyId, { title: changes.title ?? idea.title, body: changes.body ?? idea.body });
-      this.store.putIdea({ ...idea, status: "card", reason: null, cardId: card.id, updatedAt: Date.now() });
-      return card;
-    });
-  }
-
-  passOnIdea(ideaId: string, reason?: string): Idea {
-    return this.store.tx(() => {
-      const idea = this.idea(ideaId);
-      if (idea.status === "passed") throw new Refusal(`Idea ${idea.number} was passed on already.`);
-      const next: Idea = { ...idea, status: "passed", reason: reason || null, updatedAt: Date.now() };
-      this.store.putIdea(next);
-      return next;
-    });
-  }
-
   sendMessage(cardId: string, input: SendMessageRequest): Message {
     return this.store.tx(() => {
       const card = this.card(cardId);
@@ -497,7 +470,7 @@ export class Engine {
         throw new Refusal("You can write to the Project Manager or to the developer of the card. They pass things on.", 400);
       }
       // The PM can do something about it, whatever it is.
-      if (agent.role === "pm") return say(this, agent, cardId, input.body);
+      if (agent.role === "pm") return say(this, agent.companyId, cardId, input.body);
       const message = newMessage({ ...fields, to: agent.id, kind: "chat" });
       this.store.putMessage(message);
       this.enqueue({ kind: "answer", agentId: agent.id, cardId, data: { messageId: message.id } });
@@ -505,20 +478,10 @@ export class Engine {
     });
   }
 
-  /** Says something to the PM, or to Muse, that isn't about a card. */
-  tell(companyId: string, body: string, to?: string): Message {
+  /** Says something to the PM that isn't about a card. */
+  tell(companyId: string, body: string): Message {
     this.company(companyId);
-    const agent = this.talkers(companyId).find(({ id, role }) => (to ? id === to : role === "pm"));
-    if (!agent) {
-      const isMuse = this.store.agent(to!)?.role === "muse";
-      throw new Refusal(isMuse ? "Nobody has the job of Muse here any more. You can hire them again on the website." : "You can write to the Project Manager or to Muse. They pass things on.", 400);
-    }
-    return say(this, agent, null, body);
-  }
-
-  /** Who talks with the owner about anything. */
-  private talkers(companyId: string): Agent[] {
-    return this.store.agents(companyId).filter(({ role, away }) => role === "pm" || (role === "muse" && !away));
+    return say(this, companyId, null, body);
   }
 
   /** Why nobody can answer the owner now, or null. */
@@ -577,10 +540,10 @@ export class Engine {
   }
 
   /** Whoever built the card, or would now. */
-  developerOf(card: Card): Agent {
+  developerOf(card: Card): Worker {
     const task = this.store.task(card.id);
     const agent = task && this.store.agent(task.assigneeId);
-    return agent && !agent.away ? agent : this.byRole(card.companyId, "senior_dev");
+    return agent && isWorker(agent) && !agent.away ? agent : this.byRole(card.companyId, "senior_dev");
   }
 
   /**
@@ -742,8 +705,7 @@ export class Engine {
       runningTurns: [...this.running.values()].filter((run) => run.turnId).length + this.deploys.size,
       queuedJobs:
         this.store.jobs("queued").length +
-        companies.filter((company) => company.decorating?.state === "queued").length +
-        ERRANDS.flatMap(({ due }) => companies.filter((company) => (due(this, company) ?? Infinity) <= Date.now())).length,
+        companies.filter((company) => company.decorating?.state === "queued").length,
       settings: this.settings(),
       usagePause: this.usagePause(),
       planUsage: Object.fromEntries(
@@ -776,15 +738,15 @@ export class Engine {
     return repo;
   }
 
-  byRole(companyId: string, role: Agent["role"]): Agent {
-    const agent = this.store.agents(companyId).find((member) => member.role === role);
+  byRole(companyId: string, role: Role): Worker {
+    const agent = this.store.agents(companyId).filter(isWorker).find((member) => member.role === role);
     if (!agent) throw new Error(`This company has no ${role}.`);
     return agent;
   }
 
   /** Whoever has a role now, or null. */
-  hired(companyId: string, role: Role): Agent | null {
-    return this.store.agents(companyId).find((member) => member.role === role && !member.away) ?? null;
+  hired(companyId: string, role: Role): Worker | null {
+    return this.store.agents(companyId).filter(isWorker).find((member) => member.role === role && !member.away) ?? null;
   }
 
   /** What is new in a card compared with the default branch. */
@@ -959,11 +921,9 @@ export class Engine {
         wake.push(now + this.lookAgainMs);
       }
       this.showHold(company, this.budgetHold(company) ?? missing);
-      for (const agent of overBudget || pause ? [] : this.talkers(company.id)) {
-        const due = chatDue(this, agent);
-        if (due !== null && due > now) wake.push(due);
-        else if (due !== null) startChat(this, company, agent);
-      }
+      const due = overBudget || pause ? null : chatDue(this, company);
+      if (due !== null && due > now) wake.push(due);
+      else if (due !== null) startChat(this, company);
       if (company.paused || overBudget || pause) continue;
       mayStart.add(company.id);
       if (!missing) this.startNextCard(company);
@@ -996,14 +956,6 @@ export class Engine {
       if (due === null || this.isOverBudget(company)) continue;
       if (due > now) wake.push(due);
       else startDesigner(this, company);
-    }
-    for (const { due: dueOf, start } of ERRANDS) {
-      for (const company of store.companies()) {
-        const due = mayStart.has(company.id) ? dueOf(this, company) : null;
-        if (due === null) continue;
-        if (due > now) wake.push(due);
-        else if (this.turnsRunning() < maxConcurrentTurns) start(this, company);
-      }
     }
     for (const company of store.companies()) {
       giveWay(this, company);
@@ -1136,6 +1088,7 @@ export class Engine {
     if (run.abort.signal.aborted) throw new Error("The turn was stopped before it began.");
     const tools = toolsFor(this, run, start);
     const agent = store.agent(start.agentId)!;
+    if (!isWorker(agent)) throw new Error(`${agent.name} doesn't work here any more.`);
     const scope = this.sessionScope(start);
     const session = store.session(agent.id, scope);
     const context = await this.promptContext(start, agent, cwd, conflicts, run.abort.signal);
@@ -1310,7 +1263,7 @@ export class Engine {
     return join(this.repo(card.companyId).worktreeRoot, `card-${card.number}`);
   }
   /** Where a checker builds and runs the card. Only as long as they check it. */
-  private checkPath(card: Card, role: Role) {
+  private checkPath(card: Card, role: Agent["role"]) {
     return `${this.cardPath(card)}-${role}`;
   }
   /** Runs inside the repository lock. */
@@ -1443,9 +1396,10 @@ export class Engine {
 
   // ---- Prompt material
 
-  private async promptContext(job: Job, agent: Agent, cwd: string, conflicts: string[], signal: AbortSignal): Promise<PromptContext> {
+  private async promptContext(job: Job, agent: Worker, cwd: string, conflicts: string[], signal: AbortSignal): Promise<PromptContext> {
     const { store } = this;
     const card = this.card(job.cardId);
+    const since = job.data.since ?? null;
     return {
       job,
       agent,
@@ -1457,9 +1411,9 @@ export class Engine {
       messages: store.cardMessages(card.id),
       mockup: this.mockupFor(job),
       repoInstructions: await this.repoInstructions(cwd),
-      diff: isCheck(job.kind) ? await this.promptDiff(card, job.data.since ?? null) : null,
+      diff: isCheck(job.kind) ? await this.promptDiff(card, since) : null,
       onlyMerge: roundOf(this, card.id).onlyMerge,
-      vulnerabilities: job.kind === "infosec.check" ? await this.scanCard(card, signal) : null,
+      vulnerabilities: job.kind === "reviewer.review" ? await this.scanCard(card, since, signal) : null,
       passedCheck: passedCheck(this, card.id),
       conflicts,
     };
@@ -1473,9 +1427,12 @@ export class Engine {
     return truncated ? `${patch}\n[Cut here. Look at the files for the rest.]` : patch;
   }
 
-  private async scanCard(card: Card, signal: AbortSignal): Promise<string | null> {
+  /** The known vulnerabilities that the card adds. Once it has been checked, only fixes to a lockfile are a reason to look again. */
+  private async scanCard(card: Card, since: string | null, signal: AbortSignal): Promise<string | null> {
+    const repo = this.repo(card.companyId);
     const { base, head } = await this.changesOf(card);
-    return scanDependencies(this.repo(card.companyId), base, head, join(this.home, "vulnerabilities"), signal);
+    if (since && !(await repo.filesByHand(since, head)).some(isLockfile)) return null;
+    return scanDependencies(repo, base, head, join(this.home, "vulnerabilities"), signal);
   }
 
   /** The repository's CLAUDE.md and AGENTS.md. Often one is a copy of the other, or a link to it. */

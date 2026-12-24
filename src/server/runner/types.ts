@@ -5,9 +5,9 @@ import type { ActivityState, DESIGNER, Effort, Role, TurnOutcome, TurnUsage } fr
 
 /**
  * What an agent may do in its working folder.
- * - read: read files only (PM, Muse, Coach, designer, and whoever answers the owner)
+ * - read: read files only (PM, designer, and whoever answers the owner)
  * - code: read, edit, and run sandboxed commands (developers)
- * - test: read and run sandboxed commands, no edit tools (Code Reviewer, QA, InfoSec)
+ * - test: read and run sandboxed commands, no edit tools (Code Reviewer, QA)
  */
 export type Access = "read" | "code" | "test";
 

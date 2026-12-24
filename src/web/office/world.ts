@@ -1,6 +1,6 @@
 // Who is where in the office, and why. It only knows about time and places, so it can
 // be tested without a browser. What people do comes from outside, through `set` and `send`.
-import type { ActivityState, Hireable } from "../../shared/types.ts";
+import type { ActivityState, Role } from "../../shared/types.ts";
 import type { Pose } from "./art/art.ts";
 import { spotsOf, type Layout, type Point, type Spot, type Workplace } from "./layout.ts";
 import { Floor } from "./path.ts";
@@ -20,7 +20,7 @@ export interface Line {
 
 export interface Person {
   id: string;
-  role: Hireable;
+  role: Role;
   state: ActivityState;
   since: number;
   /** Waiting for the owner, at the owner's desk. */
@@ -78,7 +78,7 @@ export class World {
     for (const pet of this.pets) Object.assign(pet, { at: this.floor.somewhere(this.random()), path: [] });
   }
 
-  private workplace = ({ role }: Pick<Person, "role">): Workplace => (role === "infosec" ? this.layout.post : role === "muse" ? this.layout.beanbag : role === "janitor" ? this.layout.closet : role === "coach" ? this.layout.flipchart : this.layout.desks[role]);
+  private workplace = ({ role }: Pick<Person, "role">): Workplace => (role === "janitor" ? this.layout.closet : this.layout.desks[role]);
 
   /** Who works here now. Whatever was on its way to somebody who left is forgotten. */
   setTeam(team: Pick<Person, "id" | "role" | "state" | "asking">[]) {
@@ -88,7 +88,7 @@ export class World {
     for (const { id, role, state, asking } of team) this.find(id) ? this.set(id, state, asking) : this.add(id, role, state, asking);
   }
 
-  add(id: string, role: Hireable, state: ActivityState, asking = false) {
+  add(id: string, role: Role, state: ActivityState, asking = false) {
     const person: Person = {
       id, role, state, asking, since: this.now, at: { x: 0, y: 0 }, path: [], walked: 0, spot: this.workplace({ role }).seat, settled: true,
       pose: "standing", z: 0, carrying: false, line: null, restless: this.now + 8_000 + this.random() * 30_000, errands: [],

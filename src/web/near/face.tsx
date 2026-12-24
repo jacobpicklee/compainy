@@ -1,6 +1,6 @@
 // The people of the office, for use outside the picture of it.
 import { useLayoutEffect, useRef } from "react";
-import type { Agent } from "../../shared/types.ts";
+import type { Agent, Worker } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { person, PORTRAIT, type Look } from "../office/art/art.ts";
 import { dressed } from "../office/christmas.ts";
@@ -31,7 +31,7 @@ const HEAD: Crop = { x: PORTRAIT.x, y: PORTRAIT.y, w: PORTRAIT.size, h: PORTRAIT
 export const Portrait = ({ agent, scale = 1 }: { agent: Agent; scale?: number }) => <Drawing look={lookOf(agent)} crop={HEAD} scale={scale} />;
 
 /** Somebody who stands right in front of you, dressed as they are in the room. */
-export function UpClose({ agent }: { agent: Agent }) {
+export function UpClose({ agent }: { agent: Worker }) {
   const { christmas } = useHour(useApp().status?.settings.christmas);
   const look = christmas ? dressed(lookOf(agent), agent.role) : lookOf(agent);
   return <Drawing look={look} crop={{ x: 0, y: 0, w: person(look, "standing").picture.width, h: 46 }} scale={6} />;

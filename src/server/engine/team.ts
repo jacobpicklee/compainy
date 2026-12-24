@@ -1,17 +1,14 @@
-import type { Agent, Effort, Hireable } from "../../shared/types.ts";
+import type { Agent, Effort, Role, Worker } from "../../shared/types.ts";
 
-const DEFAULTS: Record<Hireable, { model: string; effort: Effort }> = {
+const DEFAULTS: Record<Role, { model: string; effort: Effort }> = {
   pm: { model: "claude-sonnet-5-6", effort: "medium" },
   senior_dev: { model: "claude-opus-5-6", effort: "high" },
   uiux: { model: "claude-opus-5-6", effort: "medium" },
   reviewer: { model: "claude-opus-5-6", effort: "high" },
   // Another model than the Code Reviewer's, because each finds faults that the other misses.
   qa: { model: "claude-sonnet-5-6", effort: "high" },
-  infosec: { model: "claude-opus-5-6", effort: "high" },
-  muse: { model: "claude-opus-5-5", effort: "medium" },
   // Never used, because the Janitor has no turns.
   janitor: { model: "claude-sonnet-5-5", effort: "low" },
-  coach: { model: "claude-opus-5-5", effort: "medium" },
 };
 
 const NAMES = [
@@ -41,7 +38,7 @@ function pick(from: string[], taken: string[]): string {
 }
 
 /** Somebody new, who isn't like the others in the team. */
-export function newAgent(companyId: string, role: Hireable, team: Agent[]): Agent {
+export function newAgent(companyId: string, role: Role, team: Agent[]): Worker {
   return {
     id: crypto.randomUUID(),
     companyId,
@@ -56,6 +53,6 @@ export function newAgent(companyId: string, role: Hireable, team: Agent[]): Agen
 
 export function newTeam(companyId: string): Agent[] {
   const team: Agent[] = [];
-  for (const role of Object.keys(DEFAULTS) as Hireable[]) if (role !== "infosec") team.push(newAgent(companyId, role, team));
+  for (const role of Object.keys(DEFAULTS) as Role[]) team.push(newAgent(companyId, role, team));
   return team;
 }

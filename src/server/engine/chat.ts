@@ -1,20 +1,19 @@
-// The owner talking with the Project Manager, about a card or about anything else, or with Muse
-// about ideas. They can act on what the owner says, such as adding a card. It isn't a job: it has
-// to work without a card, and the owner shouldn't wait until the team is done. So it runs beside
-// whatever they are doing, also while the company is paused.
+// The owner talking with the Project Manager, about a card or about anything else. The PM can act on
+// what the owner says, such as adding a card. It isn't a job: it has to work without a card, and the
+// owner shouldn't wait until the team is done. So it runs beside whatever the PM is doing, also
+// while the company is paused.
 // What still has to be answered lives in the store until it has been.
 import { z } from "zod";
-import type { Agent, Card, Company, Message } from "../../shared/types.ts";
+import type { Card, Company, Message, Worker } from "../../shared/types.ts";
 import type { OfficeTool, RunResult } from "../runner/types.ts";
 import { startAside } from "./aside.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
 import { CHAT_LIMITS } from "./limits.ts";
-import { isMuses, suggestIdeas } from "./muse.ts";
 import { cap, chatPrompt, ROLE_NAMES, systemPrompt } from "./prompts.ts";
 import { verdictText } from "./report.ts";
 import { bubble, checkRun, STOP, text, toolMaker } from "./tools.ts";
 
-/** What the owner said to somebody that has no answer yet. */
+/** What the owner said to the PM that has no answer yet. */
 interface Unanswered {
   messageIds: string[];
   /** Turns that ended without an answer. */
@@ -24,31 +23,31 @@ interface Unanswered {
   done: string[];
 }
 
-/** The PM's has no role in it, because they were once the only one. */
-const keyOf = ({ companyId, role }: Agent) => `chat:${companyId}${role === "pm" ? "" : `:${role}`}`;
-const unanswered = (engine: Engine, agent: Agent) => engine.store.get<Unanswered>(keyOf(agent));
+const keyOf = (companyId: string) => `chat:${companyId}`;
+const unanswered = (engine: Engine, companyId: string) => engine.store.get<Unanswered>(keyOf(companyId));
 
-/** Puts down what the owner says to the PM or Muse, and has them answer it. */
-export function say(engine: Engine, agent: Agent, cardId: string | null, body: string): Message {
+/** Puts down what the owner says to the PM, and has them answer it. */
+export function say(engine: Engine, companyId: string, cardId: string | null, body: string): Message {
   const { store } = engine;
   return store.tx(() => {
-    const message = newMessage({ companyId: agent.companyId, cardId, from: "user", to: agent.id, kind: "chat", body });
-    const { messageIds, ...rest } = unanswered(engine, agent) ?? { messageIds: [], failures: 0, notBefore: 0, done: [] };
-    store.set(keyOf(agent), { ...rest, messageIds: [...messageIds, message.id] });
+    const message = newMessage({ companyId, cardId, from: "user", to: engine.byRole(companyId, "pm").id, kind: "chat", body });
+    const { messageIds, ...rest } = unanswered(engine, companyId) ?? { messageIds: [], failures: 0, notBefore: 0, done: [] };
+    store.set(keyOf(companyId), { ...rest, messageIds: [...messageIds, message.id] });
     store.putMessage(message);
     return message;
   });
 }
 
-/** When they may answer the owner, or null if there is nothing to answer or they are already at it. */
-export function chatDue(engine: Engine, agent: Agent): number | null {
-  const waiting = unanswered(engine, agent);
-  return waiting?.messageIds.length && !engine.running.has(keyOf(agent)) ? waiting.notBefore : null;
+/** When the PM may answer the owner, or null if there is nothing to answer or they are already at it. */
+export function chatDue(engine: Engine, { id }: Company): number | null {
+  const waiting = unanswered(engine, id);
+  return waiting?.messageIds.length && !engine.running.has(keyOf(id)) ? waiting.notBefore : null;
 }
 
-export function startChat(engine: Engine, company: Company, agent: Agent) {
+export function startChat(engine: Engine, company: Company) {
   const { store } = engine;
-  const { messageIds, done } = unanswered(engine, agent)!;
+  const pm = engine.byRole(company.id, "pm");
+  const { messageIds, done } = unanswered(engine, company.id)!;
   const all = messageIds.map((id) => store.message(id)!);
   // Everything about the same thing gets one answer.
   const messages = all.filter(({ cardId }) => cardId === all[0]!.cardId);
@@ -58,82 +57,68 @@ export function startChat(engine: Engine, company: Company, agent: Agent) {
     engine,
     company,
     // Unfinished work is only on the card's branch.
-    { key: keyOf(agent), agentId: agent.id, job: "chat", folder: agent.role === "muse" ? "chat-muse" : "chat", limits: CHAT_LIMITS, cardId, branch: card?.branch, beside: true },
+    { key: keyOf(company.id), agentId: pm.id, job: "chat", folder: "chat", limits: CHAT_LIMITS, cardId, branch: card?.branch, beside: true },
     async (run) => {
       const team = store.agents(company.id);
       return {
-        role: agent.role,
-        model: agent.model,
-        effort: agent.effort,
-        systemPrompt: systemPrompt(agent, company, team, CHAT_LIMITS.access),
+        role: pm.role,
+        model: pm.model,
+        effort: pm.effort,
+        systemPrompt: systemPrompt(pm, company, team, CHAT_LIMITS.access),
         // The whole state every time instead of an old session, whose picture of the work would be out of date.
         prompt: chatPrompt({
-          agent, company, team, messages, card, done,
+          company, team, messages, card, done,
           todayUsd: engine.todayUsd(company.id),
           cards: store.cards(company.id),
-          ideas: store.ideas(company.id),
-          earlier: store.talk(company.id, cardId, agent.id, 24).filter((message) => !messages.some(({ id }) => id === message.id)),
+          earlier: store.talk(company.id, cardId, pm.id, 24).filter((message) => !messages.some(({ id }) => id === message.id)),
         }),
         resumeSessionId: null,
-        tools: chatTools(engine, run, agent, messages),
+        tools: chatTools(engine, run, company.id, messages),
         onSession: () => {},
       };
     },
-    (result) => endTurn(engine, agent, messages, result),
+    (result) => endTurn(engine, pm, messages, result),
   );
 }
 
 /** Stores the answer, unless the messages have been answered already. Call inside a transaction. */
-function answer(engine: Engine, agent: Agent, messages: Message[], body: string, line: string | null, from = agent.id) {
+function answer(engine: Engine, messages: Message[], body: string, line: string | null, from?: "system") {
   const { store } = engine;
   const last = messages.at(-1)!;
-  const waiting = unanswered(engine, agent);
+  const { companyId } = last;
+  const waiting = unanswered(engine, companyId);
   if (!waiting?.messageIds.includes(last.id)) return;
   const messageIds = waiting.messageIds.filter((id) => !messages.some((message) => message.id === id));
-  store.set(keyOf(agent), messageIds.length ? { messageIds, failures: 0, notBefore: 0, done: [] } : null);
-  store.putMessage(newMessage({ companyId: last.companyId, cardId: last.cardId, from, to: "user", kind: "answer", replyTo: last.id, body, bubble: line }));
+  store.set(keyOf(companyId), messageIds.length ? { messageIds, failures: 0, notBefore: 0, done: [] } : null);
+  store.putMessage(newMessage({ companyId, cardId: last.cardId, from: from ?? last.to, to: "user", kind: "answer", replyTo: last.id, body, bubble: line }));
 }
 
-/** Tells the owner that these messages get no answer, and what was done about them. */
-function giveUp(engine: Engine, agent: Agent, messages: Message[], why: string) {
-  const { done } = unanswered(engine, agent)!;
-  const did = done.length ? `\n\nWhat was done before that:\n\n${done.map((line) => `- ${line}`).join("\n")}` : "";
-  answer(engine, agent, messages, `${agent.name} couldn't answer. ${why}${did}`, null, "system");
-}
-
-function endTurn(engine: Engine, agent: Agent, messages: Message[], result: RunResult) {
+function endTurn(engine: Engine, { id, name, companyId }: Worker, messages: Message[], result: RunResult) {
   const { store } = engine;
-  const waiting = unanswered(engine, agent);
+  const waiting = unanswered(engine, companyId);
   if (!waiting?.messageIds.includes(messages[0]!.id) || result.outcome === "rate_limited") return;
   // They said it instead of calling reply.
-  if (result.outcome === "completed" && result.finalText?.trim()) return answer(engine, agent, messages, result.finalText.trim(), null);
+  if (result.outcome === "completed" && result.finalText?.trim()) return answer(engine, messages, result.finalText.trim(), null);
   if (waiting.failures < 1) {
     const broke = result.outcome === "error" || result.outcome === "aborted";
-    store.set(keyOf(agent), { ...waiting, failures: 1, notBefore: broke ? Date.now() + engine.retryDelayMs : 0 });
+    store.set(keyOf(companyId), { ...waiting, failures: 1, notBefore: broke ? Date.now() + engine.retryDelayMs : 0 });
     return;
   }
   const why = { completed: "The turn ended twice without an answer.", max_turns: "It took more steps than allowed.", budget: "It reached the cost limit for one answer.", aborted: "The agent stopped responding." }[result.outcome as string];
-  giveUp(engine, agent, messages, `${why ?? cap(result.error ?? "Something went wrong.", 1000)} Write again to have another try.`);
-  engine.log({ companyId: agent.companyId, cardId: messages[0]!.cardId ?? undefined, agentId: agent.id }, `${agent.name} couldn't answer the owner: ${why ?? result.error}`, "error");
+  const did = waiting.done.length ? `\n\nWhat was done before that:\n\n${waiting.done.map((line) => `- ${line}`).join("\n")}` : "";
+  answer(engine, messages, `${name} couldn't answer. ${why ?? cap(result.error ?? "Something went wrong.", 1000)} Write again to have another try.${did}`, null, "system");
+  engine.log({ companyId, cardId: messages[0]!.cardId ?? undefined, agentId: id }, `${name} couldn't answer the owner: ${why ?? result.error}`, "error");
 }
 
-/** For Muse, who is let go. Nothing said to them is about a card, so one answer does for all of it. Call inside a transaction. */
-export function stopChat(engine: Engine, agent: Agent) {
-  const waiting = unanswered(engine, agent);
-  if (waiting) giveUp(engine, agent, waiting.messageIds.map((id) => engine.store.message(id)!), "They don't work here any more.");
-  engine.running.get(keyOf(agent))?.abort.abort();
-}
+// ---- What the PM can do
 
-// ---- What they can do
-
-function chatTools(engine: Engine, run: Run, agent: Agent, messages: Message[]): OfficeTool[] {
+function chatTools(engine: Engine, run: Run, companyId: string, messages: Message[]): OfficeTool[] {
   const { store } = engine;
-  const { companyId } = agent;
   const number = z.number().int().positive().describe("The card's number.");
 
   const tool = toolMaker(run, () => {
     checkRun(engine, run);
-    if (!unanswered(engine, agent)?.messageIds.includes(messages[0]!.id)) throw new Error("You've already replied. End your turn now.");
+    if (!unanswered(engine, companyId)?.messageIds.includes(messages[0]!.id)) throw new Error("You've already replied. End your turn now.");
   });
   const cardBy = (wanted: number): Card => {
     const card = store.cards(companyId).find((other) => other.number === wanted);
@@ -142,12 +127,31 @@ function chatTools(engine: Engine, run: Run, agent: Agent, messages: Message[]):
   };
   /** Remembers what was done, for a turn that has to start again. */
   const did = (what: string) => {
-    const waiting = unanswered(engine, agent);
-    if (waiting) store.set(keyOf(agent), { ...waiting, done: [...waiting.done, what] });
+    const waiting = unanswered(engine, companyId);
+    if (waiting) store.set(keyOf(companyId), { ...waiting, done: [...waiting.done, what] });
     return `${what} Tell the owner in your reply.`;
   };
 
-  const forPm = () => [
+  return [
+    tool("read_card", "Shows everything about one card: what was asked, the work, what the checkers found, the report and messages.", { card: number }, ({ card }) => {
+      const found = cardBy(card);
+      const work = store.tasks(found.id).map(({ number, title, status, summary, description, review, qaReport, verdicts = [] }) =>
+        [
+          `### Task ${number}: ${title} (${status.replace("_", " ")})`,
+          cap(summary ?? description, 3000),
+          review && `Code Reviewer: ${cap(review, 2000)}`,
+          qaReport && `QA: ${cap(qaReport, 2000)}`,
+          ...verdicts.slice(-4).map((verdict) => `${ROLE_NAMES[verdict.role]}, round ${verdict.round}: ${cap(verdictText(verdict), 2000)}`),
+        ].filter(Boolean).join("\n\n"));
+      const names = new Map(store.agents(companyId).map(({ id, name }) => [id, name]));
+      const said = store.cardMessages(found.id).slice(-12).map((message) => `${message.from === "user" ? "The owner" : (names.get(message.from) ?? "The server")} (${message.kind}): ${cap(message.body, 1500)}`);
+      const parts: [string, string | null][] = [
+        ["What was asked", found.body], ["What the Project Manager wrote", found.requirements], ["Reproducing the bug", found.reproduction ?? null], ["Agreed mock-up", found.mockup?.text ?? null], ["Design", found.design ?? null], ["The work", work.join("\n\n")], ["InfoSec's verdict", found.security ?? null], ["Report", found.report],
+        ["Waiting for the owner", found.needsYou && found.needsYou.text], ["Latest messages", said.join("\n\n")],
+      ];
+      return [`# Card ${found.number}: ${found.title}`, `In ${found.column.replace("_", " ")}.`, ...parts.flatMap(([title, body]) => (body ? [`## ${title}\n\n${cap(body, 12_000)}`] : []))].join("\n\n");
+    }),
+
     tool(
       "create_card",
       "Puts a card on the board. The team starts on it by itself, in order.",
@@ -200,73 +204,13 @@ function chatTools(engine: Engine, run: Run, agent: Agent, messages: Message[]):
         return store.tx(() => did(`Cancelled card ${card.number}.`));
       },
     ),
-  ];
-
-  const ideaBy = (wanted: number) => {
-    const idea = store.ideaByNumber(companyId, wanted);
-    if (!idea || !isMuses(idea)) throw new Error(`You have no idea ${wanted}.`);
-    return idea;
-  };
-  const ideaNumber = z.number().int().positive().describe("The idea's number.");
-
-  const forMuse = () => [
-    suggestIdeas(engine, agent, tool, 1, did),
-
-    tool(
-      "make_card",
-      "Puts an idea on the board as a card, for the team to build. Only when the owner clearly says so in their own message.",
-      {
-        idea: ideaNumber,
-        title: text(200).optional().describe("Leave it out to keep the idea's."),
-        body: text(20_000).optional().describe("The idea with the owner's remarks worked in, Markdown. Leave it out if they had none."),
-      },
-      ({ idea, ...changes }) =>
-        store.tx(() => {
-          const card = engine.makeCard(ideaBy(idea).id, changes);
-          return did(`Made idea ${idea} card ${card.number}, "${card.title}".`);
-        }),
-    ),
-
-    tool(
-      "pass_on_idea",
-      "Puts an idea aside. Only when the owner clearly says so in their own message.",
-      { idea: ideaNumber, reason: text(4000).optional().describe("Why the owner doesn't want it, if they said.") },
-      ({ idea, reason }) =>
-        store.tx(() => {
-          engine.passOnIdea(ideaBy(idea).id, reason);
-          return did(`Passed on idea ${idea}.`);
-        }),
-    ),
-  ];
-
-  return [
-    tool("read_card", "Shows everything about one card: what was asked, the work, what the checkers found, the report and messages.", { card: number }, ({ card }) => {
-      const found = cardBy(card);
-      const work = store.tasks(found.id).map(({ number, title, status, summary, description, review, qaReport, verdicts = [] }) =>
-        [
-          `### Task ${number}: ${title} (${status.replace("_", " ")})`,
-          cap(summary ?? description, 3000),
-          review && `Code Reviewer: ${cap(review, 2000)}`,
-          qaReport && `QA: ${cap(qaReport, 2000)}`,
-          ...verdicts.slice(-4).map((verdict) => `${ROLE_NAMES[verdict.role]}, round ${verdict.round}: ${cap(verdictText(verdict), 2000)}`),
-        ].filter(Boolean).join("\n\n"));
-      const names = new Map(store.agents(companyId).map(({ id, name }) => [id, name]));
-      const said = store.cardMessages(found.id).slice(-12).map((message) => `${message.from === "user" ? "The owner" : (names.get(message.from) ?? "The server")} (${message.kind}): ${cap(message.body, 1500)}`);
-      const parts: [string, string | null][] = [
-        ["What was asked", found.body], ["What the Project Manager wrote", found.requirements], ["Reproducing the bug", found.reproduction ?? null], ["Agreed mock-up", found.mockup?.text ?? null], ["Design", found.design ?? null], ["The work", work.join("\n\n")], ["InfoSec's verdict", found.security ?? null], ["Report", found.report],
-        ["Waiting for the owner", found.needsYou && found.needsYou.text], ["Latest messages", said.join("\n\n")],
-      ];
-      return [`# Card ${found.number}: ${found.title}`, `In ${found.column.replace("_", " ")}.`, ...parts.flatMap(([title, body]) => (body ? [`## ${title}\n\n${cap(body, 12_000)}`] : []))].join("\n\n");
-    }),
-
-    ...(agent.role === "muse" ? forMuse() : forPm()),
 
     tool(
       "reply",
       "Sends your answer to the owner. Ends the job.",
       { message: text(20_000).describe("Written like a chat message. Light Markdown."), bubble },
       (input) => {
-        store.tx(() => answer(engine, agent, messages, input.message, input.bubble));
+        store.tx(() => answer(engine, messages, input.message, input.bubble));
         setTimeout(() => run.abort.abort(), engine.graceMs).unref();
         return `Your answer has been sent. ${STOP}`;
       },

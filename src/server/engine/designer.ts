@@ -5,21 +5,31 @@ import { z } from "zod";
 import { FLOORS, OUTSIDES, PLACES, WALLS, type OfficeProp } from "../../shared/theme.ts";
 import { DESIGNER, type Company } from "../../shared/types.ts";
 import { Refusal } from "../errors.ts";
-import type { OfficeTool } from "../runner/types.ts";
+import type { OfficeTool, RunResult } from "../runner/types.ts";
 import { aboutProp, checkProp, checkTheme } from "../theme.ts";
+import { startAside } from "./aside.ts";
 import { DESIGNER_SYSTEM_PROMPT, designerPrompt } from "./designer-prompt.ts";
-import { type Errand, newErrand, startErrand } from "./errand.ts";
 import type { Engine } from "./index.ts";
 import { DESIGN_LIMITS } from "./limits.ts";
-import type { ToolMaker } from "./tools.ts";
+import { cap } from "./prompts.ts";
+import { checkRun, STOP, type ToolMaker, toolMaker } from "./tools.ts";
 
 const MODEL = { model: "claude-opus-5-5", effort: "medium" } as const;
 
-/** What a designer was asked to do. */
-interface Assignment extends Errand {
+/** What a designer was asked to do. It gets a second turn if the first brings nothing. */
+interface Assignment {
+  id: string;
   wish: string | null;
   /** Nobody asked; the company is new. Waits while the company is paused. */
   auto: boolean;
+  /** Turns that ended without a theme. */
+  failures: number;
+  notBefore: number;
+  session: string | null;
+  /** The session has been given the whole assignment. */
+  prompted: boolean;
+  /** Why this isn't the first turn. */
+  note: string | null;
 }
 
 const keyOf = (companyId: string) => `decorate:${companyId}`;
@@ -42,7 +52,7 @@ export function askDesigner(engine: Engine, companyId: string, wish: string | nu
           : "A designer is already on the way to this office. Wait until it's finished, then ask again.",
       );
     }
-    store.set(keyOf(companyId), { ...newErrand(), wish, auto } satisfies Assignment);
+    store.set(keyOf(companyId), { id: crypto.randomUUID(), wish, auto, failures: 0, notBefore: 0, session: null, prompted: false, note: null } satisfies Assignment);
     return show(engine, companyId, { state: "queued", error: null });
   });
 }
@@ -59,30 +69,70 @@ export function designerDue(engine: Engine, company: Company): number | null {
 }
 
 export function startDesigner(engine: Engine, company: Company) {
-  const { wish } = assignmentOf(engine, company.id)!;
-  show(engine, company.id, { state: "working", error: null });
-  startErrand(engine, company, {
-    key: keyOf(company.id),
-    agentId: DESIGNER,
-    job: "decorate",
-    folder: "decorating",
-    limits: DESIGN_LIMITS,
-    who: "The designer",
-    what: "a theme",
-    request: async (tool, finish) => ({
+  const { store } = engine;
+  const key = keyOf(company.id);
+  const { id, wish, session, prompted, note } = assignmentOf(engine, company.id)!;
+  /** Null once the theme was handed in, however the turn ends after that. */
+  const current = () => {
+    const now = assignmentOf(engine, company.id);
+    return now?.id === id ? now : null;
+  };
+
+  const ask: Parameters<typeof startAside>[3] = async (run) => {
+    const tool = toolMaker(run, () => {
+      checkRun(engine, run);
+      if (!current()) throw new Error("You've already handed in a theme. End your turn now.");
+    });
+    const finish = () => {
+      store.set(key, null);
+      setTimeout(() => run.abort.abort(), engine.graceMs).unref();
+      return STOP;
+    };
+    return {
       role: DESIGNER,
       ...MODEL,
       systemPrompt: DESIGNER_SYSTEM_PROMPT,
-      prompt: designerPrompt(company, wish),
+      prompt:
+        session && prompted
+          ? `${note} Carry on from where you were, and finish by calling submit_theme. Send every drawing in full the first time, because none were kept.`
+          : designerPrompt(company, wish) + (note ? `\n\n# Note\n\n${note}` : ""),
       tools: [submitTheme(engine, company, tool, finish)],
-    }),
-    carryOn: "Carry on from where you were, and finish by calling submit_theme. Send every drawing in full the first time, because none were kept.",
-    again: () => show(engine, company.id, { state: "queued", error: null }),
-    failed: (problem) => {
-      show(engine, company.id, { state: "failed", error: problem });
-      engine.log({ companyId: company.id }, `The office couldn't be decorated. ${problem}`, "error");
-    },
-  });
+      resumeSessionId: session,
+      onSession: (session: string) => {
+        const now = current();
+        if (now) store.set(key, { ...now, session });
+      },
+    };
+  };
+
+  const end = (result: RunResult) => {
+    const now = current();
+    if (!now) return;
+    const broke = result.outcome === "error" || result.outcome === "aborted";
+    const heard = result.usage.outputTokens > 0;
+    // The old session may be what's broken. The runner gives none back when it can't be used again.
+    const session = broke && (!heard || result.sessionId === null) ? null : now.session;
+    const retry = (patch: Partial<Assignment>) => {
+      store.set(key, { ...now, session, prompted: session !== null && (now.prompted || heard), ...patch });
+      show(engine, company.id, { state: "queued", error: null });
+    };
+    if (result.outcome === "rate_limited") return retry({ note: "You were stopped by a usage limit, which has reset." });
+
+    const [note, problem] = {
+      completed: ["Your turn ended without a theme.", "The designer tried twice and didn't hand in a theme."],
+      max_turns: ["You reached the limit for one turn. This is the last extension.", "The designer tried twice and needed more steps than allowed."],
+      budget: ["You reached the limit for one turn. This is the last extension.", "The designer tried twice and reached the cost limit for this job."],
+      error: ["The last turn was cut off by an error.", `It went wrong twice. The last error: ${cap(result.error ?? "unknown", 500)}`],
+      aborted: ["The last turn was cut off.", "The designer tried twice and stopped responding."],
+    }[result.outcome] as [string, string];
+    if (now.failures < 1) return retry({ failures: 1, note, notBefore: broke ? Date.now() + engine.retryDelayMs : 0 });
+    store.set(key, null);
+    show(engine, company.id, { state: "failed", error: problem });
+    engine.log({ companyId: company.id }, `The office couldn't be decorated. ${problem}`, "error");
+  };
+
+  show(engine, company.id, { state: "working", error: null });
+  startAside(engine, company, { key, agentId: DESIGNER, job: "decorate", folder: "decorating", limits: DESIGN_LIMITS }, ask, end);
 }
 
 // ---- Its tool

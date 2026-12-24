@@ -4,7 +4,7 @@ import { decorations } from "./art/christmas.ts";
 import { blank, drawn, type Look, type Outfit, type Picture } from "./art/art.ts";
 import { shade } from "./colour.ts";
 import type { Layout } from "./layout.ts";
-import { UNIFORMS } from "./looks.ts";
+import { UNIFORM } from "./looks.ts";
 import { cut, worn, type Drawing } from "./props.ts";
 
 type Pen = CanvasRenderingContext2D;
@@ -21,19 +21,13 @@ const garment = (name: Decoration, dye?: string): Drawing => {
 };
 
 const santa = garment("santa"), elf = garment("elf");
-const nightcap = { ...santa, palette: { ...santa.palette, a: "#cdbdf5", b: "#9f86dc", c: "#6f58b0" } };
 const OUTFITS: Record<Role, Outfit> = {
   pm: { name: "santa", hat: santa },
-  architect: { name: "red scarf", scarf: garment("scarf", "#d8402f") },
   senior_dev: { name: "gold scarf", scarf: garment("scarf", "#e0a12c") },
-  junior_dev: { name: "elf", hat: elf, scarf: garment("scarf", "#d8402f") },
   qa: { name: "santa and scarf", hat: santa, scarf: garment("scarf", "#3f8f45") },
   reviewer: { name: "elf and scarf", hat: elf, scarf: garment("scarf", "#e0a12c") },
-  infosec: { name: "green scarf", scarf: garment("scarf", "#3f8f45") },
   uiux: { name: "santa and blue scarf", hat: santa, scarf: garment("scarf", "#3f74b8") },
-  muse: { name: "nightcap and pink scarf", hat: nightcap, scarf: garment("scarf", "#e58fc0") },
-  janitor: { name: "blue santa", hat: { ...santa, palette: { ...santa.palette, a: "#86acdd", b: "#4f7ab8", c: "#365a8f" } }, overalls: UNIFORMS.janitor.overalls, scarf: garment("scarf", "#d8402f") },
-  coach: { name: "santa and whistle", hat: santa, overalls: UNIFORMS.coach.overalls },
+  janitor: { name: "blue santa", hat: { ...santa, palette: { ...santa.palette, a: "#86acdd", b: "#4f7ab8", c: "#365a8f" } }, overalls: UNIFORM.overalls, scarf: garment("scarf", "#d8402f") },
 };
 
 const festive = new WeakMap<Look, Look>();

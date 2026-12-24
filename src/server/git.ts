@@ -704,8 +704,12 @@ export class Repo {
    * only how it differs from what git would have made of it by itself, conflict markers included.
    */
   async mergeDiff(from: string, to: string, maxChars: number): Promise<{ patch: string; truncated: boolean }> {
-    const range = ["--first-parent", "--reverse", `${from}..${to}`];
-    return this.patch(["log", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%n%s%n", "--patch", "--remerge-diff", ...range], maxChars);
+    return this.patch(["log", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%n%s%n", "--patch", ...byHand(from, to)], maxChars);
+  }
+
+  /** The files that `mergeDiff` is about. */
+  async filesByHand(from: string, to: string): Promise<string[]> {
+    return splitZ((await this.git(["log", "--no-ext-diff", "--no-renames", "--format=", "--name-only", "-z", ...byHand(from, to)])).out);
   }
 
   private async patch(args: string[], maxChars: number) {
@@ -713,6 +717,8 @@ export class Repo {
     return { patch: out.slice(0, maxChars), truncated: out.length > maxChars };
   }
 }
+
+const byHand = (from: string, to: string) => ["--remerge-diff", "--first-parent", "--reverse", `${from}..${to}`];
 
 const cutLines = (text: string) => text.trim().split("\n").slice(0, 3).join("; ").slice(0, 500);
 

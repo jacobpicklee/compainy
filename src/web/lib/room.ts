@@ -1,13 +1,13 @@
 // What a company's state looks like as a room: who does what, who stands at the owner's
 // desk, and what hangs on the wall. Pure, so it can be tested without a browser.
-import type { Agent, Card, Company, EngineStatus, Message, Role } from "../../shared/types.ts";
+import { isWorker, type Agent, type Card, type Company, type EngineStatus, type Message, type Role, type Worker } from "../../shared/types.ts";
 import { lookOf } from "../office/looks.ts";
 import type { Teammate } from "../office/room.tsx";
 import { BOARD, needsOwner, shorten, type CompanyState } from "./state.ts";
 import { DOING, ROLE_NAMES, teamOf } from "./text.ts";
 
 const NOTES = ["#f6d55c", "#f2a0b5", "#9fd0ea", "#b5d98a", "#f5b87f", "#cbb5ea"];
-/** A card or an idea keeps its colour wherever it hangs. */
+/** A card keeps its colour wherever it hangs. */
 export const colourOf = ({ number }: Pick<Card, "number">) => NOTES[number % NOTES.length]!;
 
 const byNumber = (a: Card, b: Card) => a.number - b.number;
@@ -16,9 +16,6 @@ const newestFirst = (a: Card, b: Card) => b.updatedAt - a.updatedAt;
 /** The cards in one column of the board, in the order they hang there. */
 export const cardsIn = (state: Pick<CompanyState, "cards">, column: Card["column"]) =>
   Object.values(state.cards).filter((card) => card.column === column).sort(column === "done" || column === "cancelled" ? newestFirst : byNumber);
-
-/** Ideas to decide about, the newest first. */
-export const openIdeas = ({ ideas }: Pick<CompanyState, "ideas">) => Object.values(ideas).filter(({ status }) => status === "open").sort((a, b) => b.number - a.number);
 
 // ---- Who comes to the owner ------------------------------------------------
 
@@ -31,7 +28,7 @@ export const isWaiting = (card: Card) => needsOwner(card) && !isHeld(card);
 type Known = Pick<CompanyState, "agents" | "cards" | "messages" | "turns">;
 
 /** Who comes to the owner's desk about a card. */
-export function visitorFor(card: Card, state: Known): Agent | undefined {
+export function visitorFor(card: Card, state: Known): Worker | undefined {
   const agents = teamOf(Object.values(state.agents));
   const pm = agents.find(({ role }) => role === "pm");
   const { reason, messageId, text } = card.needsYou!;
@@ -70,8 +67,6 @@ export interface RoomState {
   team: Teammate[];
   /** The colours of the cards in each column. */
   notes: string[][];
-  /** The colours of the open ideas, or null when there's no board for them. */
-  ideas: string[] | null;
   /** How many cards wait for approval. */
   papers: number;
   paperwork: Partial<Record<Role, number>>;
@@ -87,7 +82,6 @@ export function roomOf(state: CompanyState, now: number): RoomState {
     })),
     // The wall has room for the usual columns, so what is being deployed hangs with what was just approved.
     notes: BOARD.map((column) => [...cardsIn(state, column), ...(column === "approval" ? cardsIn(state, "deploying") : [])].map(colourOf)),
-    ideas: team.some(({ role }) => role === "muse" || role === "coach") || Object.keys(state.ideas).length ? openIdeas(state).map(colourOf) : null,
     papers: cardsIn(state, "approval").filter(isWaiting).length,
     paperwork: paperwork(state, now),
   };
@@ -99,8 +93,8 @@ function paperwork({ agents, turns }: CompanyState, now: number): RoomState["pap
   const today = new Date(now).setHours(0, 0, 0, 0);
   const used: Partial<Record<Role, number>> = {};
   for (const { agentId, startedAt, usage } of Object.values(turns)) {
-    const role = agents[agentId]?.role;
-    if (role && startedAt >= today) used[role] = (used[role] ?? 0) + (usage?.estimatedUsd ?? 0);
+    const agent = agents[agentId];
+    if (agent && isWorker(agent) && startedAt >= today) used[agent.role] = (used[agent.role] ?? 0) + (usage?.estimatedUsd ?? 0);
   }
   return Object.fromEntries(Object.entries(used).map(([role, usd]) => [role, PILES.filter((from) => usd > from).length]));
 }

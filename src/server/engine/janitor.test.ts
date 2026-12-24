@@ -134,7 +134,7 @@ test("a card that waits for approval doesn't, and keeps its worktree, but an ans
 
   world.script = untilAborted;
   world.engine.sendMessage(card.id, { to: world.agent("senior_dev").id, body: "Why?" });
-  await until("the Architect is at work", () => world.engine.isBusy(world.agent("senior_dev").id));
+  await until("the Developer is at work", () => world.engine.isBusy(world.agent("senior_dev").id));
   at(four());
   await Bun.sleep(50);
   expect((await cleaning(world.engine, id())).blocked).toBe("Somebody is working on card 1.");
@@ -364,7 +364,7 @@ test("new companies get a Janitor who may throw nothing away, and who isn't part
   world.engine.tell(id(), "How is it going?");
   await until("the PM hears it", () => world.requests.some(({ prompt }) => prompt.includes("How is it going?")));
   for (const { systemPrompt, prompt } of world.requests) expect(`${systemPrompt}${prompt}`).not.toContain("Janitor");
-  for (const tell of [() => world.engine.tell(id(), "Hi", janitor.id), () => world.engine.sendMessage(card.id, { to: janitor.id, body: "Hi" })]) expect(tell).toThrow("You can write to the Project Manager");
+  expect(() => world.engine.sendMessage(card.id, { to: janitor.id, body: "Hi" })).toThrow("You can write to the Project Manager");
   // Companies from before there was one.
   const { cleaning: _none, ...settings } = world.engine.company(id()).settings;
   world.store.putCompany({ ...world.engine.company(id()), settings });

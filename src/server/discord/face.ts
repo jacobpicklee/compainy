@@ -1,6 +1,6 @@
 // A picture of somebody from the team, for their messages on Discord. The office's art is
 // drawn on canvases, which only browsers have, so this brings the few parts of one it uses.
-import type { Agent, Company } from "../../shared/types.ts";
+import { isWorker, type Agent, type Company } from "../../shared/types.ts";
 import { drawOn, person, PORTRAIT } from "../../web/office/art/art.ts";
 import { dressed } from "../../web/office/christmas.ts";
 import { lookOf, styleOf } from "../../web/office/looks.ts";
@@ -66,7 +66,7 @@ const SIDE = 34;
 /** Head and shoulders in front of the office's wall, as a PNG. */
 export function faceOf(agent: Agent, company: Company, christmas: boolean): Buffer {
   drawOn(() => new Raster() as unknown as HTMLCanvasElement);
-  const look = christmas ? dressed(lookOf(agent), agent.role) : lookOf(agent);
+  const look = christmas && isWorker(agent) ? dressed(lookOf(agent), agent.role) : lookOf(agent);
   const figure = person(look, "standing").picture as unknown as Raster;
   const picture = new Raster();
   picture.width = picture.height = SIDE;

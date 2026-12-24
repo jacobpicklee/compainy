@@ -4,7 +4,6 @@
 import type { Agent, Cleaning, Company, Leftover } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
 import { GB, lookAround, reach, total } from "../leftovers.ts";
-import { dailyDue, markDaily } from "./daily.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
 import { CLEANING_HOUR } from "./limits.ts";
 
@@ -12,6 +11,19 @@ const keyOf = (companyId: string) => `cleaning:${companyId}`;
 const lastKey = (companyId: string) => `cleaned:${companyId}`;
 /** Big things that aren't on the list and that the owner has heard about. */
 const toldKey = (companyId: string) => `found:${companyId}`;
+
+// Only the day of the last round is stored. So a Mac that was asleep at that hour cleans later, as
+// long as it's still the same day, and days that were missed are over.
+const dayKey = (companyId: string) => `daily:${keyOf(companyId)}`;
+const today = (engine: Engine) => new Date(engine.now()).toDateString();
+
+/** When today's round may start, which can be over already, or null if it has been. */
+function roundDue(engine: Engine, companyId: string): number | null {
+  const day = today(engine);
+  if (engine.store.get(dayKey(companyId)) === day) return null;
+  // Counted from now, because the tests have a clock of their own.
+  return Date.now() + new Date(day).setHours(CLEANING_HOUR) - engine.now();
+}
 
 /** Why nothing may be thrown away now, or null. Work in progress may be using it, and a deploy builds in there. */
 function obstacle(engine: Engine, { id }: Company): string | null {
@@ -28,9 +40,8 @@ const blocked = (engine: Engine, company: Company) => (engine.running.has(keyOf(
 
 /** When the Janitor may start on their daily round, or null if they can't now or there is nothing more to do today. */
 export function janitorDue(engine: Engine, company: Company): number | null {
-  const key = keyOf(company.id);
-  if (company.paused || engine.running.has(key) || !engine.hired(company.id, "janitor")) return null;
-  const due = dailyDue(engine, key, CLEANING_HOUR);
+  if (company.paused || engine.running.has(keyOf(company.id)) || !engine.hired(company.id, "janitor")) return null;
+  const due = roundDue(engine, company.id);
   // Whatever is in the way wakes the engine when it's over.
   return due !== null && due <= Date.now() && obstacle(engine, company) ? null : due;
 }
@@ -76,9 +87,9 @@ export function startCleaning(engine: Engine, company: Company): Promise<void> {
     done: Promise.resolve(),
   };
   const markDay = () => {
-    const due = dailyDue(engine, key, CLEANING_HOUR);
+    const due = roundDue(engine, company.id);
     // What the owner asks for before that hour doesn't replace the round at night.
-    if (due !== null && due <= Date.now()) markDaily(engine, key);
+    if (due !== null && due <= Date.now()) store.set(dayKey(company.id), today(engine));
   };
   const work = async () => {
     try {

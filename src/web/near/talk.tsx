@@ -1,21 +1,21 @@
 // Somebody from the team, standing right in front of you.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Agent, Card } from "../../shared/types.ts";
+import type { Card, Worker } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { Link, urls } from "../lib/router.tsx";
-import { lastWords, openIdeas, visits } from "../lib/room.ts";
+import { lastWords, visits } from "../lib/room.ts";
 import { developerOf, isOpen, shorten, type CompanyState } from "../lib/state.ts";
-import { count, DOING, ROLE_NAMES } from "../lib/text.ts";
+import { DOING, ROLE_NAMES } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
-import { Ago, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
+import { Ago, Problem, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
 import { CleaningUp } from "./cleaning.tsx";
 import { MessageItem } from "./conversation.tsx";
 import { UpClose } from "./face.tsx";
 import { Near, PutBack, Scroll } from "./near.tsx";
 import { Needs } from "./needs.tsx";
 
-export function Talk({ agent, state, close }: Close & { agent: Agent }) {
+export function Talk({ agent, state, close }: Close & { agent: Worker }) {
   const about = visits(state)[agent.id] ?? [];
   const [skipped, setSkipped] = useState(0);
   const [aside, setAside] = useState(false);
@@ -57,14 +57,11 @@ export function Talk({ agent, state, close }: Close & { agent: Agent }) {
 }
 
 /** Nothing to decide: what they are up to, and a word with them if they take any. */
-function Chat({ agent, state, close }: Close & { agent: Agent }) {
+function Chat({ agent, state, close }: Close & { agent: Worker }) {
   const { activity } = agent;
   const card = activity.cardId ? state.cards[activity.cardId] : undefined;
   const last = lastWords(agent.id, state.messages);
   const pm = Object.values(state.agents).find(({ role }) => role === "pm");
-  const by = agent.role === "coach" ? "coach" : undefined;
-  const ideas = agent.role === "muse" || by ? openIdeas(state).filter((idea) => idea.by === by).length : 0;
-  const discusses = agent.role === "pm" || agent.role === "muse";
   // Finished cards can be talked about too, but come last.
   const built = Object.values(state.cards).filter((one) => one.column !== "cancelled" && developerOf(one, state)?.id === agent.id).sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.updatedAt - a.updatedAt);
   return (
@@ -73,11 +70,8 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
         {activity.detail ?? DOING[activity.state]}{card && <>, for <Link to={urls.card(card.companyId, card.number)}>{card.title}</Link></>}.
         {state.company!.paused && activity.state === "idle" && " Work is paused."}
       </p>
-      {/* The owner can't find the week in full anywhere else. */}
-      {last && by && <div className="last"><Prose text={last.body} /><p className="help"><Ago at={last.createdAt} /></p></div>}
-      {last && !discusses && !by && <p className="last"><q>{last.bubble ?? shorten(last.body)}</q> <span className="help">To <Who id={last.to} agents={state.agents} />, <Ago at={last.createdAt} /></span></p>}
-      {ideas > 0 && <p><Link to={urls.thing(agent.companyId, "ideas")} replace>{count(ideas, by ? "open suggestion" : "open idea")}</Link> on the board.</p>}
-      {discusses ? (
+      {last && agent.role !== "pm" && <p className="last"><q>{last.bubble ?? shorten(last.body)}</q> <span className="help">To <Who id={last.to} agents={state.agents} />, <Ago at={last.createdAt} /></span></p>}
+      {agent.role === "pm" ? (
         <Discuss agent={agent} state={state} />
       ) : built.length > 0 ? (
         <Write agent={agent} cards={built} first={card} close={close} />
@@ -93,8 +87,8 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
 /** How much of what was said before is in sight. */
 const LATEST = 12;
 
-/** Anything the owner wants to say to the PM, who can act on it, or to Muse, who may have an idea. */
-function Discuss({ agent, state }: { agent: Agent; state: CompanyState }) {
+/** Anything the owner wants to say to the PM, who can act on it. */
+function Discuss({ agent, state }: { agent: Worker; state: CompanyState }) {
   const { live } = useApp();
   const [text, setText] = useDraft(`tell:${agent.id}`);
   const { busy, error, run } = useAction();
@@ -116,12 +110,12 @@ function Discuss({ agent, state }: { agent: Agent; state: CompanyState }) {
         onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
-            live.put({ type: "message.updated", message: await api.tell(agent.companyId, { to: agent.id, body: text.trim() }) });
+            live.put({ type: "message.updated", message: await api.tell(agent.companyId, { body: text.trim() }) });
             setText("");
           });
         }}
       >
-        <textarea aria-label={`Message to ${agent.name}`} placeholder={last ? undefined : agent.role === "muse" ? "What you'd like ideas for" : "Something you want, or a question about the work"} value={text} rows={2} required onChange={(event) => setText(event.target.value)} onKeyDown={sendOnEnter} />
+        <textarea aria-label={`Message to ${agent.name}`} placeholder={last ? undefined : "Something you want, or a question about the work"} value={text} rows={2} required onChange={(event) => setText(event.target.value)} onKeyDown={sendOnEnter} />
         <Problem text={error} />
         <div className="buttons"><button className="ink" disabled={busy || !text.trim()}>{busy ? "Saying…" : "Say it"}</button></div>
       </form>
@@ -129,7 +123,7 @@ function Discuss({ agent, state }: { agent: Agent; state: CompanyState }) {
   );
 }
 
-function Write({ agent, cards, first, close }: Pick<Close, "close"> & { agent: Agent; cards: Card[]; first: Card | undefined }) {
+function Write({ agent, cards, first, close }: Pick<Close, "close"> & { agent: Worker; cards: Card[]; first: Card | undefined }) {
   const { live } = useApp();
   const [cardId, setCardId] = useState(first?.id ?? cards[0]?.id);
   const [text, setText] = useDraft(`talk:${agent.id}`);

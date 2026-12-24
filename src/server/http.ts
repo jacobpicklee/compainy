@@ -49,9 +49,8 @@ const schemas = {
   }),
   createCard: z.object({ title: z.string().trim().min(1).max(300), body: z.string().max(100_000) }),
   sendMessage: z.object({ to: z.string().min(1), body, replyTo: z.string().min(1).optional() }),
-  tell: z.object({ body, to: z.string().min(1).optional() }),
+  tell: z.object({ body }),
   requestChanges: z.object({ body }),
-  pass: z.object({ reason: z.string().trim().max(4000).optional() }),
   settings: z
     .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable(), christmas: z.enum(["auto", "on", "off"]) })
     .partial(),
@@ -159,10 +158,9 @@ export function startServer({ engine, port, key, website, addresses, development
       ),
     },
     "/api/companies/:id/messages": {
-      POST: route<"/api/companies/:id/messages">(async (request) => {
-        const { body, to } = await read(request, schemas.tell);
-        return engine.tell(request.params.id, body, to);
-      }),
+      POST: route<"/api/companies/:id/messages">(async (request) =>
+        engine.tell(request.params.id, (await read(request, schemas.tell)).body),
+      ),
     },
     "/api/companies/:id/events": {
       GET: route<"/api/companies/:id/events">((request) => {
@@ -190,10 +188,6 @@ export function startServer({ engine, port, key, website, addresses, development
     "/api/cards/:id/retry": { POST: route<"/api/cards/:id/retry">((request) => engine.retry(request.params.id)) },
     "/api/cards/:id/cancel": { POST: route<"/api/cards/:id/cancel">((request) => engine.cancel(request.params.id)) },
     "/api/cards/:id/diff": { GET: route<"/api/cards/:id/diff">((request) => engine.diff(request.params.id)) },
-    "/api/ideas/:id/card": { POST: route<"/api/ideas/:id/card">((request) => engine.makeCard(request.params.id)) },
-    "/api/ideas/:id/pass": {
-      POST: route<"/api/ideas/:id/pass">(async (request) => engine.passOnIdea(request.params.id, (await read(request, schemas.pass)).reason)),
-    },
     "/api/pictures/:id": {
       GET: route<"/api/pictures/:id">(async (request) => {
         const file = pictureFile(engine.home, request.params.id);

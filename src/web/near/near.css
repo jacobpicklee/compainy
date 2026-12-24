@@ -58,43 +58,6 @@
 .pips .merged { background: var(--ink); }
 .face { display: block; flex: none; image-rendering: pixelated; }
 
-/* Ideas -------------------------------------------------------------------- */
-
-.ideas { width: 1120px; }
-.ideas > .head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px clamp(8px, 2cqw, 14px); min-height: 44px; }
-.ideas > .head h2 { margin: 0 clamp(0px, 1.5cqw, 14px) 0 0; }
-.ideas > .head [aria-pressed] { padding: 7px 12px 5px; border: 0; background: #00000030; font: 20px/1 var(--nook); -webkit-font-smoothing: none; }
-.ideas > .head [aria-pressed=false]:hover { background: #00000050; }
-.ideas > .head [aria-pressed=true] { background: #f4ead0; color: var(--ink); box-shadow: 0 3px #00000030; }
-.ideas > .foot { font-size: 14px; }
-.ideas .scroll { padding: clamp(14px, 3cqw, 26px) clamp(12px, 2cqw, 24px); }
-.ideas ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(186px, 50% - 7px), 1fr)); gap: clamp(14px, 2cqw, 24px) clamp(14px, 2cqw, 20px); }
-.ideas p.note { width: min(100%, 260px); margin: 5cqh auto; padding-inline: 16px; font-weight: 400; }
-/* All the same size. What doesn't fit ends in three dots. */
-.ideas button.note { display: flex; flex-direction: column; gap: 7px; height: 196px; padding: 26px 14px 11px; font-weight: 400; }
-.ideas strong, .ideas li span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; flex: none; overflow: hidden; font-size: 14.5px; line-height: 1.35; }
-.ideas li strong { -webkit-line-clamp: 2; margin: 0 -4px; padding: 0 4px; font: 20px/1.15 var(--nook); -webkit-font-smoothing: none; }
-.ideas small { margin-top: auto; font-size: 13px; }
-.ideas em { margin-top: auto; align-self: end; padding: 3px 7px 1px; border: 3px solid; color: var(--good); font: 20px/1 var(--nook); -webkit-font-smoothing: none; rotate: -4deg; }
-.ideas .passed em { color: var(--bad); }
-.ideas :is(.card, .passed) { background: color-mix(in srgb, var(--note) 55%, #e9d6b4); }
-.ideas li :is(.card, .passed) span { -webkit-line-clamp: 3; }
-
-.idea { --sunk: #ffffff70; --hair: #26212c40; --link: var(--ink); --soft: var(--ink); --track: color-mix(in srgb, var(--note) 88%, #000); --thumb: #26212c90; width: 700px; height: 640px; background: var(--note); box-shadow: 0 0 0 4px var(--line), 10px 12px 0 4px #00000050; }
-.idea::before { content: ""; position: absolute; left: calc(50% - 5px); top: 7px; width: 10px; height: 10px; background: #c23b2e; box-shadow: inset 3px 3px #f08a78, 2px 3px #00000040; }
-.idea > .head { padding: 24px 12px 10px clamp(18px, 4cqw, 30px); }
-.idea > .head p { margin-top: 4px; }
-.idea .scroll { padding: 8px 20px 18px clamp(18px, 4cqw, 30px); }
-.idea pre code { background: none; }
-.idea .scroll > p { margin-bottom: 14px; font-size: 18px; line-height: 1.45; font-weight: 600; }
-.idea > .foot { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; padding: 12px 20px 14px clamp(18px, 4cqw, 30px); border-top: 2px solid var(--hair); }
-.idea > .foot > .fields { flex: 1 1 250px; align-self: center; }
-/* A long title or reason leaves room for the idea itself. */
-.idea > .head h2, .idea > .foot .fields > [tabindex] { max-height: max(22cqh, 72px); overflow: auto; }
-.idea > .foot nav { display: flex; align-items: center; gap: 12px; margin-left: auto; white-space: nowrap; }
-.idea > .foot nav button { width: 44px; height: 44px; padding: 0; border: 2px solid var(--ink); background: none; font: 20px/1 var(--nook); -webkit-font-smoothing: none; }
-.idea > .foot nav button:hover:not(:disabled) { background: #00000014; }
-
 /* Paper -------------------------------------------------------------------- */
 
 .sheet { --side: clamp(18px, 6vw, 48px); --thumb: #b9ad8c; width: 980px; height: 900px; background: #fffdf3; box-shadow: 0 0 0 4px var(--line), 10px 12px 0 2px #e4dcc4, 10px 12px 0 6px var(--line); }

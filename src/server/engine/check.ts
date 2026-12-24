@@ -27,6 +27,8 @@ const passedKey = (cardId: string) => `checked:${cardId}`;
 const commandOf = (engine: Engine, { companyId }: Card) => engine.company(companyId).settings.checkCommand ?? "";
 
 export const checkProblem = (engine: Engine, cardId: string) => engine.store.get<Check>(checkKey(cardId))?.problem ?? null;
+/** It has been handed in, and nobody has been asked to look at it yet. */
+export const isCheckOpen = (engine: Engine, cardId: string) => engine.store.get(checkKey(cardId)) !== null;
 /** The command that passed on the work as it is now, or null. */
 export const passedCheck = (engine: Engine, cardId: string) => engine.store.get<string>(passedKey(cardId));
 

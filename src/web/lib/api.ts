@@ -1,7 +1,7 @@
 import { access } from "./access.ts";
 import type {
   Addresses, Agent, Card, CardDiff, Cleaning, Company, CompanyEvent, CompanySnapshot, CompanySummary, CreateCardRequest,
-  CreateCompanyRequest, DecorateRequest, EngineStatus, Idea, Message, PassRequest, RequestChangesRequest, SendMessageRequest, Settings, StaffRequest, TellRequest,
+  CreateCompanyRequest, DecorateRequest, EngineStatus, Message, RequestChangesRequest, SendMessageRequest, Settings, StaffRequest, TellRequest,
   UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
 
@@ -77,6 +77,4 @@ export const api = {
   approve: (cardId: string) => call<Card>("POST", `/cards/${id(cardId)}/approve`),
   retry: (cardId: string) => call<Card>("POST", `/cards/${id(cardId)}/retry`),
   cancel: (cardId: string) => call<Card>("POST", `/cards/${id(cardId)}/cancel`),
-  makeCard: (ideaId: string) => call<Card>("POST", `/ideas/${id(ideaId)}/card`),
-  pass: (ideaId: string, body: PassRequest) => call<Idea>("POST", `/ideas/${id(ideaId)}/pass`, body),
 };

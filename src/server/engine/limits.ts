@@ -14,30 +14,11 @@ export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; max
   "dev.fix": { access: "code", maxTurns: 500, maxUsd: 25 },
   "reviewer.review": { access: "test", maxTurns: 250, maxUsd: 6 },
   "qa.test": { access: "test", maxTurns: 250, maxUsd: 6 },
-  "infosec.check": { access: "test", maxTurns: 250, maxUsd: 6 },
   answer: { access: "read", maxTurns: 100, maxUsd: 5 },
 };
 
 /** The designer reads a little and draws a lot. */
 export const DESIGN_LIMITS = { access: "read", maxTurns: 80, maxUsd: 5 } as const;
-
-/** Muse reads the project to think of something new. */
-export const IDEAS_LIMITS = { access: "read", maxTurns: 150, maxUsd: 5 } as const;
-/** When Muse's daily turn may start, on this Mac's clock. */
-export const IDEAS_HOUR = 9;
-/** Ideas that Muse may suggest at once. */
-export const MAX_IDEAS = 3;
-/** With this many undecided ideas, the owner needs no more. */
-export const MAX_OPEN_IDEAS = 9;
-
-/** The Coach reads what was sent back, and the code it was about. */
-export const COACHING_LIMITS = { access: "read", maxTurns: 150, maxUsd: 5 } as const;
-/** When the Coach's weekly turn may start on a Monday, on this Mac's clock. */
-export const COACHING_HOUR = 8;
-/** The cards that the Coach looks back at: those worked on in this many days. */
-export const COACHING_DAYS = 60;
-/** The most that the Coach gets to read about them, in characters. */
-export const MAX_COACHING_MATERIAL = 120_000;
 
 /** When the Janitor's daily round may start, on this Mac's clock. */
 export const CLEANING_HOUR = 4;

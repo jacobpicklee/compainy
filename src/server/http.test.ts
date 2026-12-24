@@ -297,27 +297,11 @@ test("answers go to whoever asked, and responses match their events", async () =
   expect(events.filter((body) => body.type === "card.updated").at(-1)).toEqual({ type: "card.updated", card: approved });
 });
 
-test("ideas are decided and Muse is written to over the API", async () => {
+test("the PM is written to over the API", async () => {
   await world.engine.updateCompany(world.company.id, { paused: true });
-  const add = (number: number) => {
-    const idea = { id: `idea-${number}`, companyId: world.company.id, number, title: "T", body: "B", status: "open", reason: null, cardId: null, createdAt: 1, updatedAt: 1 } as const;
-    world.store.putIdea(idea);
-    return `/api/ideas/${idea.id}`;
-  };
-  const card = (await (await fetch(`${base}${add(1)}/card`, { method: "POST", headers: signedIn })).json()) as Card;
-  expect(card).toMatchObject({ number: 1, title: "T" });
-  expect((await post("/api/ideas/idea-1/card", {})).status).toBe(409);
-  expect(await (await post(`${add(2)}/pass`, { reason: "No" })).json()).toMatchObject({ status: "passed", reason: "No" });
-  expect(await (await post(`${add(3)}/pass`, {})).json()).toMatchObject({ status: "passed", reason: null });
-  expect((await post("/api/ideas/nope/pass", {})).status).toBe(404);
-  const snapshot = (await (await get(`/api/companies/${world.company.id}`)).json()) as CompanySnapshot;
-  expect(snapshot.ideas.map(({ status }) => status)).toEqual(["card", "passed", "passed"]);
-
   const path = `/api/companies/${world.company.id}/messages`;
-  const muse = world.agent("muse").id;
-  expect(await (await post(path, { body: "Hi", to: muse })).json()).toMatchObject({ to: muse });
   expect(await (await post(path, { body: "Hi" })).json()).toMatchObject({ to: world.agent("pm").id });
-  expect((await post(path, { body: "Hi", to: world.agent("qa").id })).status).toBe(400);
+  expect((await post(path, {})).status).toBe(400);
   expect((await post("/api/companies/nope/messages", { body: "Hi" })).status).toBe(404);
 });
 

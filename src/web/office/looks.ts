@@ -1,8 +1,7 @@
 // What each person looks like. Their shirt says what they do, and the rest is their own.
 import type { OfficeTheme } from "../../shared/theme.ts";
-import type { Role } from "../../shared/types.ts";
+import { isWorker, type Agent, type Role } from "../../shared/types.ts";
 import { repaint, type Look, type Outfit, type Paint } from "./art/art.ts";
-import { peakedCap, whistle } from "./art/coach.ts";
 import { cap, overalls } from "./art/janitor.ts";
 import { lightness, mix, shade, tame } from "./colour.ts";
 import { worn } from "./props.ts";
@@ -10,36 +9,30 @@ import { worn } from "./props.ts";
 const HAIRSTYLES: Look["hair"][] = ["bun", "long", "side_part", "crop", "curls", "shaggy", "messy", "mop", "ponytail"];
 const HAIR = ["#8a3b1c", "#2b2730", "#1d120c", "#c8642e", "#a8a8b0", "#c7a34a", "#5b3a29", "#523210"];
 const SKIN = ["#f1c7a3", "#e3ad84", "#8a5a3c", "#f4c79a", "#c98d62"];
-const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa", "reviewer", "infosec", "uiux", "muse", "janitor", "coach"];
-const CLOTHES: Record<Role, [shirt: string, trousers: string, dyed?: string]> = {
-  pm: ["#b8436f", "#3a2b3d"],
-  architect: ["#3f74b8", "#2a334a"],
-  senior_dev: ["#4a8a43", "#3d3a30"],
-  junior_dev: ["#d09a35", "#33415c"],
-  qa: ["#8461bd", "#2e2a40"],
-  reviewer: ["#2f9a94", "#2c3b40"],
-  infosec: ["#2b3350", "#1b1f2e"],
-  uiux: ["#cf5f3a", "#3a2f3f"],
-  muse: ["#b9a0ea", "#46508a", "#e58fc0"],
-  janitor: ["#d8cba6", "#4f7ab8"],
-  coach: ["#e9ebf0", "#a8323a"],
+/** `place` picks the hair and the skin, so a role that has one keeps it. */
+const ROLES: Record<Role, { place: number; shirt: string; trousers: string }> = {
+  pm: { place: 0, shirt: "#b8436f", trousers: "#3a2b3d" },
+  senior_dev: { place: 2, shirt: "#4a8a43", trousers: "#3d3a30" },
+  qa: { place: 4, shirt: "#8461bd", trousers: "#2e2a40" },
+  reviewer: { place: 5, shirt: "#2f9a94", trousers: "#2c3b40" },
+  uiux: { place: 7, shirt: "#cf5f3a", trousers: "#3a2f3f" },
+  janitor: { place: 9, shirt: "#d8cba6", trousers: "#4f7ab8" },
 };
-/** What some wear at any time of the year. */
-export const UNIFORMS = {
-  janitor: { name: "cap and overalls", hat: worn(cap), overalls: worn(overalls) },
-  coach: { name: "red cap and whistle", hat: worn(peakedCap), overalls: worn(whistle) },
-} satisfies Partial<Record<Role, Outfit>>;
+/** Everybody whose job doesn't exist any more. */
+const FORMER: Look = { hair: "crop", paint: { B: "#6f7280", H: "#5b3a29", S: "#e3ad84", P: "#3a3c48" } };
+/** What the Janitor wears at any time of the year. */
+export const UNIFORM = { name: "cap and overalls", hat: worn(cap), overalls: worn(overalls) } satisfies Outfit;
 
 /** Each role picks from two hairstyles, so that few colleagues have the same. */
-export function lookOf({ role, spriteSeed }: { role: Role; spriteSeed: number }): Look {
-  const seed = Math.abs(Math.trunc(spriteSeed));
-  const place = ROLES.indexOf(role);
-  const [shirt, trousers, dyed] = CLOTHES[role];
-  const wears = role === "janitor" || role === "coach" ? UNIFORMS[role] : undefined;
+export function lookOf(agent: Pick<Agent, "role" | "spriteSeed">): Look {
+  if (!isWorker(agent)) return FORMER;
+  const seed = Math.abs(Math.trunc(agent.spriteSeed));
+  const { place, shirt, trousers } = ROLES[agent.role];
+  const wears = agent.role === "janitor" ? UNIFORM : undefined;
   return {
     // Short enough for a cap.
     hair: wears ? "crop" : HAIRSTYLES[(place * 2 + (seed % 2)) % HAIRSTYLES.length]!,
-    paint: { B: shirt, H: dyed ?? HAIR[(place + (seed >> 1)) % HAIR.length]!, S: SKIN[(place + (seed >> 2)) % SKIN.length]!, P: trousers },
+    paint: { B: shirt, H: HAIR[(place + (seed >> 1)) % HAIR.length]!, S: SKIN[(place + (seed >> 2)) % SKIN.length]!, P: trousers },
     wears,
   };
 }

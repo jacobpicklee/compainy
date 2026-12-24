@@ -1,5 +1,5 @@
-// Turns that aren't a job on a card: somebody talking with the owner, the designer, and what
-// happens once a day or a week. Each has a worktree of its own, which goes when the turn is over.
+// Turns that aren't a job on a card: the PM talking with the owner, and the designer. Each has a
+// worktree of its own, which goes when the turn is over, or at the next start.
 import { join } from "node:path";
 import type { Company } from "../../shared/types.ts";
 import { messageOf } from "../errors.ts";
@@ -7,16 +7,13 @@ import type { Access, RunResult } from "../runner/types.ts";
 import { type Engine, failedTurn, type Run, type TurnRequest } from "./index.ts";
 import { cap } from "./prompts.ts";
 
-/** Their folders. After a restart nobody is in them any more. */
-export const ASIDE_FOLDERS = ["chat", "chat-muse", "decorating", "ideas", "coaching"] as const;
-
 export interface Aside {
   /** Names it among what is running. */
   key: string;
   /** An agent, or DESIGNER. */
   agentId: string;
   job: string;
-  folder: (typeof ASIDE_FOLDERS)[number];
+  folder: "chat" | "decorating";
   limits: { access: Access; maxTurns: number; maxUsd: number };
   /** What it is about, if it's a card. */
   cardId?: string | null;
