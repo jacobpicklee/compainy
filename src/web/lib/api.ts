@@ -1,10 +1,13 @@
 import { access } from "./access.ts";
 import type {
+  ActRequest, AnswerRequest, AuditRow, BasementSettings, BasementSnapshot, GuardRequest, MetricsHistory, ModeRequest, ProcessDetail, Range, Said, SeriesId, WorkOrder,
+} from "../../shared/basement.ts";
+import type {
   Addresses, Agent, Card, CardDiff, Cleaning, Company, CompanyEvent, CompanySnapshot, CompanySummary, CreateCardRequest,
   CreateCompanyRequest, DecorateRequest, EngineStatus, Message, RequestChangesRequest, SendMessageRequest, Settings, StaffRequest, TellRequest,
   UpdateAgentRequest, UpdateCompanyRequest,
 } from "../../shared/types.ts";
-
+import type { Part } from "./basement.ts";
 
 /** Its message is written for the owner to read. */
 export class ApiError extends Error {
@@ -19,23 +22,25 @@ const UNREACHABLE = location.hostname === "127.0.0.1"
 /** A phone that just woke up can leave a request hanging. Reading is quick and safe to do again. */
 const READ_TIMEOUT = 15_000;
 
-async function call<T>(method: string, path: string, body?: unknown, key = access.key(), timeout = method === "GET" ? READ_TIMEOUT : 0): Promise<T> {
+/** A body of bytes goes as it is, and anything else as JSON. */
+async function call<T>(method: string, path: string, body?: unknown, key = access.key(), timeout = method === "GET" ? READ_TIMEOUT : 0, headers: Record<string, string> = {}): Promise<T> {
+  const raw = body instanceof Uint8Array ? (body as Uint8Array<ArrayBuffer>) : null;
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
-      headers: { ...(key !== null && { authorization: `Bearer ${key}` }), ...(body !== undefined && { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { ...(key !== null && { authorization: `Bearer ${key}` }), ...(body !== undefined && { "content-type": raw ? "application/octet-stream" : "application/json" }), ...headers },
+      body: body === undefined ? undefined : (raw ?? JSON.stringify(body)),
       signal: timeout ? AbortSignal.timeout(timeout) : undefined,
     });
   } catch {
     throw new ApiError(UNREACHABLE, 0);
   }
   const isPicture = response.headers.get("content-type") === "image/png";
-  const data: unknown = await (isPicture ? response.blob() : response.json()).catch(() => null);
+  const data: unknown = response.status === 204 ? null : await (isPicture ? response.blob() : response.json()).catch(() => undefined);
   const error = (data as { error?: unknown } | null)?.error;
   // compAIny explains every refusal. Without that, it was Tailscale that answered, for a server it can't reach.
-  if (data === null || (!response.ok && typeof error !== "string")) throw new ApiError(UNREACHABLE, 0);
+  if (data === undefined || (!response.ok && typeof error !== "string")) throw new ApiError(UNREACHABLE, 0);
   access.answered(key, response.status !== 401);
   if (response.ok) return data as T;
   throw new ApiError(error as string, response.status);
@@ -77,4 +82,42 @@ export const api = {
   approve: (cardId: string) => call<Card>("POST", `/cards/${id(cardId)}/approve`),
   retry: (cardId: string) => call<Card>("POST", `/cards/${id(cardId)}/retry`),
   cancel: (cardId: string) => call<Card>("POST", `/cards/${id(cardId)}/cancel`),
+};
+
+/** The basement: shared/basement.ts lists these. What comes back without a type here isn't used. */
+export const basement = {
+  // Its first look at the Mac may take a moment.
+  snapshot: () => call<BasementSnapshot>("GET", "/basement"),
+  history: (series: SeriesId, range: Range) => call<MetricsHistory>("GET", `/basement/history?series=${series}&range=${range}`),
+  process: (pid: number) => call<ProcessDetail>("GET", `/basement/processes/${pid}`),
+  audit: (query: { before?: number; q?: string }) => {
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set("before", String(query.before));
+    if (query.q) search.set("q", query.q);
+    return call<AuditRow[]>("GET", `/basement/audit?${search}`);
+  },
+  say: (text: string) => call<Said>("POST", "/basement/messages", { text }),
+  startOver: () => call<unknown>("POST", "/basement/conversation/new"),
+  stop: () => call<unknown>("POST", "/basement/stop"),
+  setMode: (body: ModeRequest) => call<unknown>("POST", "/basement/mode", body),
+  act: (body: ActRequest) => call<WorkOrder>("POST", "/basement/actions", body),
+  answer: (orderId: string, body: AnswerRequest) => call<WorkOrder>("POST", `/basement/orders/${id(orderId)}`, body),
+  /** Approves with the admin password, which is overwritten here once it's sent. */
+  approveAsAdmin: async (orderId: string, password: Uint8Array, rev: number, items?: string[]) => {
+    try {
+      return await call<WorkOrder>("POST", `/basement/orders/${id(orderId)}/sudo`, password, undefined, 0, { "x-card-rev": String(rev), ...(items && { "x-items": items.join(",") }) });
+    } finally {
+      password.fill(0);
+    }
+  },
+  undo: (auditId: string) => call<WorkOrder>("POST", `/basement/undo/${id(auditId)}`),
+  setRule: (ruleId: string, body: { on?: boolean; accept?: true }) => call<unknown>("PATCH", `/basement/rules/${id(ruleId)}`, body),
+  removeRule: (ruleId: string) => call<unknown>("DELETE", `/basement/rules/${id(ruleId)}`),
+  addNote: (text: string) => call<unknown>("POST", "/basement/notebook", { text }),
+  setNote: (entryId: string, body: { text?: string; reviewed?: true }) => call<unknown>("PATCH", `/basement/notebook/${id(entryId)}`, body),
+  removeNote: (entryId: string) => call<unknown>("DELETE", `/basement/notebook/${id(entryId)}`),
+  guard: (body: GuardRequest) => call<unknown>("POST", "/basement/guarded", body),
+  unguard: (guardedId: string) => call<unknown>("DELETE", `/basement/guarded/${id(guardedId)}`),
+  updateSettings: (body: Partial<BasementSettings>) => call<unknown>("PATCH", "/basement/settings", body),
+  rescan: (parts: Part[]) => call<unknown>("POST", "/basement/rescan", { parts }),
 };

@@ -4,6 +4,13 @@ import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from
 const THINGS = ["board", "tray", "lift", "shelf", "news"] as const;
 export type Thing = (typeof THINGS)[number];
 
+/** And in the basement. The room's red button isn't one of them, because it does something at once. */
+const CELLAR_THINGS = [
+  "computer", "racks", "gpu", "tank", "bucket", "shelves", "tube", "thermometer", "self", "tech", "printer", "orders", "switchboard", "junk", "cage", "cabinet",
+  "breakers", "locks", "patch", "cables", "runbook", "logbook", "dial", "lift",
+] as const;
+export type CellarThing = (typeof CELLAR_THINGS)[number];
+
 export type Route =
   | { page: "companies" }
   | { page: "new-company" }
@@ -13,6 +20,7 @@ export type Route =
   | { page: "company-settings"; companyId: string }
   | { page: "card"; companyId: string; number: number }
   | { page: "settings" }
+  | { page: "basement"; thing: CellarThing | null }
   | { page: "missing" };
 
 export function parsePath(path: string): Route {
@@ -26,6 +34,10 @@ export function parsePath(path: string): Route {
   if (a === undefined) return { page: "companies" };
   if (a === "settings" && parts.length === 1) return { page: "settings" };
   if (a === "new" && parts.length === 1) return { page: "new-company" };
+  if (a === "basement" && parts.length <= 2) {
+    const thing = CELLAR_THINGS.find((thing) => thing === parts[1]);
+    if (thing || parts.length === 1) return { page: "basement", thing: thing ?? null };
+  }
   if (a === "companies" && companyId) {
     const thing = THINGS.find((thing) => thing === c);
     if (parts.length === 3 && thing) return { page: "thing", companyId, thing };
@@ -38,6 +50,7 @@ export function parsePath(path: string): Route {
 }
 
 export const urls = {
+  basement: (thing?: CellarThing) => (thing ? `/basement/${thing}` : "/basement"),
   company: (id: string) => `/companies/${encodeURIComponent(id)}`,
   companySettings: (id: string) => `/companies/${encodeURIComponent(id)}/settings`,
   thing: (id: string, thing: Thing) => `/companies/${encodeURIComponent(id)}/${thing}`,

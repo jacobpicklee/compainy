@@ -287,9 +287,9 @@ catches up the same day, missed days aren't made up for, and changing the clock 
 
 ## The office
 
-- **The address says where you are.** `/` is the street, `/companies/<id>` an office, and
-  anything after that is something held close over it: a card, the board, a person, the
-  computer. So links, reloading and the back button work. The lift's doors stay shut until
+- **The address says where you are.** `/` is the street, `/companies/<id>` an office, `/basement`
+  the basement, and anything after that is something held close over it: a card, the board, a
+  person, the computer. So links, reloading and the back button work. The lift's doors stay shut until
   the next place has loaded.
 - **The room shows everything the owner needs.** There are no bars or counters around it.
   `src/web/lib/room.ts` turns a company's state into the room: who does what, who stands at the
@@ -460,13 +460,24 @@ there, and aren't here.
 - **Local-only.** Some work orders can be answered only in the room, never on Discord: anything
   that needs the admin password, removing more than 20 GB in a day, turning off a startup item
   the basement didn't make, and overriding the protected set. The admin password is typed for one
-  work order, goes to `sudo -S` on stdin, and is forgotten. It is never stored, logged, shown to
+  work order, sent as the raw body of one request and wiped in the browser, goes to `sudo -S` on stdin, and is forgotten. It is never stored, logged, shown to
   the tech or sent to Discord.
 - **Reversible first.** Files go to the Trash and can be put back, startup items go into the cage
   (quarantine), quit apps can be opened again. Every call is in the logbook (append-only), with
   its undo where there is one.
 - **With pretend agents** (`COMPAINY_FAKE=1`) nothing is done to the Mac: actions only say what
   they would have done.
+- **The room is the dashboard** (`src/web/basement/`, in the office's manner). The lights on the racks
+  are the CPU, the water in the tank is memory, and so on; each thing opens what belongs to it at
+  `/basement/<thing>`. The tech walks to where he works, and to the help desk with a clipboard when a
+  work order waits. On the street the basement is cut open under the pavement, with the same light,
+  and the lift has a B.
+- **The website keeps up like in an office.** `lib/connection.ts` is what a company and the basement
+  share: a snapshot, then events after its `seq`, and reconnecting. The basement also gets
+  `basement.live` every 2 seconds while somebody is there or on the street, and fetches the
+  snapshot again for what `basement.changed` names. The contract has bytes, shares and times;
+  `lib/basement-text.ts` puts them in words, and `lib/basement-actions.ts` is the only place in the
+  website that knows the names of an action's parameters.
 - **Discord.** The tech posts in a channel of his own, `tech-support`, and reads only the owner
   there. Work orders come with buttons; local-only ones only with Deny. Notices obey quiet hours
   and a limit per hour.

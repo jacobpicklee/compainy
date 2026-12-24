@@ -221,6 +221,8 @@ export interface Refusal {
   at: number;
   what: string;
   why: string;
+  /** What was asked, so that the owner can do it after all, once (`ActRequest.override`). Without it they can't. */
+  request?: ActionRequest;
 }
 
 // ---- Acting --------------------------------------------------------------------------------------
@@ -430,6 +432,8 @@ export interface BasementSnapshot {
 export type BasementEventBody =
   | { type: "basement.order"; order: WorkOrder }
   | { type: "basement.said"; said: Said }
+  /** The conversation was started over, here or on Discord: what was said before isn't part of it any more. */
+  | { type: "basement.newConversation" }
   | { type: "basement.happening"; happening: Happening }
   | { type: "basement.audit"; row: AuditRow }
   | { type: "basement.mode"; mode: Mode; paused: boolean }
@@ -493,6 +497,8 @@ export interface ModeRequest {
 /** The owner's own click in the room, such as Quit at the switchboard. It still passes the policy. */
 export interface ActRequest {
   items: ActionRequest[];
+  /** Goes past the protected set this once. Only for a single item, and only from the room. Forbidden (T3) stays forbidden. */
+  override?: boolean;
 }
 
 export interface AnswerRequest {

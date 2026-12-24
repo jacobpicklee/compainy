@@ -1,35 +1,46 @@
+import { useEffect, useState } from "react";
 import { useApp } from "../app.tsx";
+import { basement as basementApi } from "../lib/api.ts";
+import { pendingOrders } from "../lib/basement.ts";
 import { leave, Link, urls } from "../lib/router.tsx";
-import type { Close } from "../office.tsx";
 import { Near } from "./near.tsx";
 
-/** A button for every floor, lit where somebody waits. */
-export function Lift({ state, close }: Close) {
+/** A button for every floor, the street and the basement, lit where somebody waits. `here` is a company's id or "basement". */
+export function Lift({ here, close, back }: { here: string; close(): void; back?: string }) {
   const { companies, waiting } = useApp();
-  const here = state.company!;
-  const floors = companies?.map(({ company }) => company) ?? [here];
+  const below = useWaitingBelow();
+  const button = (id: string, sign: string | number, name: string, to: string, lit: boolean) => (
+    <li key={id}>
+      <Link
+        to={to} replace data-lit={lit || undefined} aria-current={id === here || undefined}
+        onClick={(event) => {
+          if (id !== here) return;
+          event.preventDefault();
+          leave(to);
+        }}
+      >
+        <b>{sign}</b><span>{name}{lit && <span className="sr-only">, somebody is waiting for you</span>}</span>
+      </Link>
+    </li>
+  );
   return (
-    <Near kind="panel" label="Elevator" close={close}>
+    <Near kind="panel" label="Elevator" close={close} back={back}>
       <ol>
-        {floors.map(({ id, name }, i) => {
-          const lit = (waiting[id]?.cards ?? 0) > 0;
-          return (
-            <li key={id}>
-              <Link
-                to={urls.company(id)} replace data-lit={lit || undefined} aria-current={id === here.id || undefined}
-                onClick={(event) => {
-                  if (id !== here.id) return;
-                  event.preventDefault();
-                  leave(urls.company(id));
-                }}
-              >
-                <b>{i + 1}</b><span>{name}{lit && <span className="sr-only">, somebody is waiting for you</span>}</span>
-              </Link>
-            </li>
-          );
-        }).reverse()}
-        <li><Link to="/" replace><b>S</b><span>Street</span></Link></li>
+        {(companies ?? []).map(({ company: { id, name } }, i) => button(id, i + 1, name, urls.company(id), (waiting[id]?.cards ?? 0) > 0)).reverse()}
+        {button("street", "S", "Street", "/", false)}
+        {button("basement", "B", "Basement", urls.basement(), below)}
       </ol>
     </Near>
   );
+}
+
+/** Whether the tech waits for the owner. An office doesn't follow the basement, so it's asked once. */
+function useWaitingBelow() {
+  const { basement } = useApp();
+  const [asked, setAsked] = useState(false);
+  const known = basement !== null;
+  useEffect(() => {
+    if (!known) void basementApi.snapshot().then((snapshot) => setAsked(pendingOrders(snapshot).length > 0), () => {});
+  }, [known]);
+  return basement ? pendingOrders(basement).length > 0 : asked;
 }

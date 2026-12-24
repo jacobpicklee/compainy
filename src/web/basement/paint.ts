@@ -1,27 +1,33 @@
 // Draws the basement, one whole picture at a time, at the size of the art. Everything that
 // shows the Mac is drawn again for every picture, because it changes all the time.
-import { blank, drawn, person as figureOf, picture, type Picture } from "../../office/art/art.ts";
-import { decoration, dressed, petHat, TWINKLE_MS } from "../../office/christmas.ts";
-import { mix, shade } from "../../office/colour.ts";
-import { question } from "../../office/paint.ts";
-import { drawFloor, drawWall } from "../../office/surfaces.ts";
-import type { Thing } from "./where.ts";
+import { blank, drawn, person as figureOf, picture, type Picture } from "../office/art/art.ts";
+import { decoration, dressed, petHat, TWINKLE_MS } from "../office/christmas.ts";
+import { mix, shade } from "../office/colour.ts";
+import { question } from "../office/paint.ts";
+import { drawFloor, drawWall } from "../office/surfaces.ts";
+import type { Thing } from "./things.ts";
 import {
   aircon, beacon, bench, breakers, bucket, cabinet, cage, counter, dial, junk, LED, LINE, logbook, padlocks, rack, riser, selfServer, shelves, switchboard,
   tank, TECH_LOOK, thermometer, tube, AIRCON_SIZE, BREAKERS_SIZE, BUCKET_SIZE, CABINET_SIZE, CAGE_SIZE, COUNTER_SIZE, DIAL_SIZE, JUNK_SIZE,
   LOCKS_SIZE, LOGBOOK_SIZE, BENCH_SIZE, RACK_SIZE, SELF_SIZE, SHELVES_SIZE, SWITCHBOARD_SIZE, TANK_SIZE, THERMOMETER_SIZE,
 } from "./art.ts";
 import type { BasementLayout } from "./layout.ts";
-import type { Basement } from "./sample.ts";
+import { inBreakerOrder } from "../lib/basement-text.ts";
+import type { BasementState } from "../lib/basement.ts";
 import type { Tech } from "./tech.ts";
 
 type Pen = CanvasRenderingContext2D;
 
+/** What the pointer can be on: also what only has a name. */
+export type Pointed = Thing | "cat" | "vending" | "bench";
+
 export interface BasementView {
-  data: Basement;
+  data: BasementState;
+  /** How many work orders wait for the owner. */
+  waiting: number;
   christmas: boolean;
   /** What the pointer is on. */
-  hover: Thing | "tech" | "cat" | "vending" | "bench" | null;
+  hover: Pointed | null;
   /** How far the lift's doors are open, from 0 to 2. */
   lift: number;
   still: boolean;
@@ -143,8 +149,8 @@ export class BasementPainter {
     // The air drifts below the unit, so it's drawn outside its pad.
     drawThing("thermometer-glass", layout.thermometer.x, layout.thermometer.y, THERMOMETER_SIZE, (p) => thermometer(p, 0, 0, m.thermal));
     drawThing("breakers", layout.breakers.x, layout.breakers.y, { w: BREAKERS_SIZE.w + 3, h: BREAKERS_SIZE.h }, (p) =>
-      breakers(p, 0, 0, data.startup.map(({ on, protected: guarded, orphan }) => ({ on, taped: Boolean(guarded), orphan: Boolean(orphan) }))));
-    drawThing("locks", layout.locks.x, layout.locks.y, LOCKS_SIZE, (p) => padlocks(p, 0, 0, data.locks.map(({ locked }) => locked)), { x: 0, y: 0 });
+      breakers(p, 0, 0, inBreakerOrder(data.startup).slice(0, 10).map(({ on, protected: guarded, orphan }) => ({ on, taped: Boolean(guarded), orphan }))));
+    drawThing("locks", layout.locks.x, layout.locks.y, LOCKS_SIZE, (p) => padlocks(p, 0, 0, data.locks.map(({ locked }) => locked)));
     drawThing("dial", layout.dial.x, layout.dial.y, DIAL_SIZE, (p) => dial(p, 0, 0, data.mode, data.paused, time));
     if (view.hover === "stop") {
       pen.strokeStyle = "#fff6c9";
@@ -161,7 +167,7 @@ export class BasementPainter {
         shadow(pen, spot.x + RACK_SIZE.w / 2, spot.base, RACK_SIZE.w);
         const last = i === layout.racks.length - 1;
         drawThing(last ? "patch" : `racks-${i}`, spot.x, spot.y, RACK_SIZE, (p) => {
-          const glows = rack(p, 0, 0, { busy: m.cpu, index: i, last, gpu: m.gpu, christmas, now: time });
+          const glows = rack(p, 0, 0, { busy: m.cpu, index: i, last, gpu: m.gpu ?? 0, christmas, now: time });
           if (i % 2 === 0 && glows[0]) lights.push({ x: spot.x + 16, y: spot.y + 30, r: 16, colour: glows[0].colour });
         });
       });
@@ -182,7 +188,7 @@ export class BasementPainter {
     });
     add(layout.bucket.base, () => {
       shadow(pen, layout.bucket.x + 7, layout.bucket.base, 14);
-      drawThing("bucket", layout.bucket.x, layout.bucket.y, BUCKET_SIZE, (p) => bucket(p, 0, 0, m.swap.used / (8 * GB), m.swap.growing || true, time), { x: 0, y: 14 });
+      drawThing("bucket", layout.bucket.x, layout.bucket.y, BUCKET_SIZE, (p) => bucket(p, 0, 0, m.swap.used / (8 * GB), m.swap.growing, time), { x: 0, y: 14 });
     });
     add(layout.shelves.base, () => {
       shadow(pen, layout.shelves.x + SHELVES_SIZE.w / 2, layout.shelves.base, SHELVES_SIZE.w);
@@ -258,8 +264,8 @@ export class BasementPainter {
     });
     add(layout.counter.base, () => {
       shadow(pen, layout.counter.x + COUNTER_SIZE.w / 2, layout.counter.base, COUNTER_SIZE.w);
-      drawThing("counter", layout.counter.x, layout.counter.y, COUNTER_SIZE, (p) => counter(p, 0, 0, data.orders.length, view.hover === "orders", time), { x: 0, y: 14 });
-      if (data.orders.length) lights.push({ x: layout.counter.x + COUNTER_SIZE.w - 10, y: layout.counter.y - 6, r: 12, colour: LED.amber });
+      drawThing("counter", layout.counter.x, layout.counter.y, COUNTER_SIZE, (p) => counter(p, 0, 0, view.waiting, view.hover === "orders", time), { x: 0, y: 14 });
+      if (view.waiting) lights.push({ x: layout.counter.x + COUNTER_SIZE.w - 10, y: layout.counter.y - 6, r: 12, colour: LED.amber });
     });
     add(layout.junk.base, () => {
       const gigabytes = data.reclaimable.reduce((sum, { bytes }) => sum + bytes, 0) / GB;

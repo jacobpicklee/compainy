@@ -1,8 +1,8 @@
 // Where everything in the basement is, in the art's own pixels. Like the offices, the room fills
 // the window: a wide one for computers and a tall one for phones, both stretched to fit.
-import type { Pose } from "../../office/art/art.ts";
-import type { Box, Point } from "../../office/layout.ts";
-import type { Thing } from "./where.ts";
+import type { Pose } from "../office/art/art.ts";
+import { crisp, type Box, type Point } from "../office/layout.ts";
+import type { Thing } from "./things.ts";
 import {
   AIRCON_SIZE, BEACON_SIZE, BENCH_SIZE, BREAKERS_SIZE, BUCKET_SIZE, CABINET_SIZE, CAGE_SIZE, COUNTER_SIZE, DIAL_SIZE, JUNK_SIZE, LOCKS_SIZE, LOGBOOK_SIZE,
   RACK_SIZE, SELF_SIZE, SHELVES_SIZE, SWITCHBOARD_SIZE, TANK_SIZE, THERMOMETER_SIZE,
@@ -79,12 +79,6 @@ const boxOf = ({ x, y }: Point, { w, h }: { w: number; h: number }): Box => ({ x
 const fit = (width: number, height: number, room: typeof WIDE) => Math.min(width / room.w, height / room.h);
 const isWide = (width: number, height: number) => fit(width, height, WIDE) >= fit(width, height, TALL);
 
-/** Rounds a scale down to one where every pixel of the art is equally large. Same as the offices. */
-export function crisp(scale: number, density: number): number {
-  const exact = scale * density;
-  const whole = Math.max(1, Math.floor(exact));
-  return (exact - whole >= 0.5 && whole < 2 ? whole + 0.5 : whole) / density;
-}
 export const scaleFor = (width: number, height: number, density: number) => crisp(fit(width, height, isWide(width, height) ? WIDE : TALL), density);
 
 export function arrange(width: number, height: number): BasementLayout {

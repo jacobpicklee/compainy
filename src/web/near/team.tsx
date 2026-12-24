@@ -9,7 +9,7 @@ import { Portrait } from "./face.tsx";
 import { SaveRow, useEdits } from "./form.tsx";
 import { Scroll } from "./near.tsx";
 
-const MODELS: Record<string, string> = {
+export const MODELS: Record<string, string> = {
   "claude-fable-5-2": "Fable 5.2",
   "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
@@ -17,7 +17,7 @@ const MODELS: Record<string, string> = {
   "claude-sonnet-5-5": "Sonnet 5.5",
   "claude-haiku-5-5": "Haiku 5.5",
 };
-const EFFORTS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Highest" };
+export const EFFORTS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Highest" };
 const usesClaude = (role: Role) => role !== "janitor";
 
 /** A list of every job, and the one chosen from it. On a phone it's one or the other. */

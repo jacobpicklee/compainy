@@ -1,13 +1,26 @@
 // Where the tech is and where he goes: to his desk to work, to the racks when he does
 // something, to the help desk when he needs you, and to the water cooler now and then.
-import type { Pose } from "../../office/art/art.ts";
-import type { Point } from "../../office/layout.ts";
-import { Floor } from "../../office/path.ts";
+import type { Tech as TechDoing } from "../../shared/basement.ts";
+import type { Pose } from "../office/art/art.ts";
+import type { Point } from "../office/layout.ts";
+import { Floor } from "../office/path.ts";
 import type { BasementLayout, Spot } from "./layout.ts";
-import type { Basement } from "./sample.ts";
 
 const WALK = 58;
 const STEP = 6;
+/** With nothing to do, he has a coffee of `BREAK` every `ROUND`. */
+const ROUND = 80_000, BREAK = 12_000;
+
+/** Where what he's doing is done. */
+export function spotFor({ state, doing }: Pick<TechDoing, "state" | "doing">, paused: boolean, now: number): Spot["id"] {
+  if (paused) return "seat";
+  switch (state) {
+    case "waiting": return "counter";
+    case "acting": return /program|process|\bapps?\b|\bquit/i.test(doing) ? "switchboard" : "racks";
+    case "idle": return now % ROUND > ROUND - BREAK ? "coffee" : "seat";
+    case "thinking": return "seat";
+  }
+}
 
 export class Tech {
   spot: Spot;
@@ -20,7 +33,7 @@ export class Tech {
   carrying = false;
   private floor: Floor;
   private last: number;
-  private state: Basement["tech"]["state"] = "idle";
+  private doing: Pick<TechDoing, "state" | "doing"> = { state: "idle", doing: "" };
   private paused = false;
 
   constructor(private layout: BasementLayout, now: number, private still: boolean) {
@@ -38,19 +51,17 @@ export class Tech {
     Object.assign(this, { at: { ...this.spot.walk }, path: [], settled: true });
   }
 
-  /** What he's doing now decides where he wants to be. */
-  set({ state, doing }: Basement["tech"], paused: boolean) {
-    this.state = state;
+  set(doing: Pick<TechDoing, "state" | "doing">, paused: boolean) {
+    this.doing = doing;
     this.paused = paused;
-    const { spots } = this.layout;
-    const wanted = paused ? spots.seat
-      : state === "waiting" ? spots.counter
-      : state === "acting" ? (doing.includes("program") ? spots.switchboard : spots.racks)
-      : state === "idle" && doing.toLowerCase().includes("coffee") ? spots.coffee
-      : spots.seat;
+  }
+
+  /** What he's doing now decides where he wants to be. */
+  private choose(now: number) {
+    const wanted = this.layout.spots[spotFor(this.doing, this.paused, this.still ? 0 : now)];
     if (wanted.id === this.spot.id) return;
     this.spot = wanted;
-    this.carrying = state === "waiting";
+    this.carrying = wanted.id === "counter";
     if (this.still) Object.assign(this, { at: { ...wanted.walk }, path: [], settled: true });
     else Object.assign(this, { settled: false, path: this.floor.path(this.at, wanted.walk) });
   }
@@ -58,6 +69,7 @@ export class Tech {
   tick(now: number) {
     const seconds = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
+    this.choose(now);
     if (!this.settled) {
       let left = WALK * seconds;
       const start = left;
@@ -89,7 +101,7 @@ export class Tech {
     }
     this.z = this.spot.z;
     if (this.spot.id !== "seat") return void (this.pose = this.spot.pose);
-    this.pose = !this.paused && (this.state === "thinking" || this.state === "acting") ? "typing_back" : "seated_back";
+    this.pose = !this.paused && (this.doing.state === "thinking" || this.doing.state === "acting") ? "typing_back" : "seated_back";
   }
 
   where = (): Point => (this.settled ? this.spot.at : this.at);
