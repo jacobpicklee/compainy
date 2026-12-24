@@ -337,7 +337,7 @@ test("the real server finishes a card correctly while being killed again and aga
   const headers = () => ({ authorization: `Bearer ${key}` });
   const start = async () => {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts")], {
-      env: { ...process.env, COMPAINY_FAKE: "1", COMPAINY_FAKE_DELAY: "25", COMPAINY_HOME: join(root, "home"), PORT: "0" },
+      env: { ...process.env, COMPAINY_FAKE: "1", COMPAINY_FAKE_DELAY: "40", COMPAINY_HOME: join(root, "home"), PORT: "0" },
       stdout: "pipe",
       stderr: "inherit",
     });
