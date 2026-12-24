@@ -264,7 +264,7 @@ function wide(w: number, h: number, style: Style): Layout {
   const fillers: Filler[] = [["plant_flower", 2, floor + 42, 8]];
   if (!style.christmas && column(0) > 200) fillers.push(["printer", 136, h - 12, 10]);
   if (column(2) + 58 < w - 28) fillers.push(["plant_tall", w - 28, floor + 52, 8]);
-  fillers.push(pitch > 130 ? ["fish_tank", column(1) + 72, back + 34, 14] : ["fish_tank", 28, h - 4, 14]);
+  if (pitch > 130) fillers.push(["fish_tank", column(1) + 72, back + 34, 14]);
 
   return finish(it, {
     w, h, floor, lift, lights, board, desks, owner: yours, fillers, closet: closet(it, brooms, floor),
@@ -311,7 +311,7 @@ function tall(w: number, h: number, style: Style): Layout {
 
   return finish(it, {
     w, h, floor, lift, lights, board, desks, owner: yours, closet: closet(it, 88, floor),
-    fillers: [["fish_tank", column(1), second + 36, 14], ...(style.christmas ? [] : [["plant_tall", 2, h - 8, 8] as Filler])],
+    fillers: style.christmas ? [] : [["plant_tall", 2, h - 8, 8]],
     tree: [0, h - 8],
     view: { from: 120, to: lift.x - 14, windows: true },
     walls: [{ from: board.x + board.w + 6, to: lift.x - 8, windows: true }, { from: lift.x - 4, to: w - 34, windows: false }],
