@@ -279,8 +279,10 @@ catches up the same day, missed days aren't made up for, and changing the clock 
   `src/web/lib/room.ts` turns a company's state into the room: who does what, who stands at the
   owner's desk, the cards on the wall and the papers in the tray. It's pure, and so is
   `office/world.ts`, which knows who walks where.
-- **Whoever builds sits in front:** the Developer and the UI/UX Engineer, side by side, with their screens in sight.
-  The PM, QA and the Code Reviewer sit behind them. Where there's room left, the theme's own things stand.
+- **The desks stand the way a card goes** (`office/layout.ts`): the PM by the board, then the two who build, side by side on a rug
+  with their screens in sight, then the two who check, side by side on another, and then the owner. In a wide room the
+  checkers are across from the builders, and on a phone everybody is below the last. Where there's room left, the
+  theme's own things stand, off the rugs if they can.
 - **A card is sorted into tabs.** "Checks" has what everybody found, the newest round first: at once what is still
   open and what nobody could check, and folded how they know. "Report" has the developer's summary from the first
   hand-in on, and the whole report once the card is finished. Only old cards have "Tasks" and "Design". It opens at what

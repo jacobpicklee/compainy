@@ -8,7 +8,7 @@ import { footprint, overlap, type Placed } from "./place.ts";
 import { cut, propsOf, steady } from "./props.ts";
 
 /** The room at its smallest, on phones, laptops and screens that are wider than anyone needs. */
-const SIZES: [number, number][] = [[100, 100], [470, 290], [480, 300], [514, 301], [640, 360], [634, 334], [853, 386], [1100, 300], [700, 434], [250, 470], [293, 585], [290, 480], [320, 700], [374, 560], [260, 800]];
+const SIZES: [number, number][] = [[100, 100], [470, 270], [480, 300], [514, 301], [640, 360], [634, 334], [853, 386], [1100, 300], [700, 434], [250, 470], [293, 585], [290, 480], [320, 700], [374, 560], [260, 800]];
 
 const block = (place: OfficeProp["place"], share: number, name: string): OfficeProp => {
   const [w, h] = PROP_SIZES[place].map((side) => Math.max(2, Math.round(side * share))) as [number, number];
@@ -70,14 +70,16 @@ describe("the office", () => {
     }
   });
 
-  test("whoever builds sits side by side in front, with their back to you, and nobody has a desk who can't be hired", () => {
-    for (const { name, layout: { w, h, desks } } of rooms) {
-      const { senior_dev, uiux, ...others } = desks;
-      expect(Object.keys(others).sort(), name).toEqual(["pm", "qa", "reviewer"]);
-      expect([senior_dev.facing, uiux.facing, senior_dev.y], name).toEqual(["north", "north", uiux.y]);
-      for (const { y, facing } of Object.values(others)) expect(facing === "south" && y < uiux.y, name).toBe(true);
-      const { pm, qa, reviewer } = others;
-      if (w > h) expect(Math.abs(pm.x + reviewer.x - 2 * qa.x), name).toBeLessThan(2);
+  test("the desks stand the way a card goes, and nobody has one who can't be hired", () => {
+    for (const { name, layout: { w, h, desks, owner } } of rooms) {
+      const { pm, senior_dev, uiux, qa, reviewer, ...others } = desks;
+      expect(others, name).toEqual({});
+      // Whoever does the same kind of work sits side by side.
+      expect([senior_dev.y, qa.y], name).toEqual([uiux.y, reviewer.y]);
+      expect([pm, senior_dev, uiux, qa, reviewer].map(({ facing }) => facing), name).toEqual(["south", "north", "north", "south", "south"]);
+      expect(pm.y < uiux.y && qa.y < owner.y, name).toBe(true);
+      if (w > h) expect(pm.x < qa.x && uiux.x < reviewer.x && uiux.x < owner.x, name).toBe(true);
+      else expect(uiux.y, name).toBeLessThan(qa.y);
     }
   });
 
