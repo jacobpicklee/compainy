@@ -151,9 +151,9 @@ try {
   // ---- Office tools and roles -----------------------------------------------
   const office = await turn([
     use("mcp__office__submit_work", { n: 1 }), use("mcp__office__submit_work", { n: 2 }),
-    use("Write", { file_path: "a.ts", content: "x" }), use("Write", { file_path: "PLAN.md", content: "x" }), bash("echo no"),
+    use("Write", { file_path: "a.ts", content: "x" }), bash("echo no"),
   ], {
-    access: "docs",
+    access: "read",
     prompt: `/compact @${place.secretFile}`,
     tools: [{
       name: "submit_work", description: "Hand in work", input: { n: z.number() },
@@ -161,7 +161,7 @@ try {
     }],
   });
   report.check("office tools answer, and show their errors", office.out[0] === "nothing changed" && office.out[1] === "stored 2", office.out);
-  report.check("docs access writes only Markdown and runs nothing", !existsSync(join(cwd, "a.ts")) && existsSync(join(cwd, "PLAN.md")) && office.out[4]!.includes("No such tool"), office.out);
+  report.check("read access writes and runs nothing", !existsSync(join(cwd, "a.ts")) && office.out[3]!.includes("No such tool"), office.out);
   report.check("commands and file mentions in a prompt are plain text", JSON.stringify(office.requests[0].messages).includes("/compact @") && !JSON.stringify(office.requests).includes(SECRET));
 
   // ---- Endings --------------------------------------------------------------

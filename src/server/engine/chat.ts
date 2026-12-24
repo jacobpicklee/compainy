@@ -10,7 +10,8 @@ import { startAside } from "./aside.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
 import { CHAT_LIMITS } from "./limits.ts";
 import { isMuses, suggestIdeas } from "./muse.ts";
-import { cap, chatPrompt, systemPrompt } from "./prompts.ts";
+import { cap, chatPrompt, ROLE_NAMES, systemPrompt } from "./prompts.ts";
+import { verdictText } from "./report.ts";
 import { bubble, checkRun, STOP, text, toolMaker } from "./tools.ts";
 
 /** What the owner said to somebody that has no answer yet. */
@@ -70,7 +71,6 @@ export function startChat(engine: Engine, company: Company, agent: Agent) {
           agent, company, team, messages, card, done,
           todayUsd: engine.todayUsd(company.id),
           cards: store.cards(company.id),
-          tasks: store.companyTasks(company.id),
           ideas: store.ideas(company.id),
           earlier: store.talk(company.id, cardId, agent.id, 24).filter((message) => !messages.some(({ id }) => id === message.id)),
         }),
@@ -240,13 +240,20 @@ function chatTools(engine: Engine, run: Run, agent: Agent, messages: Message[]):
   ];
 
   return [
-    tool("read_card", "Shows everything about one card: what was asked, requirements, design, tasks, report and messages.", { card: number }, ({ card }) => {
+    tool("read_card", "Shows everything about one card: what was asked, the work, what the checkers found, the report and messages.", { card: number }, ({ card }) => {
       const found = cardBy(card);
-      const tasks = store.tasks(found.id).map((task) => `### Task ${task.number}: ${task.title} (${task.status.replace("_", " ")})\n\n${cap(task.summary ?? task.description, 3000)}${task.review ? `\n\nCode Reviewer: ${cap(task.review, 2000)}` : ""}${task.qaReport ? `\n\nQA: ${cap(task.qaReport, 2000)}` : ""}`);
+      const work = store.tasks(found.id).map(({ number, title, status, summary, description, review, qaReport, verdicts = [] }) =>
+        [
+          `### Task ${number}: ${title} (${status.replace("_", " ")})`,
+          cap(summary ?? description, 3000),
+          review && `Code Reviewer: ${cap(review, 2000)}`,
+          qaReport && `QA: ${cap(qaReport, 2000)}`,
+          ...verdicts.slice(-4).map((verdict) => `${ROLE_NAMES[verdict.role]}, round ${verdict.round}: ${cap(verdictText(verdict), 2000)}`),
+        ].filter(Boolean).join("\n\n"));
       const names = new Map(store.agents(companyId).map(({ id, name }) => [id, name]));
       const said = store.cardMessages(found.id).slice(-12).map((message) => `${message.from === "user" ? "The owner" : (names.get(message.from) ?? "The server")} (${message.kind}): ${cap(message.body, 1500)}`);
       const parts: [string, string | null][] = [
-        ["What was asked", found.body], ["Requirements", found.requirements], ["Reproducing the bug", found.reproduction ?? null], ["Agreed mock-up", found.mockup?.text ?? null], ["Design", found.design], ["Tasks", tasks.join("\n\n")], ["InfoSec's verdict", found.security ?? null], ["Report", found.report],
+        ["What was asked", found.body], ["What the Project Manager wrote", found.requirements], ["Reproducing the bug", found.reproduction ?? null], ["Agreed mock-up", found.mockup?.text ?? null], ["Design", found.design ?? null], ["The work", work.join("\n\n")], ["InfoSec's verdict", found.security ?? null], ["Report", found.report],
         ["Waiting for the owner", found.needsYou && found.needsYou.text], ["Latest messages", said.join("\n\n")],
       ];
       return [`# Card ${found.number}: ${found.title}`, `In ${found.column.replace("_", " ")}.`, ...parts.flatMap(([title, body]) => (body ? [`## ${title}\n\n${cap(body, 12_000)}`] : []))].join("\n\n");

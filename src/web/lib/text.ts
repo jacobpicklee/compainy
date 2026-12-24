@@ -3,7 +3,7 @@ import type { ActivityState, Agent, Idea, Role, TurnOutcome } from "../../shared
 export const ROLE_NAMES: Record<Role, string> = {
   pm: "Project Manager",
   architect: "Architect",
-  senior_dev: "Senior Developer",
+  senior_dev: "Developer",
   junior_dev: "Junior Developer",
   qa: "QA",
   reviewer: "Code Reviewer",
@@ -58,7 +58,7 @@ export function size(bytes: number): string {
 }
 
 const JOBS: Record<string, string> = {
-  "pm.review": "Writing the requirements",
+  "pm.review": "Looking at the card",
   "pm.wrap_up": "Writing the report",
   "uiux.mockup": "Making a mock-up",
   "qa.reproduce": "Reproducing the bug",

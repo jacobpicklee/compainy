@@ -140,6 +140,12 @@ export const isOpen = (card: Card) => card.column !== "done" && card.column !== 
 export const isUnmerged = (card: Card) => isOpen(card) && card.column !== "deploying";
 export const needsOwner = (card: Card) => card.needsYou !== null && isOpen(card);
 
+/** Whoever built the card, or would now. The owner can write to them about it. */
+export function developerOf({ id }: Card, { agents, tasks }: Pick<CompanyState, "agents" | "tasks">) {
+  const agent = agents[tasks[id]?.assigneeId ?? ""];
+  return agent && !agent.away ? agent : Object.values(agents).find(({ role }) => role === "senior_dev");
+}
+
 /** One line for the feed, or null when the change isn't worth a line. */
 function describe(before: CompanyState, { seq, at, body }: CompanyEvent): FeedItem | null {
   const item = (actor: Actor, text: string, cardId: string | null, more: Partial<FeedItem> = {}): FeedItem => ({
@@ -161,10 +167,10 @@ function describe(before: CompanyState, { seq, at, body }: CompanyEvent): FeedIt
       const { task } = body;
       const old = before.tasks[task.id];
       if (!old || old.status === task.status) return null;
-      const name = `task ${task.number}, ${task.title}`;
+      const name = task.id === task.cardId ? task.title : `task ${task.number}, ${task.title}`;
       if (task.status === "in_progress") return item(task.assigneeId, `started ${name}`, task.cardId);
-      if (task.status === "merged") return item("system", `Passed QA: ${name}`, task.cardId, { tone: "good" });
-      if (task.status === "changes_requested") return item("system", `Sent back ${old.status === "review" ? "in code review" : "by QA"}: ${name}`, task.cardId, { tone: "bad" });
+      if (task.status === "merged") return item("system", `Finished: ${name}`, task.cardId, { tone: "good" });
+      if (task.status === "changes_requested") return item("system", `Back to the developer: ${name}`, task.cardId, { tone: "bad" });
       return null;
     }
     case "message.updated": {

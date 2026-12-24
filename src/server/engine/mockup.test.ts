@@ -28,21 +28,18 @@ async function picture(request: RunRequest, name: string, width = 2) {
   await mkdir(join(request.cwd, "compainy-pictures"), { recursive: true });
   await writeFile(join(request.cwd, "compainy-pictures", name), pngOf(width));
 }
-const design = (request: RunRequest, assignee: string) =>
-  call(request, "submit_design", { design: "D", bubble: "b", tasks: [{ title: "One", description: "Do it", acceptance: ["It works"], assignee }] }).then(() => ok());
-
 test("without the PM asking for one there is no mock-up, and nobody looks for one", async () => {
   await create();
   const { id } = world.add("Add a thing");
   const card = await world.needs(id, "approval");
   expect(jobs(id)).not.toContain("uiux.mockup");
   expect(card.mockup).toBeUndefined();
-  expect(world.store.tasks(id).every((task) => task.pictures === undefined)).toBe(true);
-  expect(turnsOf("submit_requirements")[0]!.prompt).toContain("Set mockup to true only");
-  expect(turnsOf("submit_design")[0]!.prompt).not.toContain("## The mock-up");
+  expect(world.store.task(id)).not.toHaveProperty("pictures");
+  expect(turnsOf("submit_work")[0]).toMatchObject({ role: "senior_dev" });
+  expect(turnsOf("submit_work")[0]!.prompt).not.toContain("## The mock-up");
 });
 
-test("a mock-up the owner likes is shown to the Architect, whoever builds it, and QA, and nothing of it is committed", async () => {
+test("a mock-up the owner likes is shown to whoever builds it and those who check it, and nothing of it is committed", async () => {
   await create();
   const laidOut: Record<string, string[]> = {};
   world.script = (request) => {
@@ -60,23 +57,19 @@ test("a mock-up the owner likes is shown to the Architect, whoever builds it, an
 
   answer(id, "Looks good.");
   const card = await world.needs(id, "approval");
-  expect(jobs(id).slice(0, 3)).toEqual(["pm.review", "uiux.mockup", "architect.design"]);
+  expect(jobs(id).slice(0, 3)).toEqual(["pm.review", "uiux.mockup", "dev.work"]);
   expect(card.mockup).toEqual({ text: "One page with a bar at the top and the text below it.", pictures: question.pictures! });
 
   const both = ["mockup-1.png", "mockup-2.png"];
-  expect(laidOut).toMatchObject({ "architect submit_design": both, "architect sign_off": both, "uiux submit_work": both, "qa submit_qa": both, "senior_dev submit_work": [], "reviewer submit_review": both });
-  const promptOf = (role: string, tool: string) => turnsOf(tool).filter((request) => request.role === role).at(-1)!.prompt;
-  for (const [role, tool] of [["architect", "submit_design"], ["architect", "sign_off"], ["uiux", "submit_work"], ["reviewer", "submit_review"], ["qa", "submit_qa"]] as const) {
-    expect(promptOf(role, tool)).toContain("- `compainy-pictures/mockup-1.png`: The page on a phone");
+  expect(laidOut).toMatchObject({ "uiux submit_work": both, "qa submit_review": both, "reviewer submit_review": both });
+  for (const request of [...turnsOf("submit_work"), ...turnsOf("submit_review")]) {
+    expect(request.prompt).toContain("One page with a bar");
+    expect(request.prompt).toContain("- `compainy-pictures/mockup-1.png`: The page on a phone");
   }
-  expect(promptOf("senior_dev", "submit_work")).not.toContain("One page with a bar");
-  expect(promptOf("pm", "submit_report")).toContain("One page with a bar");
-  expect(promptOf("pm", "submit_report")).not.toContain("mockup-1.png");
 
-  const [core, page] = world.store.tasks(id);
-  expect(core!.pictures).toBeUndefined();
-  expect(page).toMatchObject({ assigneeId: world.agent("uiux").id, pictures: [{ caption: "The page on a phone" }, { caption: "The page on a desktop" }] });
-  expect(world.store.cardMessages(id).filter(({ kind, pictures }) => kind === "handoff" && pictures)).toMatchObject([{ taskId: page!.id, pictures: page!.pictures! }]);
+  const task = world.store.task(id)!;
+  expect(task).toMatchObject({ assigneeId: world.agent("uiux").id, pictures: [{ caption: "The page on a phone" }, { caption: "The page on a desktop" }] });
+  expect(world.store.cardMessages(id).filter(({ kind, pictures }) => kind === "handoff" && pictures)).toMatchObject([{ taskId: id, pictures: task.pictures! }]);
 
   const { patch } = await world.engine.diff(id);
   expect(patch).toContain("fake-work/");
@@ -105,9 +98,10 @@ test("a mock-up can be changed first, also after a restart, and the owner's chan
   expect(card.mockup!.pictures).not.toEqual(shown(id)[0]!.pictures!);
 
   world.engine.requestChanges(id, "Bigger text");
-  await until("there is another design", () => turnsOf("submit_design").length === 2);
+  await until("they build it", () => turnsOf("submit_work").length === 2);
   expect(jobs(id).filter((kind) => kind === "uiux.mockup")).toHaveLength(1);
-  expect(turnsOf("submit_design")[1]!.prompt).toContain("## The mock-up that the owner agreed to");
+  expect(turnsOf("submit_work")[1]!.role).toBe("uiux");
+  expect(turnsOf("submit_work")[1]!.prompt).toContain("## The mock-up that the owner agreed to");
 });
 
 test("a mock-up can't be finished without the owner's word, which is enough without a browser", async () => {
@@ -135,8 +129,8 @@ test("a mock-up can't be finished without the owner's word, which is enough with
   answer(id, "Yes");
   await until("it is agreed", () => world.card(id).mockup);
   expect(world.card(id).mockup).toEqual({ text: "A list", pictures: [] });
-  await until("the Architect has it", () => turnsOf("submit_design").length);
-  expect(turnsOf("submit_design")[0]!.prompt).toContain("to\n\nA list\n\nThe result should");
+  await until("somebody builds it", () => turnsOf("submit_work").length);
+  expect(turnsOf("submit_work")[0]!.prompt).toContain("to\n\nA list\n\nThe result should");
 });
 
 test("a crash while a mock-up is made leaves nothing behind", async () => {
@@ -162,11 +156,10 @@ test("a crash while a mock-up is made leaves nothing behind", async () => {
 
 // ---- Pictures of finished work -------------------------------------------------
 
-test("a hand-in replaces the pictures of the one before, and pictures nobody named are dropped", async () => {
+test("a hand-in replaces the pictures of the one before unless it has none, and pictures nobody named are dropped", async () => {
   await create();
   const errors: string[] = [];
   world.script = (request) => {
-    if (isTurn(request, "submit_design")) return design(request, "senior");
     if (!isTurn(request, "submit_work")) return undefined;
     const turn = turnsOf("submit_work").length;
     return (async () => {
@@ -188,52 +181,42 @@ test("a hand-in replaces the pictures of the one before, and pictures nobody nam
     })();
   };
   const { id } = world.add("Add a thing [fail-qa]");
-  const task = () => world.store.tasks(id)[0];
-  await until("QA sent it back", () => task()?.qaFailures === 1);
+  const task = () => world.store.task(id);
+  await until("QA sent it back", () => turnsOf("submit_work").length === 2);
   expect(errors).toEqual([expect.stringContaining("Nothing has changed"), expect.stringContaining("There is no fone.png")]);
   await world.needs(id, "approval");
   expect(task()!.pictures).toMatchObject([{ caption: "Phone again", width: 12 }]);
   expect((await world.engine.diff(id)).patch).not.toContain("compainy-pictures");
 
   world.engine.requestChanges(id, "More");
-  await until("another task was handed in", () => world.store.tasks(id)[1]?.summary);
-  expect(world.store.tasks(id)[1]!.pictures).toBeUndefined();
+  await until("somebody is at it", () => world.card(id).needsYou === null);
+  await world.needs(id, "approval");
+  expect(task()!.pictures).toMatchObject([{ caption: "Phone again" }]);
 });
 
 // ---- Hiring and letting go -----------------------------------------------------
 
-test("without a UI/UX Engineer nobody can ask for a mock-up or give them a task", async () => {
+test("without a UI/UX Engineer nobody can ask for a mock-up or give them a card", async () => {
   await create();
   staff(false);
-  let refusal = "";
-  world.script = (request) =>
-    isTurn(request, "submit_design")
-      ? design(request, "uiux").catch((error) => {
-          refusal = error.message;
-          return design(request, "senior");
-        })
-      : undefined;
   const { id } = world.add("Add a page [mockup]");
   await world.needs(id, "approval");
-  expect(refusal).toContain("submit_design wasn't called correctly");
   expect(jobs(id)).not.toContain("uiux.mockup");
-  expect(Object.keys(turnsOf("submit_requirements")[0]!.tools[0]!.input)).toEqual(["requirements", "bug", "bubble"]);
-  for (const { prompt } of world.requests) expect(prompt).not.toMatch(/"uiux"|Set mockup/);
+  expect(turnsOf("submit_work")).toMatchObject([{ role: "senior_dev" }]);
+  expect(Object.keys(turnsOf("pass_on")[0]!.tools[0]!.input)).toEqual(["note", "bubble"]);
+  for (const { prompt } of world.requests) expect(prompt).not.toMatch(/uiux|mock-up/i);
 });
 
-test("letting them go while the Architect designs leaves the tasks to the others", async () => {
+test("letting them go while the PM reads the card leaves it to the developer", async () => {
   await create();
-  let refusal = "";
   world.script = (request) => {
-    if (!isTurn(request, "submit_design")) return undefined;
-    staff(false);
-    return design(request, "uiux").catch((error) => {
-      refusal = error.message;
-      return design(request, "junior");
-    });
+    if (isTurn(request, "pass_on")) staff(false);
+    return undefined;
   };
-  await world.needs(world.add("Add a page").id, "approval");
-  expect(refusal).toContain("doesn't work here any more");
+  const { id } = world.add("Add a page [mockup]");
+  await world.needs(id, "approval");
+  expect(jobs(id)).not.toContain("uiux.mockup");
+  expect(turnsOf("submit_work")).toMatchObject([{ role: "senior_dev" }]);
 });
 
 test.each(["while they work on it", "while it waits for the owner"])("letting them go skips a mock-up %s", async (when) => {
@@ -256,18 +239,28 @@ test.each(["while they work on it", "while it waits for the owner"])("letting th
   expect((await world.engine.diff(id)).patch).not.toMatch(/left\.html|mockup-scratch/);
 });
 
-test("they can't be let go while they have an unfinished task", async () => {
+test("they can't be let go while they build a card, and once it's finished the developer takes it over", async () => {
   await create();
+  let hangs = true;
+  world.script = (request) => (isTurn(request, "submit_mockup") ? call(request, "ask_owner", { question: "A list?", bubble: "b" }).then(() => ok()) : undefined);
+  const { id } = world.add("Add a page [mockup]");
+  await world.needs(id, "question");
   world.script = (request) => {
-    if (isTurn(request, "submit_design")) return design(request, "uiux");
-    return isTurn(request, "submit_work") ? untilAborted(request) : undefined;
+    if (isTurn(request, "submit_mockup")) return call(request, "finish_mockup", { agreed: "A list", bubble: "b" }).then(() => ok());
+    return hangs && isTurn(request, "submit_work") ? untilAborted(request) : undefined;
   };
-  const { id } = world.add("Add a page");
+  answer(id, "Yes");
   const request = await until("they build it", () => turnsOf("submit_work")[0]);
   const { name } = world.agent("uiux");
-  expect(() => staff(false)).toThrow(`${name} is still building card 1 ("Add a page").`);
+  expect(() => staff(false)).toThrow(`${name} is still building card 1 ("Add a page [mockup]").`);
   expect(world.agent("uiux").away).toBeFalsy();
   expect(request.signal.aborted).toBe(false);
-  await world.engine.cancel(id);
+  hangs = false;
+  await world.restart();
+  await world.needs(id, "approval");
   expect(staff(false).away).toBe(true);
+  world.engine.requestChanges(id, "Bigger text");
+  await until("somebody is at it", () => world.card(id).needsYou === null);
+  await world.needs(id, "approval");
+  expect(turnsOf("submit_work").at(-1)).toMatchObject({ role: "senior_dev", resumeSessionId: null });
 });

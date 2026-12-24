@@ -4,7 +4,7 @@
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
 export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux" | "muse" | "janitor" | "coach";
-/** Roles a company can do without. The others are needed to finish a card. */
+/** Roles a company can do without. The PM, the Senior Developer and QA are needed to finish a card. Nobody can become an Architect or a Junior Developer any more, but old cards name them. */
 export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux", "muse", "janitor", "coach"] as const satisfies readonly Role[];
 export type OptionalRole = (typeof OPTIONAL_ROLES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -14,9 +14,7 @@ export interface CompanySettings {
   autoMerge: boolean;
   /** Stop starting turns once today's estimated usage reaches this. An API-price estimate, not a bill. */
   dailyBudgetUsd: number;
-  /** QA failures on one task before it goes to the Architect. */
-  maxQaFailures: number;
-  /** Hosts that commands run by developers, QA and InfoSec may reach. */
+  /** Hosts that commands run by the team may reach. */
   allowedDomains: string[];
   /** Absolute paths outside the worktree that agents may also read, e.g. shared assets. */
   readPaths: string[];
@@ -40,9 +38,9 @@ export interface CompanySettings {
    */
   deployCommand?: string;
   /**
-   * Run in the sandbox, in the card's folder, once every task of a card is merged, e.g.
-   * "scripts/check.sh". The card goes on only when it exits with 0. Otherwise the Senior Developer
-   * gets a task with the end of its output. Default "": only QA runs the tests.
+   * Run in the sandbox, in the card's folder, whenever the developer has handed the card in, e.g.
+   * "scripts/check.sh". The card goes on only when it exits with 0. Otherwise the developer gets
+   * the end of its output. Default "": only QA runs the tests.
    */
   checkCommand?: string;
   /** What the Janitor may throw away. Default []: nothing. */
@@ -157,17 +155,17 @@ export interface Card {
   body: string;
   column: Column;
   needsYou: NeedsYou | null;
-  /** Markdown written by the PM. */
+  /** Markdown. What the PM knows that isn't on the card, if anything. On old cards, what everybody worked from. */
   requirements: string | null;
   /** What the owner agreed the screens should look like. Null or missing: there was no mock-up. */
   mockup?: { text: string; pictures: Picture[] } | null;
-  /** Markdown. How QA made the reported bug happen, or that they couldn't. Null or missing: nobody tried. */
+  /** Markdown. Only on old cards: how QA made the reported bug happen, or that they couldn't. */
   reproduction?: string | null;
-  /** Markdown written by the Architect. */
-  design: string | null;
-  /** Markdown progress report written by the PM when the work is finished. */
+  /** Markdown written by the Architect. Only on old cards. */
+  design?: string | null;
+  /** Markdown. The developer's summary of the finished work, and how it was checked. */
   report: string | null;
-  /** Markdown. InfoSec's verdict on the work as it is now. Null or missing: not checked. */
+  /** Markdown. Only on old cards: InfoSec's verdict. The others have it in the task's `verdicts`. */
   security?: string | null;
   branch: string | null;
   /** The company's check command is running on it. */
@@ -203,13 +201,41 @@ export interface Idea {
 export type TaskStatus =
   | "todo"
   | "in_progress"
-  | "review" // with the Code Reviewer
-  | "qa"
+  | "review" // only on old cards
+  | "qa" // being checked
   | "changes_requested"
-  | "merged" // passed QA and merged into the card's branch
+  | "merged" // finished. The card waits for approval, or is past it
   | "cancelled";
 
-/** One piece of a card, created by the Architect for one developer. */
+/** Something wrong that a checker found. Every field is Markdown. */
+export interface Finding {
+  /** What is wrong, and for whom. */
+  what: string;
+  /** The place. */
+  where: string;
+  /** How they know: seen, or read in the code. */
+  how: string;
+  /** What to do instead. */
+  instead: string;
+}
+
+/** What one checker handed in after looking at the whole card once. No findings: it passed. */
+export interface Verdict {
+  agentId: string;
+  role: Role;
+  /** 1, 2, 3… over the card's life. Those who looked side by side have the same number. */
+  round: number;
+  /** They only looked at whether a merge with the default branch kept both sides. */
+  onlyMerge?: boolean;
+  findings: Finding[];
+  /** Markdown. What they ran and saw. */
+  looked: string;
+  /** Markdown. What they couldn't check. */
+  unchecked: string | null;
+  at: number;
+}
+
+/** The work on a card. A card has one, which is all of it. Old cards have several, made by the Architect for one developer each. */
 export interface Task {
   id: string;
   companyId: string;
@@ -217,24 +243,22 @@ export interface Task {
   /** 1, 2, 3… within the card. */
   number: number;
   title: string;
+  /** Only on old cards. Otherwise the card says it all, and this is empty. */
   description: string;
-  acceptance: string[];
   assigneeId: string;
-  /** Task ids that must be merged before this one starts. */
-  dependsOn: string[];
   status: TaskStatus;
-  branch: string | null;
-  qaFailures: number;
-  escalations: number;
   /** The developer's latest hand-in summary. */
   summary: string | null;
   /** The finished work, from the latest hand-in. */
   pictures?: Picture[];
-  /** QA's latest report. */
-  qaReport: string | null;
-  /** The Code Reviewer's latest report, Markdown. */
+  /** What everybody who checked it handed in, oldest first. */
+  verdicts?: Verdict[];
+  // Only on old cards.
+  acceptance?: string[];
+  branch?: string | null;
+  qaFailures?: number;
+  qaReport?: string | null;
   review?: string | null;
-  /** Times the Code Reviewer has sent it back since it was written. */
   reviewRounds?: number;
   createdAt: number;
   updatedAt: number;
@@ -246,8 +270,8 @@ export type Actor = string;
 export type MessageKind =
   | "question" // expects an answer
   | "answer"
-  | "handoff" // requirements, a design, a task, finished work
-  | "report" // progress reports, QA verdicts
+  | "handoff" // a card, a mock-up, finished work, changes the owner wants
+  | "report" // what a checker found
   | "chat";
 
 export interface Message {

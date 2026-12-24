@@ -1,14 +1,15 @@
 import type { Agent, Effort, Role } from "../../shared/types.ts";
 
-const DEFAULTS: Record<Role, { model: string; effort: Effort }> = {
+/** Everybody who can be hired. */
+type Hireable = Exclude<Role, "architect" | "junior_dev">;
+
+const DEFAULTS: Record<Hireable, { model: string; effort: Effort }> = {
   pm: { model: "claude-sonnet-5-5", effort: "medium" },
-  architect: { model: "claude-opus-5-5", effort: "high" },
-  senior_dev: { model: "claude-opus-5-5", effort: "high" },
-  junior_dev: { model: "claude-sonnet-5-5", effort: "low" },
-  qa: { model: "claude-sonnet-5-5", effort: "medium" },
-  reviewer: { model: "claude-opus-5-5", effort: "medium" },
-  infosec: { model: "claude-opus-5-5", effort: "high" },
-  uiux: { model: "claude-opus-5-5", effort: "medium" },
+  senior_dev: { model: "claude-opus-5-6", effort: "high" },
+  uiux: { model: "claude-opus-5-6", effort: "medium" },
+  reviewer: { model: "claude-opus-5-6", effort: "high" },
+  qa: { model: "claude-opus-5-6", effort: "high" },
+  infosec: { model: "claude-opus-5-6", effort: "high" },
   muse: { model: "claude-opus-5-5", effort: "medium" },
   // Never used, because the Janitor has no turns.
   janitor: { model: "claude-sonnet-5-5", effort: "low" },
@@ -42,7 +43,7 @@ function pick(from: string[], taken: string[]): string {
 }
 
 /** Somebody new, who isn't like the others in the team. */
-export function newAgent(companyId: string, role: Role, team: Agent[]): Agent {
+export function newAgent(companyId: string, role: Hireable, team: Agent[]): Agent {
   return {
     id: crypto.randomUUID(),
     companyId,
@@ -57,6 +58,6 @@ export function newAgent(companyId: string, role: Role, team: Agent[]): Agent {
 
 export function newTeam(companyId: string): Agent[] {
   const team: Agent[] = [];
-  for (const role of Object.keys(DEFAULTS) as Role[]) team.push(newAgent(companyId, role, team));
+  for (const role of Object.keys(DEFAULTS) as Hireable[]) if (role !== "infosec") team.push(newAgent(companyId, role, team));
   return team;
 }

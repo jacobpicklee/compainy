@@ -5,7 +5,7 @@ import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { COLUMN_NAMES, isUnmerged, needsOwner, type CompanyState } from "../lib/state.ts";
 import { isHeld, visitorFor } from "../lib/room.ts";
-import { count, DOING, teamOf } from "../lib/text.ts";
+import { count, DOING } from "../lib/text.ts";
 import { Ago, Confirm, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
 import { Conversation } from "./conversation.tsx";
 import { Near } from "./near.tsx";
@@ -57,9 +57,6 @@ export function CardSheet({ card, state, close, back, done }: {
           {card.report ? <Prose text={card.report} /> : reviewing && needsOwner(card) && !asks && <p>{card.needsYou!.text}</p>}
           {reviewing && pictures.length > 0 && <><h3>What it looks like</h3><Pictures pictures={pictures} /></>}
           {card.security && <><h3>Security</h3><Prose text={card.security} /></>}
-          {reviewing && !card.security && teamOf(Object.values(state.agents)).some(({ role }) => role === "infosec") && (
-            <p>Security wasn't checked. That's normal for a card that only changes Markdown.</p>
-          )}
         </>
       ),
     },
@@ -69,7 +66,7 @@ export function CardSheet({ card, state, close, back, done }: {
         <>
           <h3>What you asked for</h3>
           {card.body.trim() ? <Prose text={card.body} /> : <p className="help">It only has a title.</p>}
-          {card.requirements && <><h3>Requirements</h3><Prose text={card.requirements} /></>}
+          {card.requirements && <><h3>From the Project Manager</h3><Prose text={card.requirements} /></>}
           {card.reproduction && <><h3>Reproducing the bug</h3><Prose text={card.reproduction} /></>}
         </>
       ),
@@ -80,7 +77,7 @@ export function CardSheet({ card, state, close, back, done }: {
       id: "tasks", name: "Tasks", note: `${passed}/${tasks.length}`, label: `Tasks, ${passed} of ${tasks.length} passed`,
       body: <ol className="tasks">{tasks.map((task) => <TaskItem key={task.id} task={task} tasks={tasks} state={state} turns={turns} />)}</ol>,
     },
-    Boolean(card.branch) && { id: "code", name: "Code", body: <CodeChanges card={card} version={`${reviewing} ${passed}`} /> },
+    Boolean(card.branch) && { id: "code", name: "Code", body: <CodeChanges card={card} version={`${card.updatedAt}`} /> },
     turns.length > 0 && { id: "log", name: "Log", body: <WorkLog card={card} turns={turns} tasks={tasks} state={state} /> },
     { id: "talk", name: "Talk", note: messages.length || undefined, label: `Talk, ${count(messages.length, "message")}`, body: <Conversation card={card} messages={messages} state={state} /> },
   ];
@@ -213,7 +210,7 @@ function Stamps({ card, deploys, approved, sentBack, children }: { card: Card; /
         <div className="buttons">
           <button className="ink" disabled={busy || !text.trim()}>{busy ? "Sending…" : "Send it back"}</button>
           <button type="button" className="quiet" onClick={() => setAsking(false)}>Never mind</button>
-          <p className="help">The Architect plans the changes. Finished work stays.</p>
+          <p className="help">The developer makes the changes. Finished work stays.</p>
         </div>
       </form>
     );

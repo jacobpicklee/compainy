@@ -11,7 +11,7 @@ export function Whiteboard({ state, close }: Close) {
   const [wanted, setWanted] = useState<string | null>(null);
   const card = plans.find(({ id }) => id === wanted) ?? plans[0];
   const tasks = Object.values(state.tasks).filter((task) => task.cardId === card?.id && task.status !== "cancelled").sort((a, b) => a.number - b.number);
-  if (!card) return <Near kind="white" label="Whiteboard" close={close} head={<h2>Nothing drawn yet</h2>}><p>The Architect draws here once the requirements of a card are clear.</p></Near>;
+  if (!card) return <Near kind="white" label="Whiteboard" close={close} head={<h2>Nothing drawn yet</h2>}><p>Plans of cards from before one developer built all of a card hang here.</p></Near>;
   return (
     <Near
       kind="white" label="Whiteboard" close={close} split

@@ -16,10 +16,12 @@ const isTurn = (request: RunRequest, tool: string) => request.tools.some((other)
 const branches = () => ownerGit(world.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads");
 const untilAborted = (request: RunRequest) =>
   new Promise<RunResult>((resolve) => request.signal.addEventListener("abort", () => resolve(ok("aborted"))));
-const designWith = (tasks: object[]) => ({ design: "D", bubble: "b", tasks });
-const taskInput = (title: string, dependsOn: number[] = [], assignee = "senior") => ({
-  title, description: "Do it", acceptance: ["It works"], assignee, dependsOn,
-});
+/** What a developer does at the least. */
+const handIn = async (request: RunRequest, name = "x.txt") => {
+  await writeFile(join(request.cwd, name), `${crypto.randomUUID()}\n`);
+  await call(request, "submit_work", { summary: "s", bubble: "b" });
+  return ok();
+};
 
 // ---- The whole way ---------------------------------------------------------
 
@@ -32,21 +34,21 @@ test("a card goes from the inbox to the owner's main branch, and nothing is left
   expect(existsSync(join(world.repo, "fake-work"))).toBe(false);
   expect((await world.engine.diff(id)).patch).toContain("fake-work/");
 
-  const tasks = world.store.tasks(id);
-  expect(tasks.map((task) => task.status)).toEqual(["merged", "merged"]);
+  expect(world.store.tasks(id)).toMatchObject([{ title: "Add a thing", number: 1, status: "merged" }]);
   expect((await world.engine.approve(id)).column).toBe("done");
   await world.quiet();
 
   // The owner was on main with a clean checkout, so the work is there now.
   expect(existsSync(join(world.repo, "fake-work"))).toBe(true);
-  expect(existsSync(join(world.repo, "qa-scratch.txt"))).toBe(false);
+  expect(existsSync(join(world.repo, "reviewer-scratch.txt"))).toBe(false);
   expect(await ownerGit(world.repo, "status", "--porcelain")).toBe("");
   expect(await branches()).toBe("main");
   expect((await ownerGit(world.repo, "worktree", "list")).split("\n")).toHaveLength(1);
   expect((await world.engine.diff(id)).patch).toContain("fake-work/");
 
-  const report = world.store.cardMessages(id).filter((message) => message.kind === "report" && message.to === world.agent("architect").id);
-  expect(report).toHaveLength(2);
+  const turns = world.store.recentTurns(world.company.id, 50).map((turn) => turn.job);
+  expect(turns.slice(0, 2)).toEqual(["pm.review", "dev.work"]);
+  expect(turns.slice(2).sort()).toEqual(["qa.test", "reviewer.review"]);
   // The log alone is enough to rebuild the card.
   const events = world.store.events(world.company.id, 0, 10_000);
   const last = events.map((event) => event.body).filter((body) => body.type === "card.updated").at(-1);
@@ -101,7 +103,7 @@ test("a deploy that fails comes to the owner with its last line, through a resta
   const log = card.needsYou!.text.match(/output is in (.*)$/)![1]!;
   expect(await readFile(log, "utf8")).toContain("Warming up");
   expect((await world.engine.diff(id)).patch).toContain("fake-work/");
-  expect(world.engine.cancel(id)).rejects.toThrow("merged already");
+  await expect(world.engine.cancel(id)).rejects.toThrow("merged already");
 
   // It waits for the owner, not for the next start.
   await world.restart();
@@ -134,14 +136,14 @@ test("a deploy needs the merged code in the owner's folder, and without the comm
 test("a deploy takes a turn's place, holds back approvals, and runs again after a crash", async () => {
   await createDeploying();
   world.engine.updateSettings({ maxConcurrentTurns: 1 });
-  const { id } = world.add("One");
+  const { id } = world.add("One [conflict]");
   await world.needs(id, "approval");
-  const two = world.add("Two").id;
+  const two = world.add("Two [conflict]").id;
   await world.needs(two, "approval");
   await writeFile(at("slow"), "");
   await world.engine.approve(id);
   await until("it runs", () => existsSync(at("runs")));
-  expect(world.engine.approve(two)).rejects.toThrow("being deployed right now");
+  await expect(world.engine.approve(two)).rejects.toThrow("being deployed right now");
 
   const turns = world.requests.length;
   world.add("Three");
@@ -152,7 +154,7 @@ test("a deploy takes a turn's place, holds back approvals, and runs again after 
   await until("it runs again", () => readFileSync(at("runs"), "utf8").length === 4);
   await rm(at("slow"));
   await world.inColumn(id, "done");
-  // Both made the same files, so this conflicts. It isn't approved again by itself.
+  // Both wrote the same file, so this conflicts. It isn't approved again by itself.
   expect((await world.engine.approve(two)).column).toBe("in_progress");
   await world.needs(two, "approval");
   expect((await world.engine.approve(two)).column).toBe("deploying");
@@ -162,10 +164,10 @@ test("a deploy takes a turn's place, holds back approvals, and runs again after 
 test("nothing is deployed without the owner's approval", async () => {
   await createDeploying();
   const { id } = world.company;
-  expect(world.engine.updateCompany(id, { settings: { autoMerge: true } })).rejects.toThrow("needs your approval");
+  await expect(world.engine.updateCompany(id, { settings: { autoMerge: true } })).rejects.toThrow("needs your approval");
   await world.engine.updateCompany(id, { settings: { deployCommand: "" } });
   await world.engine.updateCompany(id, { settings: { autoMerge: true } });
-  expect(world.engine.updateCompany(id, { settings: { deployCommand: "true" } })).rejects.toThrow("needs your approval");
+  await expect(world.engine.updateCompany(id, { settings: { deployCommand: "true" } })).rejects.toThrow("needs your approval");
 });
 
 test("what QA leaves behind after a failure isn't handed in by the developer", async () => {
@@ -177,15 +179,22 @@ test("what QA leaves behind after a failure isn't handed in by the developer", a
   expect(patch).not.toContain("qa-scratch.txt");
 });
 
-test("changes the owner asks for add tasks and keep the merged ones", async () => {
+test("changes the owner asks for go to the same developer, and everybody looks at the whole card again", async () => {
   await create();
   const { id } = world.add("Add a thing");
   await world.needs(id, "approval");
+  const session = world.requests.find((request) => isTurn(request, "submit_work"))!;
+  const before = world.requests.length;
   world.engine.requestChanges(id, "Make it blue");
-  expect(world.card(id)).toMatchObject({ column: "design", needsYou: null });
+  expect(world.card(id)).toMatchObject({ column: "in_progress", needsYou: null });
   await world.needs(id, "approval");
-  expect(world.store.tasks(id).map((task) => [task.number, task.status])).toEqual([1, 2, 3, 4].map((n) => [n, "merged"]));
-  expect(world.requests.some((request) => request.prompt.includes("Make it blue"))).toBe(true);
+  expect(world.store.tasks(id)).toHaveLength(1);
+  const [fix, ...checks] = world.requests.slice(before);
+  expect(fix).toMatchObject({ role: "senior_dev", cwd: session.cwd });
+  expect(fix!.resumeSessionId).not.toBeNull();
+  expect(fix!.prompt).toContain("Make it blue");
+  expect(checks.map(({ role }) => role).sort()).toEqual(["qa", "reviewer"]);
+  expect((await world.engine.diff(id)).patch).toContain("version 2");
 });
 
 // ---- Talking ---------------------------------------------------------------
@@ -216,7 +225,7 @@ test("an answer that comes before the asking turn has ended isn't lost", async (
   await create();
   let asked = false;
   world.script = (request) => {
-    if (!isTurn(request, "submit_requirements") || asked) return;
+    if (!isTurn(request, "pass_on") || asked) return;
     asked = true;
     return (async () => {
       request.onSession("s1");
@@ -231,62 +240,39 @@ test("an answer that comes before the asking turn has ended isn't lost", async (
   expect(world.requests[1]!.prompt).toContain("The second");
 });
 
-test("developers ask the Architect, and after five questions have to decide", async () => {
-  await create();
-  let refused = "";
-  world.script = (request) => {
-    if (!isTurn(request, "submit_work") || refused) return;
-    return (async () => {
-      request.onSession(request.resumeSessionId ?? "dev");
-      await call(request, "ask_architect", { question: "And now?", bubble: "b" }).catch((error) => (refused = error.message));
-      if (refused) {
-        await writeFile(join(request.cwd, "x.txt"), "x");
-        await call(request, "submit_work", { summary: "s", bubble: "b" });
-      }
-      return ok();
-    })();
-  };
-  const { id } = world.add("Add a thing");
-  await world.needs(id, "approval");
-  expect(refused).toContain("limit");
-  const answers = world.store.cardMessages(id).filter((message) => message.kind === "answer");
-  expect(answers).toHaveLength(5);
-});
-
 test("the owner can write about a finished card, whose folder is gone", async () => {
   await create();
   const { id } = world.add("Add a thing");
   await world.needs(id, "approval");
   await world.engine.approve(id);
   await world.quiet();
-  const sent = world.engine.sendMessage(id, { to: world.agent("architect").id, body: "Why like this?" });
-  await until("the Architect replied", () => world.store.cardMessages(id).some((message) => message.replyTo === sent.id));
+  const sent = world.engine.sendMessage(id, { to: world.agent("senior_dev").id, body: "Why like this?" });
+  await until("the developer replied", () => world.store.cardMessages(id).some((message) => message.replyTo === sent.id));
   await world.quiet();
   expect(await branches()).toBe("main");
-  expect(() => world.engine.sendMessage(id, { to: world.agent("qa").id, body: "Hi" })).toThrow("Project Manager or the Architect");
+  expect(() => world.engine.sendMessage(id, { to: world.agent("qa").id, body: "Hi" })).toThrow("developer of the card");
 });
 
 // ---- Limits end with the owner ---------------------------------------------
 
-test("QA failures go to the Architect, then to the owner, whose answer starts another round", async () => {
+test("after three rounds the owner gets the card with what is still open, and it isn't merged by itself", async () => {
   await create();
-  const { id } = world.add("Add a thing [fail-qa-forever]");
-  const stuck = await world.needs(id, "stuck");
-  const task = world.store.tasks(id)[0]!;
-  expect(task).toMatchObject({ qaFailures: 3, escalations: 2, status: "changes_requested" });
-  const count = (job: string) => world.store.recentTurns(world.company.id, 200).filter((turn) => turn.job === job).length;
-  expect([count("qa.test"), count("architect.escalation")]).toEqual([6, 1]);
-  // QA's latest report and the summary it is about have sections of their own.
-  const rewrite = world.requests.find((request) => isTurn(request, "revise_task"))!.prompt;
-  const tries = rewrite.split("## Earlier tries")[1]!.split("\n## ")[0]!;
-  expect([tries.split("Wrote the file and checked it.").length - 1, tries.split("the text is wrong").length - 1]).toEqual([2, 2]);
+  await world.engine.updateCompany(world.company.id, { settings: { autoMerge: true } });
+  const { id } = world.add("Add a thing [fail-review-forever]");
+  const card = await world.needs(id, "approval");
+  expect(card.needsYou!.text).toStartWith("One thing that was found is still open.");
+  expect(card.report).toContain("## Still open");
+  expect(card.report).toContain("The file says the same thing twice.");
+  const rounds = world.store.task(id)!.verdicts!.map(({ round, role }) => `${round} ${role}`);
+  // QA found nothing the first time, so only the Code Reviewer looked again.
+  expect(rounds.sort()).toEqual(["1 qa", "1 reviewer", "2 reviewer", "3 reviewer"]);
   await world.quiet();
 
-  world.engine.sendMessage(id, { to: world.agent("architect").id, body: "Skip the hard part", replyTo: stuck.needsYou!.messageId! });
-  const before = world.requests.length;
-  await until("the task failed again", () => world.card(id).needsYou?.messageId !== stuck.needsYou!.messageId && world.card(id).needsYou);
-  expect(world.requests[before]!.prompt).toContain("Skip the hard part");
-  expect(world.card(id).needsYou!.reason).toBe("stuck");
+  // The owner's changes start again from the first round.
+  world.engine.requestChanges(id, "Then say it once");
+  await until("it was checked three more times", () => world.store.task(id)!.verdicts!.length === 8);
+  await world.needs(id, "approval");
+  expect((await world.engine.approve(id)).column).toBe("done");
 });
 
 test("an agent that gives no result is reminded once, then the owner is asked and can retry", async () => {
@@ -305,55 +291,35 @@ test("errors are retried once, and a lost session gets the whole job again", asy
   await create();
   let failures = 0;
   world.script = (request) => {
-    if (!isTurn(request, "sign_off") || failures) return;
+    if (!request.resumeSessionId || failures) return;
     failures++;
     const result = ok("error");
     return Promise.resolve({ ...result, usage: { ...result.usage, outputTokens: 0 } });
   };
-  const { id } = world.add("Add a thing");
-  await world.needs(id, "approval");
-  const [first, second] = world.requests.filter((request) => isTurn(request, "sign_off"));
+  await world.needs(world.add("Add a thing [fail-qa]").id, "approval");
+  const [, first, second] = world.requests.filter((request) => isTurn(request, "submit_work"));
   expect(first!.resumeSessionId).not.toBeNull();
   expect(second!.resumeSessionId).toBeNull();
-  expect(second!.prompt).toContain("## Requirements");
+  expect(second!.prompt).toContain("## Card 1: Add a thing");
+  expect(second!.prompt).toContain("the text is wrong");
 });
 
 test("a session the runner gives up on isn't used again", async () => {
   await create();
   let declined = false;
   world.script = (request) => {
-    if (!isTurn(request, "sign_off") || declined) return;
+    if (!request.resumeSessionId || declined) return;
     declined = true;
     request.onSession(request.resumeSessionId!);
     return Promise.resolve(ok("error")); // with a null session id, though the agent said something
   };
-  await world.needs(world.add("Add a thing").id, "approval");
-  expect(world.requests.filter((request) => isTurn(request, "sign_off"))[1]!.resumeSessionId).toBeNull();
-});
-
-test("the Architect can't keep adding tasks at sign-off without asking the owner", async () => {
-  await create();
-  let refusal = "";
-  world.script = (request) => {
-    if (!isTurn(request, "sign_off")) return;
-    return (async () => {
-      const more = { approved: false, notes: "n", bubble: "b", tasks: [taskInput("More")] };
-      await call(request, "sign_off", more).catch(async (error) => {
-        refusal = error.message;
-        await call(request, "ask_owner", { question: "Go on?", bubble: "b" });
-      });
-      return ok();
-    })();
-  };
-  const { id } = world.add("Add a thing");
-  await world.needs(id, "question");
-  expect(refusal).toContain("ask_owner");
-  expect(world.store.tasks(id)).toHaveLength(4);
+  await world.needs(world.add("Add a thing [fail-qa]").id, "approval");
+  expect(world.requests.filter((request) => isTurn(request, "submit_work"))[2]!.resumeSessionId).toBeNull();
 });
 
 test("a turn that stops responding is ended and reported", async () => {
   await create({ silenceMs: 50 });
-  world.script = (request) => (isTurn(request, "submit_requirements") ? untilAborted(request) : undefined);
+  world.script = (request) => (isTurn(request, "pass_on") ? untilAborted(request) : undefined);
   const card = await world.needs(world.add("Add a thing").id, "failed");
   expect(card.needsYou!.text).toContain("stopped responding");
 });
@@ -361,36 +327,13 @@ test("a turn that stops responding is ended and reported", async () => {
 test("a turn that goes on after its final tool call is ended, and the result counts", async () => {
   await create({ graceMs: 20 });
   world.script = (request) => {
-    if (!isTurn(request, "submit_requirements")) return;
-    return call(request, "submit_requirements", { requirements: "R", bubble: "b" }).then(() => untilAborted(request));
+    if (!isTurn(request, "pass_on")) return;
+    return call(request, "pass_on", { bubble: "b" }).then(() => untilAborted(request));
   };
   await world.needs(world.add("Add a thing").id, "approval");
 });
 
 // ---- Scheduling ------------------------------------------------------------
-
-test("tasks wait for what they depend on and build on it", async () => {
-  await create();
-  const started: string[] = [];
-  world.script = (request) => {
-    if (isTurn(request, "submit_design")) {
-      return call(request, "submit_design", designWith([taskInput("One"), taskInput("Two", [1], "junior"), taskInput("Three", [1, 2])])).then(() => ok());
-    }
-    if (!isTurn(request, "submit_work")) return;
-    const title = request.prompt.match(/## Task \d: (\w+)/)![1]!;
-    started.push(title);
-    return (async () => {
-      const log = join(request.cwd, "log.txt");
-      const before = await readFile(log, "utf8").catch(() => "");
-      expect(before.split("\n").filter(Boolean)).toEqual(started.slice(0, -1));
-      await writeFile(log, `${before}${title}\n`);
-      await call(request, "submit_work", { summary: "s", bubble: "b" });
-      return ok();
-    })();
-  };
-  await world.needs(world.add("Add a thing").id, "approval");
-  expect(started).toEqual(["One", "Two", "Three"]);
-});
 
 test("never more turns than allowed, and one at a time per agent", async () => {
   await create();
@@ -451,7 +394,7 @@ test("nothing new starts above the usage share the owner set", async () => {
     return undefined;
   };
   const { id } = world.add("Add a thing");
-  await world.inColumn(id, "design");
+  await world.inColumn(id, "in_progress");
   await Bun.sleep(50);
   expect(world.requests).toHaveLength(1);
   world.script = () => undefined;
@@ -469,7 +412,7 @@ test("a report without a percentage doesn't hide the one known for the same limi
     return undefined;
   };
   const { id } = world.add("Add a thing");
-  await world.inColumn(id, "design");
+  await world.inColumn(id, "in_progress");
   expect(world.engine.status().planUsage.five_hour).toEqual({ utilization: 0.85, resetsAt });
   expect(world.engine.status().usagePause?.reason).toContain("85%");
 });
@@ -502,7 +445,7 @@ test("a turn cut off by a crash runs again in its session, with its files", asyn
   await world.restart();
   await world.needs(id, "approval");
   expect(world.requests[before]!).toMatchObject({ resumeSessionId: "dev-session" });
-  expect(world.requests[before]!.prompt).toContain("## Task 1");
+  expect(world.requests[before]!.prompt).toContain("## Card 1");
   expect((await world.engine.diff(id)).patch).toContain("half done");
   expect(world.store.openTurns()).toHaveLength(0);
 });
@@ -510,16 +453,15 @@ test("a turn cut off by a crash runs again in its session, with its files", asyn
 test("a crash between an agent's result and the next step repeats only the step", async () => {
   await create();
   world.script = (request) => {
-    if (!isTurn(request, "submit_design")) return;
-    return call(request, "submit_design", designWith([taskInput("One")])).then(() => untilAborted(request));
+    if (!isTurn(request, "pass_on")) return;
+    return call(request, "pass_on", { note: "They like blue.", bubble: "b" }).then(() => untilAborted(request));
   };
   const { id } = world.add("Add a thing");
-  await until("the design is stored", () => world.store.tasks(id).length);
+  await until("the card was passed on", () => world.store.tasks(id).length);
   await world.restart();
   await world.needs(id, "approval");
-  expect(world.store.tasks(id)).toHaveLength(1);
-  const jobs = world.store.recentTurns(world.company.id, 50).map((turn) => turn.job);
-  expect(jobs).toEqual(["pm.review", "architect.design", "dev.work", "reviewer.review", "qa.test", "architect.sign_off", "infosec.check", "pm.wrap_up"]);
+  expect(world.requests.filter((request) => isTurn(request, "pass_on"))).toHaveLength(1);
+  expect(world.requests[1]!.prompt).toContain("They like blue.");
 });
 
 test("work committed just before a crash can still be handed in", async () => {
@@ -557,7 +499,7 @@ test("cancelling during a turn stops it, refuses its late calls and removes its 
   expect(cancelled).toMatchObject({ column: "cancelled", needsYou: null });
   expect(turn!.signal.aborted).toBe(true);
   await expect(call(turn!, "submit_work", { summary: "s", bubble: "b" })).rejects.toThrow("cancelled");
-  await expect(call(turn!, "ask_architect", { question: "q", bubble: "b" })).rejects.toThrow("cancelled");
+  await expect(call(turn!, "ask_owner", { question: "q", bubble: "b" })).rejects.toThrow("cancelled");
   await world.quiet();
   expect(await branches()).toBe("main");
   expect(existsSync(turn!.cwd)).toBe(false);
@@ -567,60 +509,68 @@ test("cancelling during a turn stops it, refuses its late calls and removes its 
   await world.needs(world.add("Another").id, "approval");
 });
 
-test("a design with broken references is refused with a way to fix it, and stores nothing", async () => {
-  await create();
-  const errors: string[] = [];
-  world.script = (request) => {
-    if (!isTurn(request, "submit_design")) return;
-    return (async () => {
-      for (const tasks of [[taskInput("One", [2]), taskInput("Two")], [taskInput("One", [7])], [], Array(9).fill(taskInput("Many"))]) {
-        await call(request, "submit_design", designWith(tasks)).catch((error) => errors.push(error.message));
-      }
-      expect(world.store.tasks(id)).toHaveLength(0);
-      await call(request, "submit_design", designWith([taskInput("One")]));
-      await call(request, "submit_design", designWith([taskInput("Again")])).catch((error) => errors.push(error.message));
-      return ok();
-    })();
-  };
-  const { id } = world.add("Add a thing");
-  await world.needs(id, "approval");
-  expect(errors).toHaveLength(5);
-  expect(errors[0]).toContain("in the order they can be built");
-  expect(errors[1]).toContain("doesn't exist");
-  expect(world.store.tasks(id).map((task) => task.title)).toEqual(["One"]);
-});
-
 // ---- Git around the workflow -----------------------------------------------
 
-test("two tasks that conflict are sorted out by the developer, with both changes kept", async () => {
-  await create();
-  const { id } = world.add("Add a thing [conflict]");
-  await world.needs(id, "approval");
-  await world.engine.approve(id);
-  const text = await readFile(join(world.repo, "fake-work/shared.txt"), "utf8");
-  expect(text).toContain("task 1");
-  expect(text).toContain("task 2");
-  expect(text).not.toContain("<<<<");
-  expect(world.requests.some((request) => request.prompt.includes("conflicts with other work"))).toBe(true);
-});
-
-test("main moving in a conflicting way becomes a task, and approval works afterwards", async () => {
-  await create();
-  const { id } = world.add("Add a thing [conflict]");
-  await world.needs(id, "approval");
+/** The owner commits their own version of the file that a [conflict] card writes. */
+async function ownersOwnLine() {
   await Bun.write(join(world.repo, "fake-work/shared.txt"), "The owner's own line\n");
   await ownerGit(world.repo, "add", ".");
   await ownerGit(world.repo, "commit", "--quiet", "-m", "Mine");
+}
+
+test("when main has moved, a card brings it in before it's checked, and its developer sorts out a conflict", async () => {
+  await create();
+  let hasMoved = false;
+  world.script = (request) => {
+    if (!isTurn(request, "submit_work") || hasMoved) return;
+    hasMoved = true;
+    return (async () => {
+      await ownersOwnLine();
+      await writeFile(join(world.repo, "new.txt"), "New\n");
+      await ownerGit(world.repo, "add", ".");
+      await ownerGit(world.repo, "commit", "--quiet", "-m", "New");
+      await Bun.write(join(request.cwd, "fake-work/shared.txt"), "The card's line\n");
+      await call(request, "submit_work", { summary: "s", bubble: "b" });
+      return ok();
+    })();
+  };
+  const { id } = world.add("Add a thing [conflict]");
+  await world.needs(id, "approval");
+  const fix = world.requests.filter((request) => isTurn(request, "submit_work"))[1]!;
+  expect(fix.prompt).toContain("fake-work/shared.txt");
+  // Nobody had checked it before, so everybody looks at all of it.
+  expect(world.store.task(id)!.verdicts).toHaveLength(2);
+  expect(world.store.task(id)!.verdicts!.every(({ onlyMerge }) => !onlyMerge)).toBe(true);
+  const { patch } = await world.engine.diff(id);
+  expect(patch).toContain("The card's line");
+  expect(patch).not.toContain("new.txt");
+  await world.engine.approve(id);
+  const text = await readFile(join(world.repo, "fake-work/shared.txt"), "utf8");
+  expect(text).toBe("The card's line\nThe owner's own line\n");
+});
+
+test("a conflict at approval is sorted out by the developer, and only the Code Reviewer looks at the merge", async () => {
+  await create();
+  const { id } = world.add("Add a thing [conflict]");
+  await world.needs(id, "approval");
+  await ownersOwnLine();
   const tip = await ownerGit(world.repo, "rev-parse", "main");
+  const before = world.requests.length;
 
   expect((await world.engine.approve(id)).column).toBe("in_progress");
   expect(await ownerGit(world.repo, "rev-parse", "main")).toBe(tip);
   expect(await ownerGit(world.repo, "status", "--porcelain")).toBe("");
-  await world.needs(id, "approval");
+  // It isn't approved again by itself.
+  const card = await world.needs(id, "approval");
+  expect(card.report).toContain("It conflicted with newer work after that");
+  expect(world.requests.slice(before).map(({ role }) => role)).toEqual(["senior_dev", "reviewer"]);
+  const { prompt } = world.requests.at(-1)!;
+  expect(prompt).toContain("## What was done to merge the two");
+  expect(prompt).toContain("The owner's own line");
   expect((await world.engine.approve(id)).column).toBe("done");
   const text = await readFile(join(world.repo, "fake-work/shared.txt"), "utf8");
   expect(text).toContain("The owner's own line");
-  expect(text).toContain("task 1");
+  expect(text).toContain("Add a thing: card 1");
 });
 
 test("approval with a dirty checkout changes nothing and works once it's clean", async () => {
@@ -636,11 +586,11 @@ test("approval with a dirty checkout changes nothing and works once it's clean",
 
   // A file of the owner's that git doesn't know about is in the way.
   await ownerGit(world.repo, "commit", "--quiet", "-am", "Mine");
-  await writeFile(join(world.repo, "FAKE-NOTES.md"), "private\n");
+  await writeFile(join(world.repo, "fake-work"), "private\n");
   await expect(world.engine.approve(id)).rejects.toThrow("nothing was merged");
-  expect(await readFile(join(world.repo, "FAKE-NOTES.md"), "utf8")).toBe("private\n");
+  expect(await readFile(join(world.repo, "fake-work"), "utf8")).toBe("private\n");
 
-  await rm(join(world.repo, "FAKE-NOTES.md"));
+  await rm(join(world.repo, "fake-work"));
   expect((await world.engine.approve(id)).column).toBe("done");
   expect(await readFile(join(world.repo, "README.md"), "utf8")).toBe("# Mine\n");
 });
@@ -693,7 +643,7 @@ test("copyPaths make every new worktree start warm, with dates kept, and never r
   };
   const { id } = world.add("Add a thing");
   await world.needs(id, "approval");
-  expect(seen).toEqual(["compiled true true", "compiled true true"]);
+  expect(seen).toEqual(["compiled true true"]);
   expect(await readFile(join(world.repo, "target/debug/lib.a"), "utf8")).toBe("compiled");
   expect((await world.engine.diff(id)).patch).not.toContain("target");
   expect(warnings()).toEqual([]);
@@ -757,11 +707,11 @@ test("cards start from and merge into the chosen branch, which is fixed while on
 
   // A message made this card's branch while the company still worked from main.
   // Another card keeps the PM busy meanwhile, so this one waits in the inbox.
-  world.script = (request) => (isTurn(request, "submit_requirements") ? untilAborted(request) : undefined);
+  world.script = (request) => (isTurn(request, "pass_on") ? untilAborted(request) : undefined);
   const first = world.add("Slow");
   const { id } = world.add("Add a thing");
-  world.engine.sendMessage(id, { to: world.agent("architect").id, body: "Hello?" });
-  await until("the Architect replied", () => world.card(id).branch && world.store.cardMessages(id).length === 2 && world.engine.running.size === 1);
+  world.engine.sendMessage(id, { to: world.agent("senior_dev").id, body: "Hello?" });
+  await until("the developer replied", () => world.card(id).branch && world.store.cardMessages(id).length === 2 && world.engine.running.size === 1);
   await world.engine.updateCompany(world.company.id, { paused: true });
   await world.engine.cancel(first.id);
   world.script = () => undefined;
@@ -800,7 +750,7 @@ const answersTo = (id: string) => world.store.recentMessages(world.company.id, 5
 
 test("the PM adds a card when the owner asks for something, also while paused and busy", async () => {
   await create();
-  world.script = (request) => (isTurn(request, "submit_requirements") ? untilAborted(request) : undefined);
+  world.script = (request) => (isTurn(request, "pass_on") ? untilAborted(request) : undefined);
   await world.inColumn(world.add("Slow").id, "pm_review");
   await until("the PM is at work", () => world.engine.isBusy(world.agent("pm").id));
   await world.engine.updateCompany(world.company.id, { paused: true });
@@ -832,11 +782,11 @@ test("the PM passes on answers, changes, retries and cancellations, and can't ap
   await world.needs(id, "question");
   await acts("answer_question", { card: 1, answer: "Only signed-in people" });
   await world.needs(id, "approval");
-  expect(world.requests.some((request) => isTurn(request, "submit_requirements") && request.prompt.includes("Only signed-in people"))).toBe(true);
+  expect(world.requests.some((request) => isTurn(request, "pass_on") && request.prompt.includes("Only signed-in people"))).toBe(true);
   expect(world.requests.findLast((request) => isTurn(request, "create_card"))!.tools.map(({ name }) => name)).not.toContain("approve");
   await acts("request_changes", { card: 1, changes: "Make it blue" });
   await world.needs(id, "approval");
-  expect(world.requests.some((request) => isTurn(request, "submit_design") && request.prompt.includes("Make it blue"))).toBe(true);
+  expect(world.requests.some((request) => isTurn(request, "submit_work") && request.prompt.includes("Make it blue"))).toBe(true);
   await acts("cancel_card", { card: 1 });
   expect(world.card(id).column).toBe("cancelled");
   await world.quiet();
@@ -844,7 +794,7 @@ test("the PM passes on answers, changes, retries and cancellations, and can't ap
   expect((await ownerGit(world.repo, "worktree", "list")).split("\n")).toHaveLength(1);
 });
 
-test("a message about a card is answered with its branch at hand, and the PM remembers it for the report", async () => {
+test("a message about a card is answered with its branch at hand", async () => {
   await create();
   let seen = false;
   world.script = (request) => {
@@ -853,12 +803,9 @@ test("a message about a card is answered with its branch at hand, and the PM rem
   };
   const { id } = world.add("Add a thing");
   await world.needs(id, "approval");
-  const sent = world.engine.sendMessage(id, { to: world.agent("pm").id, body: "Mention the colour" });
+  const sent = world.engine.sendMessage(id, { to: world.agent("pm").id, body: "How is it?" });
   expect(await until("the PM answered", () => answersTo(sent.id)[0])).toMatchObject({ cardId: id });
   expect(seen).toBe(true);
-  world.engine.requestChanges(id, "Make it blue");
-  await world.needs(id, "approval");
-  expect(world.requests.findLast((request) => isTurn(request, "submit_report"))!.prompt).toContain("The owner: Mention the colour");
 });
 
 test("an answer survives a restart and a crash, and nothing is done twice", async () => {

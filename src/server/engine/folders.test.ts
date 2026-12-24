@@ -84,7 +84,7 @@ test("what is running goes on, and the owner still gets answers, while the next 
   release();
   await held(id, "is missing");
 
-  world.engine.sendMessage(id, { to: world.agent("architect").id, body: "How is it going?" });
+  world.engine.sendMessage(id, { to: world.agent("senior_dev").id, body: "How is it going?" });
   world.engine.tell(world.company.id, "Hi");
   const answers = (cardId: string | null) =>
     world.store.recentTurns(world.company.id, 50).filter((turn) => turn.cardId === cardId && turn.endedAt && turn.job !== "pm.review");

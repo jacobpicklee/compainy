@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Card, Message } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
-import type { CompanyState } from "../lib/state.ts";
+import { developerOf, type CompanyState } from "../lib/state.ts";
 import { ROLE_NAMES } from "../lib/text.ts";
 import { Ago, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
 import { Pictures } from "./pictures.tsx";
@@ -49,7 +49,7 @@ export function MessageItem({ message, state }: { message: Message; state: Compa
 
 function Composer({ card, state }: { card: Card; state: CompanyState }) {
   const { live } = useApp();
-  const people = (["pm", "architect"] as const).flatMap((role) => Object.values(state.agents).filter((agent) => agent.role === role));
+  const people = [Object.values(state.agents).find(({ role }) => role === "pm"), developerOf(card, state)].filter((agent) => agent !== undefined);
   const [to, setTo] = useState<string | null>(null);
   const [text, setText] = useDraft(`message:${card.id}`);
   const { busy, error, run } = useAction();

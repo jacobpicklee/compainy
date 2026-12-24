@@ -74,7 +74,7 @@ const seenKey = (channel: string) => `discord:seen:${channel}`;
 const WAITING = "discord:waiting:";
 
 /** Where a channel isn't called like the role. */
-const CHANNEL_NAMES: Partial<Record<Role, string>> = { uiux: "design", infosec: "security" };
+const CHANNEL_NAMES: Partial<Record<Role, string>> = { senior_dev: "developer", uiux: "design", infosec: "security" };
 /** Who has a channel from the start, and what it's for. The others get one with their first question. */
 const HELLOS: Partial<Record<Role, string>> = {
   pm: "Tell me what you'd like built, or ask me how things are going. When a card needs you, I'll open a thread for it here.",

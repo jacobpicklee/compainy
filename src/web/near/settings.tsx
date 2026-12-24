@@ -14,7 +14,6 @@ export function CompanyForm({ company, hidden }: { company: Company; hidden: boo
     autoMerge: company.settings.autoMerge,
     deployCommand: company.settings.deployCommand ?? "",
     checkCommand: company.settings.checkCommand ?? "",
-    maxQaFailures: String(company.settings.maxQaFailures),
     hosts: company.settings.allowedDomains.join("\n"),
     readPaths: company.settings.readPaths.join("\n"),
     writePaths: company.settings.writePaths.join("\n"),
@@ -37,7 +36,6 @@ export function CompanyForm({ company, hidden }: { company: Company; hidden: boo
               autoMerge: values.autoMerge,
               deployCommand: values.deployCommand.trim(),
               checkCommand: values.checkCommand.trim(),
-              maxQaFailures: Number(values.maxQaFailures),
               allowedDomains: values.hosts.split(/[\s,]+/).filter(Boolean),
               readPaths: toLines(values.readPaths),
               writePaths: toLines(values.writePaths),
@@ -64,7 +62,7 @@ export function CompanyForm({ company, hidden }: { company: Company; hidden: boo
             Check command
             <input value={values.checkCommand} maxLength={2000} placeholder="scripts/check.sh" autoComplete="off" autoCapitalize="off" spellCheck={false} aria-describedby="check-help" onChange={(event) => set({ checkCommand: event.target.value })} />
           </label>
-          <p className="help" id="check-help">Has to pass before a card reaches you. It runs in the sandbox once all tasks are finished, for 30 minutes at most. If it fails, the team fixes it. Leave it empty if QA's own testing is enough.</p>
+          <p className="help" id="check-help">Has to pass before a card reaches you. It runs in the sandbox whenever the developer hands a card in, for 30 minutes at most. If it fails, they fix it. Leave it empty if QA's own testing is enough.</p>
         </div>
         <div className="fields">
           <label>
@@ -75,23 +73,17 @@ export function CompanyForm({ company, hidden }: { company: Company; hidden: boo
         </div>
         <div className="fields">
           <label>
-            QA failures before the Architect steps in
-            <input type="number" min="1" step="1" required value={values.maxQaFailures} onChange={(event) => set({ maxQaFailures: event.target.value })} />
-          </label>
-        </div>
-        <div className="fields">
-          <label>
             Websites that commands may reach
             <textarea rows={6} value={values.hosts} spellCheck={false} autoCapitalize="off" aria-describedby="hosts-help" onChange={(event) => set({ hosts: event.target.value })} />
           </label>
-          <p className="help" id="hosts-help">One host per line, such as registry.npmjs.org. Commands run by the developers and QA can't reach anything else.</p>
+          <p className="help" id="hosts-help">One host per line, such as registry.npmjs.org. Commands run by the team can't reach anything else.</p>
         </div>
         <div className="fields">
           <label className="check">
             <input type="checkbox" checked={values.autoMerge} aria-describedby="merge-help" onChange={(event) => set({ autoMerge: event.target.checked })} />
             Merge finished cards without asking me
           </label>
-          <p className="help" id="merge-help">Work that passes QA and the Architect's check goes straight to {company.defaultBranch}. Not possible with a deploy command.</p>
+          <p className="help" id="merge-help">Work in which nobody finds anything wrong goes straight to {company.defaultBranch}. Not possible with a deploy command.</p>
           <div>
             <h4>Project folder</h4>
             <p className="path">{company.repoPath}</p>

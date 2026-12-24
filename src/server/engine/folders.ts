@@ -19,8 +19,7 @@ export function folderHold(engine: Engine, company: Company): { cardId: string; 
 }
 
 /** Whether a missing folder holds it back. The owner is waiting for an answer, and a last step needs no agent. */
-export const needsFolders = ({ store }: Engine, { kind, data, result }: Job) =>
-  !result && !(kind === "answer" && store.message(data.messageId!)?.from === "user");
+export const needsFolders = ({ kind, result }: Job) => !result && kind !== "answer";
 
 /** The card that would get a turn or its check next. */
 function nextCard(engine: Engine, companyId: string): string | undefined {
@@ -28,7 +27,7 @@ function nextCard(engine: Engine, companyId: string): string | undefined {
   const cards = store.cards(companyId);
   return (
     cards.find((card) => checkDue(engine, card.id))?.id ??
-    store.jobs("queued").find((job) => job.companyId === companyId && needsFolders(engine, job))?.cardId ??
+    store.jobs("queued").find((job) => job.companyId === companyId && needsFolders(job))?.cardId ??
     cards.find((card) => card.column === "inbox")?.id
   );
 }

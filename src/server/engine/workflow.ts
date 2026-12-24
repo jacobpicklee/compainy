@@ -2,12 +2,31 @@
 // repeated; then one transaction closes the job and moves the work on. If the
 // process dies in between, the whole step runs again after the restart.
 import { existsSync } from "node:fs";
-import type { Job } from "../store.ts";
-import type { Task } from "../../shared/types.ts";
+import { type Checker, CHECKS, isCheck, type Job } from "../store.ts";
 import { messageOf, Refusal } from "../errors.ts";
 import { askCheck } from "./check.ts";
-import { type Engine, newMessage } from "./index.ts";
+import type { Engine } from "./index.ts";
 import { MAX_AUTO_CONFLICTS, MAX_REVIEW_ROUNDS } from "./limits.ts";
+import { openFindings, reportOf } from "./report.ts";
+
+/** How far the checking of a card is. */
+export interface Round {
+  /** The last one that started, counted over the card's whole life. */
+  number: number;
+  /** The first one since the owner last asked for something. */
+  since: number;
+  /** How many there were in a row without the owner. */
+  tries: number;
+  /** Who looks next. Null: everybody who checks. */
+  next: Checker[] | null;
+  /** Set after a finished card conflicted with the default branch: the card's commit before that merge. Only the merge is checked then. */
+  mergedOnto: string | null;
+}
+const roundKey = (cardId: string) => `round:${cardId}`;
+export const roundOf = (engine: Engine, cardId: string) =>
+  engine.store.get<Round>(roundKey(cardId)) ?? { number: 0, since: 1, tries: 0, next: null, mergedOnto: null };
+const updateRound = (engine: Engine, cardId: string, patch: Partial<Round>) =>
+  engine.store.set(roundKey(cardId), { ...roundOf(engine, cardId), ...patch } satisfies Round);
 
 export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
   const { store } = engine;
@@ -15,7 +34,7 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
   await engine.repo(companyId).lock(async () => {
     const job = store.job(id);
     if (engine.isStopped || job?.state !== "running" || !job.result) return;
-    const { cardId, result } = job;
+    const { cardId, result, kind } = job;
     const done = () => store.updateJob(id, { state: result.type === "skipped" ? "cancelled" : "done" });
 
     if (result.type === "asked") {
@@ -27,105 +46,38 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
       });
       return;
     }
+    if (isCheck(kind)) return finishCheck(engine, job, done);
 
-    switch (job.kind) {
+    switch (kind) {
       case "pm.review":
         store.tx(() => {
           done();
-          store.updateCard(cardId, { column: "design" });
           const uiux = result.type === "submitted" && result.mockup && engine.hired(companyId, "uiux");
-          if (result.type === "submitted" && result.bug) engine.enqueue({ kind: "qa.reproduce", agentId: engine.byRole(companyId, "qa").id, cardId });
-          else if (uiux) engine.enqueue({ kind: "uiux.mockup", agentId: uiux.id, cardId });
-          else toDesign(engine, job);
+          if (!uiux) return startWork(engine, cardId);
+          store.updateCard(cardId, { column: "design" });
+          engine.enqueue({ kind: "uiux.mockup", agentId: uiux.id, cardId });
         });
         return;
 
-      case "uiux.mockup":
-      case "qa.reproduce":
-        await putBack(engine, companyId, engine.cardPath(engine.card(cardId)));
+      case "uiux.mockup": {
+        // The developer goes on in this folder, and would hand in whatever was left there.
+        const path = engine.cardPath(engine.card(cardId));
+        if (existsSync(path)) await engine.repo(companyId).discardChanges(path);
         store.tx(() => {
           done();
-          toDesign(engine, job);
-        });
-        return;
-
-      case "architect.design":
-        store.tx(() => {
-          done();
-          startNewTasks(engine, cardId);
-        });
-        return;
-
-      case "architect.sign_off": {
-        const changesCode = await engine.changesCode(engine.card(cardId), null);
-        store.tx(() => {
-          done();
-          if (startNewTasks(engine, cardId)) return;
-          const infosec = changesCode && engine.hired(companyId, "infosec");
-          if (infosec) engine.enqueue({ kind: "infosec.check", agentId: infosec.id, cardId });
-          else toReport(engine, job);
+          startWork(engine, cardId);
         });
         return;
       }
-
-      case "infosec.check":
-        await putBack(engine, companyId, engine.cardPath(engine.card(cardId)));
-        store.tx(() => {
-          done();
-          if (!startNewTasks(engine, cardId)) toReport(engine, job);
-        });
-        return;
-
-      case "architect.escalation":
-        store.tx(() => {
-          done();
-          const task = store.task(job.taskId!)!;
-          engine.enqueue({ kind: "dev.fix", agentId: task.assigneeId, cardId, taskId: task.id, data: { revised: true } });
-        });
-        return;
-
-      case "architect.settle":
-        store.tx(() => {
-          done();
-          if (result.type !== "settled" || result.changes === null) return toQa(engine, job);
-          const task = store.task(job.taskId!)!;
-          engine.enqueue({ kind: "dev.fix", agentId: task.assigneeId, cardId, taskId: task.id, data: { settled: result.changes } });
-        });
-        return;
 
       case "dev.work":
-      case "dev.fix": {
-        const needed = await needsReview(engine, store.task(job.taskId!)!);
+      case "dev.fix":
         store.tx(() => {
           done();
-          const reviewer = needed && engine.hired(companyId, "reviewer");
-          if (!reviewer) return toQa(engine, job);
-          store.updateTask(job.taskId!, { status: "review" });
-          syncColumn(engine, cardId);
-          engine.enqueue({ kind: "reviewer.review", agentId: reviewer.id, cardId, taskId: job.taskId });
+          store.updateTask(cardId, { status: "qa" });
+          store.updateCard(cardId, { column: "qa" });
+          askCheck(engine, cardId);
         });
-        return;
-      }
-
-      case "reviewer.review":
-        store.tx(() => {
-          done();
-          if (result.type === "review" && !result.approved) sendBack(engine, job);
-          else toQa(engine, job);
-        });
-        return;
-
-      case "qa.test":
-        if (result.type === "qa" && result.passed) await passTask(engine, job, done);
-        else {
-          // The developer goes on in the same folder, and would hand in whatever QA left there.
-          await putBack(engine, companyId, engine.taskPath(engine.card(cardId), store.task(job.taskId!)!));
-          store.tx(() => failTask(engine, job, done));
-        }
-        return;
-
-      case "pm.wrap_up":
-        await wrapUp(engine, job, done);
         return;
 
       case "answer":
@@ -139,171 +91,95 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
   });
 }
 
-/** Back to the last commit, without what was left there by somebody whose files aren't kept. */
-async function putBack(engine: Engine, companyId: string, path: string) {
-  if (existsSync(path)) await engine.repo(companyId).discardChanges(path);
+function startWork(engine: Engine, cardId: string) {
+  // Whoever it was for may have gone since.
+  const developer = engine.developerOf(engine.card(cardId));
+  engine.assign(cardId, developer, "todo");
+  engine.store.updateCard(cardId, { column: "in_progress" });
+  engine.enqueue({ kind: "dev.work", agentId: developer.id, cardId, taskId: cardId });
 }
 
-function toDesign(engine: Engine, { companyId, cardId }: Job) {
-  engine.enqueue({ kind: "architect.design", agentId: engine.byRole(companyId, "architect").id, cardId });
+/** Gives a card back to its developer. `data` says why. Call inside a transaction, like the next two. */
+export function sendBack(engine: Engine, cardId: string, data: Job["data"]) {
+  const developer = engine.developerOf(engine.card(cardId));
+  engine.assign(cardId, developer, "changes_requested");
+  engine.store.updateCard(cardId, { column: "in_progress" });
+  engine.enqueue({ kind: "dev.fix", agentId: developer.id, cardId, taskId: cardId, data });
 }
 
-/** Queues the developers for tasks that haven't been handed out yet. */
-function startNewTasks(engine: Engine, cardId: string): boolean {
+/** The owner wants something else, so everybody looks at the whole card again. */
+export function sendBackForOwner(engine: Engine, cardId: string, messageId: string) {
+  updateRound(engine, cardId, { since: roundOf(engine, cardId).number + 1, tries: 0, next: null, mergedOnto: null });
+  sendBack(engine, cardId, { messageId });
+}
+
+/** A finished card conflicts with the default branch. `head` is the card as it was checked, so only the merge is new. */
+export function sendBackForMerge(engine: Engine, cardId: string, head: string) {
+  updateRound(engine, cardId, { tries: 0, next: ["reviewer"], mergedOnto: head });
+  sendBack(engine, cardId, { mergeFrom: "default" });
+}
+
+// ---- Checking ----------------------------------------------------------------
+
+/**
+ * Has everybody whose turn it is look at the card, side by side. Without anybody, the owner is
+ * next. Runs inside the repository lock.
+ */
+export async function startRound(engine: Engine, cardId: string, alsoInTx: () => void) {
   const { store } = engine;
-  const queued = new Set(store.cardJobs(cardId).map((job) => job.kind === "dev.work" && job.taskId));
-  const fresh = store.tasks(cardId).filter((task) => task.status === "todo" && !queued.has(task.id));
-  for (const task of fresh) {
-    engine.enqueue({ kind: "dev.work", agentId: task.assigneeId, cardId, taskId: task.id });
-  }
-  // Whatever InfoSec said was about the work without these.
-  if (fresh.length) store.updateCard(cardId, { column: "in_progress", security: null });
-  return fresh.length > 0;
+  const card = engine.card(cardId);
+  const hasCode = await engine.changesCode(card);
+  const isStarted = store.tx(() => {
+    const { number, tries, next } = roundOf(engine, cardId);
+    const wanted = hasCode ? (next ?? (Object.keys(CHECKS) as Checker[])) : ["reviewer" as const];
+    const checkers = wanted.filter((role) => engine.hired(card.companyId, role));
+    if (!checkers.length) return false;
+    alsoInTx();
+    const round = number + 1;
+    updateRound(engine, cardId, { number: round, tries: tries + 1 });
+    for (const role of checkers) {
+      engine.enqueue({ kind: CHECKS[role], agentId: engine.byRole(card.companyId, role).id, cardId, taskId: cardId, data: { round } });
+    }
+    return true;
+  });
+  if (!isStarted) await toApproval(engine, cardId, alsoInTx);
 }
 
-/** Whether there is anything in a task for a Code Reviewer, if somebody has that job. */
-export async function needsReview(engine: Engine, task: Task): Promise<boolean> {
-  // Sent back once more than that, the Architect has settled it, and only a rewrite of the task starts again.
-  return (task.reviewRounds ?? 0) <= MAX_REVIEW_ROUNDS && (await engine.changesCode(engine.card(task.cardId), task));
-}
-
-function toQa(engine: Engine, { companyId, cardId, taskId }: Job) {
-  engine.store.updateTask(taskId!, { status: "qa" });
-  syncColumn(engine, cardId);
-  engine.enqueue({ kind: "qa.test", agentId: engine.byRole(companyId, "qa").id, cardId, taskId });
-}
-
-function toReport(engine: Engine, { companyId, cardId }: Job) {
-  engine.enqueue({ kind: "pm.wrap_up", agentId: engine.byRole(companyId, "pm").id, cardId });
-}
-
-/** The reviewer wants changes. When that has happened too often, the Architect decides. */
-function sendBack(engine: Engine, { companyId, cardId, taskId }: Job) {
+/** One checker is done. The last one of the round decides where the card goes. */
+async function finishCheck(engine: Engine, job: Job, done: () => void) {
   const { store } = engine;
-  const reviewRounds = (store.task(taskId!)!.reviewRounds ?? 0) + 1;
-  const { assigneeId } = store.updateTask(taskId!, { status: "changes_requested", reviewRounds });
-  if (reviewRounds > MAX_REVIEW_ROUNDS) {
-    engine.enqueue({ kind: "architect.settle", agentId: engine.byRole(companyId, "architect").id, cardId, taskId });
-  } else engine.enqueue({ kind: "dev.fix", agentId: assigneeId, cardId, taskId, data: { review: true } });
-}
+  const { cardId, data: { round } } = job;
+  await engine.removeCheckFolder(engine.card(cardId), store.agent(job.agentId)!);
+  const isOpen = store.cardJobs(cardId).some(({ id, kind, state, data }) => id !== job.id && isCheck(kind) && data.round === round && state !== "done" && state !== "cancelled");
+  if (isOpen) return store.tx(done);
 
-/** A card is in QA once no task is with a developer or the Code Reviewer. */
-function syncColumn(engine: Engine, cardId: string) {
-  const open = engine.store.tasks(cardId).some((task) => ["todo", "in_progress", "review", "changes_requested"].includes(task.status));
-  const column = open ? "in_progress" : "qa";
-  if (engine.card(cardId).column !== column) engine.store.updateCard(cardId, { column });
-}
-
-async function passTask(engine: Engine, job: Job, done: () => void) {
-  const { store } = engine;
-  const card = engine.card(job.cardId);
-  const task = store.task(job.taskId!)!;
-  const repo = engine.repo(job.companyId);
-  const developer = store.agent(task.assigneeId)!;
-  const result = await repo.merge(card.branch!, task.branch!, `Merge task ${task.number}: ${task.title}`);
-
+  const found = store.task(cardId)!.verdicts!.filter((verdict) => verdict.round === round && verdict.findings.length);
+  if (!found.length || roundOf(engine, cardId).tries >= MAX_REVIEW_ROUNDS) return toApproval(engine, cardId, done);
   store.tx(() => {
     done();
-    if (result.status === "conflict") {
-      store.updateTask(task.id, { status: "changes_requested" });
-      store.putMessage(
-        newMessage({
-          companyId: job.companyId,
-          cardId: card.id,
-          taskId: task.id,
-          from: "system",
-          to: developer.id,
-          kind: "handoff",
-          body: `Task ${task.number} passed QA but conflicts with work merged meanwhile, in ${result.files.join(", ")}.`,
-        }),
-      );
-      engine.enqueue({ kind: "dev.fix", agentId: developer.id, cardId: card.id, taskId: task.id, data: { mergeFrom: "card" } });
-      syncColumn(engine, card.id);
-      return;
-    }
-    store.updateTask(task.id, { status: "merged" });
-    const architect = engine.byRole(job.companyId, "architect");
-    store.putMessage(
-      newMessage({
-        companyId: job.companyId,
-        cardId: card.id,
-        taskId: task.id,
-        from: developer.id,
-        to: architect.id,
-        kind: "report",
-        body: `Task ${task.number} is finished and merged.\n\n${task.summary ?? ""}`.trim(),
-      }),
-    );
-    store.set(`cleanup:${card.id}`, true);
-    syncColumn(engine, card.id);
-    if (store.tasks(card.id).every((other) => other.status === "merged" || other.status === "cancelled")) {
-      askCheck(engine, card.id);
-    }
+    updateRound(engine, cardId, { next: found.map(({ role }) => role as Checker) });
+    sendBack(engine, cardId, { round });
   });
 }
 
-function failTask(engine: Engine, job: Job, done: () => void) {
+/** Puts the report together and brings the card to the owner, or merges it if they want that. */
+async function toApproval(engine: Engine, cardId: string, alsoInTx: () => void) {
   const { store } = engine;
-  const { settings } = engine.company(job.companyId);
-  const before = store.task(job.taskId!)!;
-  const failures = before.qaFailures + 1;
-  const escalate = failures >= settings.maxQaFailures;
-  const task = store.updateTask(before.id, {
-    status: "changes_requested",
-    qaFailures: failures,
-    escalations: before.escalations + (escalate ? 1 : 0),
-  });
-  done();
-  syncColumn(engine, job.cardId);
-  if (!escalate) {
-    engine.enqueue({ kind: "dev.fix", agentId: task.assigneeId, cardId: job.cardId, taskId: task.id });
-    return;
-  }
-  const architect = engine.byRole(job.companyId, "architect");
-  if (task.escalations < 2) {
-    engine.enqueue({ kind: "architect.escalation", agentId: architect.id, cardId: job.cardId, taskId: task.id });
-    return;
-  }
-  askOwnerAboutTask(engine, job, task, architect.id);
-}
-
-/** The Architect's rewrite didn't help either. Their next try waits for the owner's word. */
-function askOwnerAboutTask(engine: Engine, job: Job, task: Task, architectId: string) {
-  const { store } = engine;
-  const question = newMessage({
-    companyId: job.companyId,
-    cardId: job.cardId,
-    taskId: task.id,
-    from: architectId,
-    to: "user",
-    kind: "question",
-    body: `Task ${task.number} ("${task.title}") keeps failing QA, even after I rewrote it. How should we go on? You can give more direction, or tell me what may be left out. Cancelling the card stops the work.\n\nQA's latest report:\n\n${task.qaReport ?? ""}`,
-    bubble: "I could use the boss on this one.",
-  });
-  store.putMessage(question);
-  engine.enqueue({
-    kind: "architect.escalation",
-    agentId: architectId,
-    cardId: job.cardId,
-    taskId: task.id,
-    state: "waiting",
-    waitingOn: question.id,
-    data: { stuck: true },
-  });
-  engine.refreshNeedsYou(job.cardId);
-}
-
-async function wrapUp(engine: Engine, job: Job, done: () => void) {
-  const { store } = engine;
-  const { settings } = engine.company(job.companyId);
-  let note: string | null = null;
-  if (settings.autoMerge && !settings.deployCommand) {
-    if ((store.get<number>(`conflicts:${job.cardId}`) ?? 0) >= MAX_AUTO_CONFLICTS) {
+  const { settings } = engine.company(engine.card(cardId).companyId);
+  const report = reportOf(engine, cardId);
+  const open = openFindings(engine, cardId).length;
+  const finish = () => {
+    alsoInTx();
+    store.updateTask(cardId, { status: "merged" });
+    store.updateCard(cardId, { report });
+  };
+  let note = open ? `${open === 1 ? "One thing that was found is" : `${open} things that were found are`} still open. The report says what. Approve the card as it is, or ask for changes.` : null;
+  if (!note && settings.autoMerge && !settings.deployCommand) {
+    if ((store.get<number>(`conflicts:${cardId}`) ?? 0) >= MAX_AUTO_CONFLICTS) {
       note = "The default branch keeps changing in ways that conflict with this card, so it wasn't merged by itself. Approve it to try once more.";
     } else {
       try {
-        await engine.mergeCard(job.cardId, done);
-        return;
+        return await engine.mergeCard(cardId, finish);
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
         note = `The work is finished, but couldn't be merged by itself. ${messageOf(error)}`;
@@ -311,9 +187,9 @@ async function wrapUp(engine: Engine, job: Job, done: () => void) {
     }
   }
   store.tx(() => {
-    done();
-    store.set(`note:${job.cardId}`, note);
-    store.updateCard(job.cardId, { column: "approval" });
-    engine.refreshNeedsYou(job.cardId);
+    finish();
+    store.set(`note:${cardId}`, note);
+    store.updateCard(cardId, { column: "approval" });
+    engine.refreshNeedsYou(cardId);
   });
 }

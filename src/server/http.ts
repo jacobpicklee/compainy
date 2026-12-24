@@ -23,7 +23,6 @@ const companySettings = z
   .object({
     autoMerge: z.boolean(),
     dailyBudgetUsd: z.number().min(0).max(100_000),
-    maxQaFailures: z.number().int().min(1).max(20),
     allowedDomains: z
       .array(z.string().trim().toLowerCase().regex(/^(\*\.)?([a-z0-9-]+\.)*[a-z0-9-]+$/, { error: ({ input }) => `"${input}" isn't a host. Write it like example.com or *.example.com, without https:// or a path.` }))
       .max(200),

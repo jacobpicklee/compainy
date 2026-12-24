@@ -21,7 +21,6 @@ test("each role only has its own tools", () => {
     (["Read", "Edit", "Write", "Bash"] as const).filter((tool) =>
       ask(access, tool, tool === "Bash" ? { command: "ls" } : { file_path: "README.md" }).allow);
   expect(may("read")).toEqual(["Read"]);
-  expect(may("docs")).toEqual(["Read", "Edit", "Write"]);
   expect(may("code")).toEqual(["Read", "Edit", "Write", "Bash"]);
   expect(may("test")).toEqual(["Read", "Bash"]);
 });
@@ -30,13 +29,6 @@ test("unknown tools are refused, and only this turn's office tools are allowed",
   expect(ask("code", "mcp__office__submit_work").allow).toBe(true);
   for (const tool of ["mcp__office__submit_qa", "mcp__other__submit_work", "submit_work", "Task", "WebFetch", "Monitor", "NotebookEdit"]) {
     expect(ask("code", tool).allow).toBe(false);
-  }
-});
-
-test("docs only changes Markdown, judged by the real file", () => {
-  expect(ask("docs", "Write", { file_path: "docs/PLAN.md" }).allow).toBe(true);
-  for (const file_path of ["app.ts", "notes.md", "x.md.ts", "README"]) {
-    expect(ask("docs", "Edit", { file_path }).allow).toBe(false);
   }
 });
 
