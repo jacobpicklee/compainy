@@ -2,6 +2,7 @@
 // say to the owner, and a thread for each card that needs them, in the channel of whoever asks.
 // Discord only passes things on. What happened comes from the event log, so what was missed while
 // the line was down is told later, and what the owner wrote meanwhile is asked for.
+import { BASEMENT } from "../../shared/basement.ts";
 import type { Agent, Card, Company, CompanyEvent, Message, Picture } from "../../shared/types.ts";
 import { isWorker } from "../../shared/types.ts";
 import { isChristmas } from "../../shared/theme.ts";
@@ -10,7 +11,11 @@ import { ROLE_NAMES } from "../engine/prompts.ts";
 import { messageOf } from "../errors.ts";
 import { pictureFile } from "../pictures.ts";
 import { compareIds, refusal, type Discord, type Hook, type Interaction, type Post, type Said } from "./api.ts";
+import { type Addresses, Cellar, type Downstairs, isTold } from "./basement.ts";
+import { readPress } from "./cards.ts";
 import { faceOf } from "./face.ts";
+import { dress, type Dressed } from "./hook.ts";
+import { aboutUnread, read } from "./read.ts";
 import { MAX_MESSAGE, pieces } from "./text.ts";
 
 /** What a company's channels are in. */
@@ -27,8 +32,8 @@ interface Room {
   topic: string;
   /** What was open when it was made hasn't been shown yet. */
   isNew?: boolean;
-  /** What gives them their name and face, by agent. In a PM's there may be others, from when the team posted there too. `look` tells when it has changed. */
-  hooks: Record<string, Hook & { look: string }>;
+  /** What gives them their name and face, by agent. In a PM's there may be others, from when the team posted there too. */
+  hooks: Record<string, Dressed>;
 }
 
 /** The PM's. */
@@ -86,9 +91,10 @@ const ABOUT_IDEAS = ["make-card", "pass", "send-pass"];
 const NO_IDEAS = "There are no ideas here any more. Tell the Project Manager what you'd like built, and they'll add a card.";
 
 const RETRY_MS = 30_000;
+/** How often it's looked whether what the basement held back can be told. */
+const SUM_UP_MS = 60_000;
 /** Discord shows that somebody is typing for ten seconds. */
 const TYPING_MS = 8000;
-const MAX_ATTACHMENT = 200_000;
 /** The most that Discord takes in one message. */
 const MAX_PICTURES = 10;
 
@@ -98,10 +104,17 @@ const nameOfCard = (card: Card) => `card ${card.number}, **${plain(card.title)}*
 export interface BotOptions {
   engine: Engine;
   discord: Discord;
+  /** Missing when it couldn't open. */
+  basement?: Downstairs | undefined;
+  addresses?: () => Promise<Addresses>;
   retryMs?: number;
+  /** For the tests, about the basement. */
+  now?: () => number;
 }
 
 export class Bot {
+  /** The basement's part. */
+  private cellar: Cellar | null;
   private engine: Engine;
   private discord: Discord;
   private retryMs: number;
@@ -109,28 +122,46 @@ export class Bot {
   private stopped = false;
   /** One thing at a time, in the order it came. */
   private queue: Promise<void> = Promise.resolve();
-  private woken = false;
+  private woken = { companies: false, cellar: false };
   private retry: ReturnType<typeof setTimeout> | undefined;
   private typing: ReturnType<typeof setInterval>;
+  private summing: ReturnType<typeof setInterval>;
   private unsubscribe: () => void;
 
-  constructor({ engine, discord, retryMs = RETRY_MS }: BotOptions) {
+  constructor({ engine, discord, basement, addresses, now = Date.now, retryMs = RETRY_MS }: BotOptions) {
     this.engine = engine;
     this.discord = discord;
     this.retryMs = retryMs;
     this.unsubscribe = engine.store.onCommit((events) => {
-      if (events.some(({ body }) => body.type !== "agent.activity" && body.type !== "turn.updated")) this.wake();
+      if (events.some(({ companyId, body }) => companyId !== BASEMENT && body.type !== "agent.activity" && body.type !== "turn.updated")) this.wake("companies");
+      if (events.some(({ companyId, body }) => companyId === BASEMENT && isTold(body.type))) this.wake("cellar");
     });
+    this.cellar = basement
+      ? new Cellar({
+          basement, store: engine.store, discord, now,
+          owner: () => this.owner,
+          addresses: addresses ?? (async () => ({ shared: null, local: "" })),
+          isChristmas: () => this.isChristmas(),
+          warn: (what, error) => this.warn(what, error),
+        })
+      : null;
+    this.summing = setInterval(() => this.cellar?.hasHeldBack && this.wake("cellar"), SUM_UP_MS);
     this.typing = setInterval(() => this.showTyping(), TYPING_MS);
   }
 
   /** The line is open, for the first time or again. */
   ready() {
+    this.cellar?.hold();
     this.do(async () => {
       this.owner = await this.discord.owner();
       await this.forgetWhatIsGone();
       await this.sync();
       await this.catchUp();
+    });
+    // By itself, so that neither the companies nor the basement can keep the other from being told.
+    this.do(async () => {
+      this.owner ||= await this.discord.owner();
+      await this.cellar?.ready();
     });
   }
 
@@ -138,6 +169,7 @@ export class Bot {
     this.stopped = true;
     this.unsubscribe();
     clearInterval(this.typing);
+    clearInterval(this.summing);
     clearTimeout(this.retry);
     await Promise.race([this.queue, Bun.sleep(3000)]);
   }
@@ -151,11 +183,12 @@ export class Bot {
 
   /** Something was written on the server. */
   said(said: Said) {
-    this.do(() => this.hear(said));
+    this.do(() => (this.cellar?.isMine(said.channel) ? this.cellar.hear(said) : this.hear(said)));
   }
 
   /** A button was pressed. */
   async pressed(interaction: Interaction, by: string, message: string, button: string) {
+    if (readPress(button)) return this.downstairs(interaction, (cellar) => cellar.pressed(interaction, by, message, button));
     await this.act(interaction, by, button, async (what, id) => {
       const card = this.engine.card(id);
       if (what === "changes") throw new Error(DEALT_WITH);
@@ -167,6 +200,20 @@ export class Bot {
       else if (what === "looks-good" && question) this.engine.sendMessage(card.id, { to: question.from, body: "Looks good.", replyTo: question.id });
       else this.engine.retry(card.id);
     });
+  }
+
+  /** A slash command was given, somewhere on the server. They are all the basement's. */
+  async command(interaction: Interaction, by: string, channel: string, name: string, choice?: string) {
+    await this.downstairs(interaction, (cellar) => cellar.command(interaction, by, channel, name, choice));
+  }
+
+  private async downstairs(interaction: Interaction, work: (cellar: Cellar) => Promise<void>) {
+    try {
+      if (this.cellar) await work(this.cellar);
+      else await this.discord.reply(interaction, "The basement is closed. The server's log says why.");
+    } catch (error) {
+      this.warn("couldn't answer in the basement", error);
+    }
   }
 
   /** A window that asks for a text was sent. */
@@ -212,8 +259,8 @@ export class Bot {
       : store.companies().flatMap(({ id }) => store.agents(id)).find((agent) => this.roomOf(agent)?.channel === said.channel);
     if (!to) return;
 
-    const { text, unread } = await this.read(said);
-    let problem = unread.length ? `I can only pass on text, so ${unread.join(", ")} didn't get through.` : null;
+    const { text, unread } = await read(said);
+    let problem = aboutUnread(unread);
     let answered = false;
     let asked = false;
     store.tx(() => {
@@ -247,18 +294,6 @@ export class Bot {
     }
   }
 
-  /** The text of a message. Discord makes a file of what is too long for one. */
-  private async read({ text, attachments }: Said): Promise<{ text: string; unread: string[] }> {
-    const parts = [text.trim()];
-    const unread: string[] = [];
-    for (const { name, url, size, isText } of attachments) {
-      const content = isText && size <= MAX_ATTACHMENT ? await fetch(url, { signal: AbortSignal.timeout(15_000) }).then((file) => (file.ok ? file.text() : null)).catch(() => null) : null;
-      if (content === null) unread.push(`"${name}"`);
-      else parts.push(content.trim());
-    }
-    return { text: parts.filter(Boolean).join("\n\n").slice(0, 100_000), unread };
-  }
-
   /** Reads what was written while nobody listened. */
   private async catchUp() {
     const { store } = this;
@@ -283,18 +318,19 @@ export class Bot {
       const message = store.message(id);
       if (message && isWorker(store.agent(message.to)!) && this.engine.silence(message.companyId) === null) channels.add(store.get<string>(`${WAITING}${id}`)!);
     }
+    if (this.cellar?.typingIn) channels.add(this.cellar.typingIn);
     // Nice to have, so nothing depends on it.
     for (const channel of channels) this.discord.typing(channel).catch(() => {});
   }
 
   // ---- What the owner hears
 
-  private wake() {
-    if (this.woken || this.stopped || !this.owner) return;
-    this.woken = true;
-    this.do(() => {
-      this.woken = false;
-      return this.sync();
+  private wake(what: keyof Bot["woken"]) {
+    if (this.woken[what] || this.stopped || !this.owner) return;
+    this.woken[what] = true;
+    this.do(async () => {
+      this.woken[what] = false;
+      await (what === "cellar" ? this.cellar?.sync() : this.sync());
     });
   }
 
@@ -570,6 +606,10 @@ export class Bot {
     }
   }
 
+  private isChristmas() {
+    return isChristmas(this.engine.settings().christmas ?? "auto", new Date());
+  }
+
   private async load(pictures: Picture[] = []): Promise<NonNullable<Post["pictures"]>> {
     const loaded = await Promise.all(
       pictures.map(async ({ id, caption }) => {
@@ -581,15 +621,11 @@ export class Bot {
   }
 
   private async hookOf(company: Company, agent: Agent): Promise<Hook> {
-    const face = faceOf(agent, company, isChristmas(this.engine.settings().christmas ?? "auto", new Date()));
-    const look = `${agent.name} ${Bun.hash(face)}`;
+    const face = faceOf(agent, company, this.isChristmas());
     const { channel, hooks } = this.roomOf(agent)!;
     const known = hooks[agent.id];
-    if (known?.look === look) return known;
-    const hook = known ?? (await this.discord.createHook(channel, agent.name, face));
-    // Looking a little out of date is better than saying nothing.
-    if (known) await this.discord.updateHook(known, agent.name, face).catch((error) => this.warn("couldn't change a face", error));
-    const next = { id: hook.id, token: hook.token, look };
+    const next = await dress(this.discord, channel, known, agent.name, face, (what, error) => this.warn(what, error));
+    if (next === known) return known;
     this.store.set(roomKey(agent), { ...this.roomOf(agent)!, hooks: { ...hooks, [agent.id]: next } });
     return next;
   }

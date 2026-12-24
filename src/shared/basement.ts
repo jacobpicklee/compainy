@@ -9,6 +9,8 @@
 export const BASEMENT = "basement";
 /** Who a turn of the basement's tech belongs to. He is on no team, so there is no such agent. */
 export const TECH = "tech";
+/** What he is called. */
+export const TECH_NAME = "Ozzie";
 
 export type Pressure = "normal" | "warn" | "critical";
 export type Thermal = "nominal" | "fair" | "serious" | "critical";
@@ -361,6 +363,8 @@ export interface Notice {
   at: number;
   level: "info" | "warn" | "crit";
   text: string;
+  /** A wrong admin password was typed for this work order: the `n`th of 3 in a row. Discord shows it on the order's card. */
+  wrongPassword?: { orderId: string; n: number };
 }
 
 export interface Tech {
@@ -453,7 +457,7 @@ export type BasementEventBody =
   | { type: "basement.refusal"; refusal: Refusal }
   | { type: "basement.settings"; settings: BasementSettings }
   /** Something measured less often changed (inventory, storage, startup items, the protected set): fetch the snapshot again. */
-  | { type: "basement.changed"; parts: ("drawers" | "reclaimable" | "volumes" | "cage" | "startup" | "locks" | "ports" | "guarded" | "suggested")[] };
+  | { type: "basement.changed"; parts: ("drawers" | "reclaimable" | "volumes" | "cage" | "startup" | "locks" | "ports" | "guarded" | "suggested" | "discord")[] };
 
 /**
  * Pushed to sockets that subscribed to `BASEMENT`, not stored: every 2 seconds while somebody

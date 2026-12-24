@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { BASEMENT, type BasementEventBody, type BasementSnapshot, type Said } from "../../../shared/basement.ts";
 import { planOf } from "../../engine/apart.ts";
 import { call, ok, until, World } from "../../engine/testing.ts";
+import { Bot } from "../../discord/bot.ts";
+import { Pretend } from "../../discord/testing.ts";
 import { startServer } from "../../http.ts";
 import type { RunRequest, RunResult } from "../../runner/types.ts";
 import { Basement } from "../index.ts";
@@ -412,6 +414,31 @@ test("every tool that looks answers with JSON, and long lists go on", async () =
   tech.say("Show me everything", "basement");
   await answered();
   expect(answers()[0]!.text).toBe("All there.");
+});
+
+test("on Discord, he answers there, and stops typing when no answer comes", async () => {
+  const discord = new Pretend();
+  const bot = new Bot({ engine: world.engine, discord, basement, addresses: async () => ({ shared: null, local: "http://127.0.0.1:4600" }), retryMs: 20 });
+  try {
+    bot.ready();
+    await bot.idle();
+    const channel = discord.places.find(({ name }) => name === "tech-support")!.id;
+    const write = async (text: string) => (bot.said(discord.write(channel, text)), bot.idle());
+    await write("How is it going?");
+    await answered();
+    await bot.idle();
+    expect(discord.posts.filter((post) => post.channel === channel).at(-1)).toMatchObject({ as: "Ozzie", content: expect.stringContaining("Nothing beeps") });
+    // With a work order on the desk he goes there, but he is done all the same.
+    await acting.propose([{ action: "app_quit", params: { bundleId: SPOTIFY } }], { why: "Idle", turn: "t", ownerStarted: true });
+    play((request) => hang(request));
+    await write("And now?");
+    await until("he works", () => turns().length === 2);
+    const from = events.length;
+    tech.stop();
+    expect(events.slice(from).flatMap((event) => (event.type === "basement.tech" ? [event.tech.state] : []))).toEqual(["idle", "waiting"]);
+  } finally {
+    await bot.stop();
+  }
 });
 
 test("over the website", async () => {

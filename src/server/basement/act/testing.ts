@@ -10,16 +10,20 @@ import { Acting } from "./index.ts";
 export class Desk {
   mac: PretendMac;
   folder = tempFolder();
-  store = new Store(this.folder);
+  store: Store;
   acting!: Acting;
   events: BasementEventBody[] = [];
   /** What is protected: bundle ids, labels, paths and process numbers. */
   protect = new Set<string>();
   building = false;
   ready = true;
+  private shared: boolean;
   looks = 0;
 
-  constructor({ dryRun = false } = {}) {
+  /** With a store of somebody else, who closes it. */
+  constructor({ dryRun = false, store }: { dryRun?: boolean; store?: Store } = {}) {
+    this.shared = Boolean(store);
+    this.store = store ?? new Store(this.folder);
     this.mac = pretendMac({ dryRun });
     this.open();
   }
@@ -56,7 +60,7 @@ export class Desk {
 
   async close() {
     await this.acting.stop();
-    this.store.close();
+    if (!this.shared) this.store.close();
     this.mac.stop();
     rmSync(this.folder, { recursive: true, force: true });
   }

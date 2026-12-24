@@ -259,6 +259,7 @@ test("a wrong password three times locks it, also after a restart", async () => 
   expect(desk.password(order.id, 9, "wrong")).rejects.toThrow("has changed");
   for (const n of [1, 2]) expect(desk.password(order.id, 1, "wrong")).rejects.toThrow(`(${n} of 3)`), await Bun.sleep(5);
   await expect(desk.password(order.id, 1, "wrong")).rejects.toThrow("Three wrong passwords");
+  expect(desk.of("basement.notice").map(({ notice }) => [notice.level, notice.wrongPassword])).toEqual([1, 2, 3].map((n) => [n === 3 ? "crit" : "warn", { orderId: order.id, n }]));
   expect(desk.of("basement.notice").at(-1)!.notice.level).toBe("crit");
   await expect(desk.password(order.id, 1)).rejects.toThrow("locked");
   expect(desk.acting.order(order.id)).toMatchObject({ state: "pending", rev: 1 });

@@ -82,6 +82,14 @@ test("the snapshot has the Mac's numbers, its processes and what was found", asy
   expect(snapshot.drawers.find(({ id }) => id === "brew")).toMatchObject({ unavailable: "Not looked at yet." });
 });
 
+test("the snapshot says how Discord stands, and the website hears when that changes", async () => {
+  expect(basement.snapshot().discord).toBeNull();
+  const after = world.store.lastSeq();
+  basement.onDiscord({ channel: "tech-support", connected: true });
+  expect((await ask<BasementSnapshot>("")).discord).toEqual({ channel: "tech-support", connected: true });
+  await until("the event", () => world.store.events(BASEMENT, after, 100).some(({ body }) => body.type === "basement.changed" && body.parts.includes("discord")));
+});
+
 test("history, one process, and what isn't there", async () => {
   await until("a rate", () => basement.read("cpu", "5m").points.length > 0);
   expect(await ask<MetricsHistory>("/history?series=cpu&range=5m")).toMatchObject({ series: "cpu", unit: "share", points: [{ value: 0.25 }] });

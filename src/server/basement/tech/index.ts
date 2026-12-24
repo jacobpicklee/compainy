@@ -7,7 +7,7 @@
 // or his budget for the day is spent.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { BASEMENT, type BasementEventBody, type Said, type Tech as Shown, TECH, type TechState, type WorkOrder } from "../../../shared/basement.ts";
+import { BASEMENT, type BasementEventBody, type Said, type Tech as Shown, TECH, TECH_NAME, type TechState, type WorkOrder } from "../../../shared/basement.ts";
 import { Refusal } from "../../errors.ts";
 import type { Plan } from "../../engine/apart.ts";
 import type { RunResult } from "../../runner/types.ts";
@@ -20,7 +20,7 @@ import { MAX_MESSAGE, MAX_REPLY, RECAP, TECH_LIMITS, TURN_MS } from "./limits.ts
 import { lookingTools } from "./look.ts";
 import { notingTools } from "./notes.ts";
 import { isOver } from "./order.ts";
-import { NAME, TECH_SYSTEM_PROMPT, turnPrompt } from "./prompt.ts";
+import { TECH_SYSTEM_PROMPT, turnPrompt } from "./prompt.ts";
 import { Talk } from "./talk.ts";
 
 const IDLE = "Watching the racks";
@@ -97,11 +97,13 @@ export class Tech {
   /** Puts down what the owner says. The answer comes later, as another `basement.said`. */
   say(text: string, via: "basement" | "discord"): Said {
     const words = text.trim();
-    if (!this.options.plan) throw new Refusal(`${NAME} isn't here right now.`, 503);
+    if (!this.options.plan) throw new Refusal(`${TECH_NAME} isn't here right now.`, 503);
     if (!words) throw new Refusal("There is nothing in that message.", 400);
     if (words.length > MAX_MESSAGE) throw new Refusal(`That's too long for one message. Keep it under ${MAX_MESSAGE.toLocaleString("en-US")} characters.`, 400);
     const said: Said = { id: newId("s"), at: Date.now(), from: "you", text: words, via };
     this.options.store.tx(() => {
+      // If he can't begin, it's told again that he is idle: Discord shows him typing until then.
+      this.told = "";
       this.put(said);
       this.talk.change({ messages: [...this.talk.kept.messages, said] });
     });
@@ -114,7 +116,7 @@ export class Tech {
       this.end();
       this.talk.clear();
       this.acting.records.emit({ type: "basement.newConversation" });
-      this.acting.records.happened({ who: "you", via, kind: "done", text: `Started a new conversation with ${NAME}`, result: null });
+      this.acting.records.happened({ who: "you", via, kind: "done", text: `Started a new conversation with ${TECH_NAME}`, result: null });
     });
     this.poke();
   }
@@ -122,14 +124,14 @@ export class Tech {
   /** Ends his turn now. What runs already finishes; nothing else of his begins. */
   stop() {
     this.options.store.tx(() => {
-      if (this.end()) this.acting.records.happened({ who: "you", via: null, kind: "done", text: `Hung up on ${NAME}`, result: "He stopped." });
+      if (this.end()) this.acting.records.happened({ who: "you", via: null, kind: "done", text: `Hung up on ${TECH_NAME}`, result: "He stopped." });
     });
     this.poke();
   }
 
   shown(): Shown {
     const used = this.options.plan?.used() ?? null;
-    return { name: NAME, ...this.now, model: this.acting.records.settings().model, usage: used === null ? null : Math.round(used * 100) / 100 };
+    return { name: TECH_NAME, ...this.now, model: this.acting.records.settings().model, usage: used === null ? null : Math.round(used * 100) / 100 };
   }
   said = () => this.talk.said();
 
@@ -218,10 +220,9 @@ export class Tech {
       if (messages.length && held !== hold.kind) this.explain(hold, messages);
       return;
     }
+    if (wanted && notBefore <= Date.now()) return this.begin();
     this.rest();
-    if (!wanted) return;
-    if (notBefore > Date.now()) return this.wakeAt(notBefore);
-    this.begin();
+    if (wanted) this.wakeAt(notBefore);
   }
 
   /** The owner is told once why no answer comes yet. The room says itself that it's paused. */
@@ -376,6 +377,8 @@ export class Tech {
   private rest(doing = IDLE) {
     if (this.calming) clearTimeout(this.calming);
     this.calming = null;
+    // First that he's done, for whoever waited for an answer, and then where he goes.
+    if (this.now.state !== "waiting") this.set("idle", doing);
     if (doing === IDLE && this.acting.waiting().length) this.set("waiting", "Waiting for you at the help desk");
     else this.set("idle", doing);
   }

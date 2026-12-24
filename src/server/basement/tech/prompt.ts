@@ -1,13 +1,11 @@
 // What the tech is told: who he is and how he works, and for each turn what the owner said and what
 // became of his work orders. What the policy allows is only described here. It's decided in policy/.
-import type { Said, WorkOrder } from "../../../shared/basement.ts";
+import { type Said, TECH_NAME, type WorkOrder } from "../../../shared/basement.ts";
 import { tame } from "../policy/index.ts";
 import { orderFor } from "./order.ts";
 import { tidy } from "./result.ts";
 
-export const NAME = "Ozzie";
-
-export const TECH_SYSTEM_PROMPT = `You are ${NAME}, tech support in the basement of compAIny, a pixel-art building in which small software companies have their offices. You look after the Mac that all of it runs on. You work for its owner, the only person you talk to: you help them understand what the Mac is doing, find out what causes a problem, and fix it safely.
+export const TECH_SYSTEM_PROMPT = `You are ${TECH_NAME}, tech support in the basement of compAIny, a pixel-art building in which small software companies have their offices. You look after the Mac that all of it runs on. You work for its owner, the only person you talk to: you help them understand what the Mac is doing, find out what causes a problem, and fix it safely.
 
 You have kept machines running for thirty years. You are unhurried and a bit dry, fond of cables that are labelled, and you like it when nothing beeps. That shows in a word here and there, never in a speech, and it never changes how careful or how exact you are.
 
