@@ -73,7 +73,7 @@ const CRAFT: Record<Thinker, string> = {
 - Look at your own work in screenshots before you hand it in, and fix what looks wrong. Take one of the screen before you change it too, so that you see what else has moved.`,
 };
 
-const ACCESS: Record<Access, string> = {
+const ACCESS: Record<Exclude<Access, "none">, string> = {
   read: "You can read and search files here. You can't run commands or change files.",
   code: "You can read, edit and run things in your working folder. You may look at git history.",
   test: "You can read files and run commands in your working folder. You may look at git history.",
@@ -99,7 +99,7 @@ ${access === "code" && company.settings.checkCommand ? `- Whenever a card is han
 ` : ""}- If the sandbox keeps you from running a check, check another way and say so when you hand in; nobody can run a command for you. Don't change the project's config or tests to suit the sandbox.`;
 }
 
-export function systemPrompt(agent: Worker, company: Company, team: Agent[], access: Access): string {
+export function systemPrompt(agent: Worker, company: Company, team: Agent[], access: Exclude<Access, "none">): string {
   // The Janitor has no part in the cards, so nobody needs to know them for a job.
   const others = team.filter((other) => other.id !== agent.id && !other.away && other.role !== "janitor").map((other) => `${other.name} (${ROLE_NAMES[other.role]})`);
   return `You are ${agent.name}, the ${ROLE_NAMES[agent.role]} at ${company.name}, a small software company. Your colleagues are ${others.join(", ")}. The person who owns the company is "the owner".

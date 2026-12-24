@@ -139,8 +139,14 @@ export class Acting {
    * refused with why. `turn` is the id of the tech's turn, `ownerStarted` whether the owner began it
    * by saying something. How a waiting order went comes as a `basement.order` event: see `listen`.
    */
-  propose = (requests: ActRequest["items"], { why, turn, ownerStarted }: { why: string; turn: string; ownerStarted: boolean }) =>
-    this.orders.propose(requests, { asker: { who: "tech", ownerStarted }, why, turn });
+  propose = (requests: ActRequest["items"], { why, turn, ownerStarted, signal }: { why: string; turn: string; ownerStarted: boolean; signal?: AbortSignal }) =>
+    this.orders.propose(requests, { asker: { who: "tech", ownerStarted }, why, turn, ...(signal && { signal }) });
+  /** The tech's own that wait for the owner. */
+  waiting = () => this.orders.waiting();
+  /** The latest work orders, oldest first. */
+  recent = () => this.orders.shown();
+  withdraw: Orders["withdraw"] = (...args) => this.orders.withdraw(...args);
+  dropAutomatic: Orders["dropAutomatic"] = (...args) => this.orders.dropAutomatic(...args);
 
   /** The owner's own click in the room. Throws a Refusal with the reason. */
   async act({ items, override = false }: ActRequest, { loopback }: { loopback: boolean }): Promise<WorkOrder> {

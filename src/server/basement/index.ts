@@ -1,8 +1,9 @@
 // The basement: looks after the Mac that compAIny runs on. This is its service, which starts and
 // stops with the server. Here it measures, looks at what's on the Mac, and works out what may
-// not be touched. Acting on it is `acting` (act/index.ts). The tech and Discord come on top, see
-// later.ts, and these are their ways in:
+// not be touched. Acting on it is `acting` (act/index.ts), and thinking about it the tech's job
+// (tech/index.ts). Discord comes on top, see later.ts. These are the ways in:
 //
+//   tech.say(text, "discord"), tech.newConversation("discord"), tech.stop()
 //   acting.propose(requests, { why, turn, ownerStarted })   the tech wants something done
 //   acting.answer(orderId, { answer, items, always, rev }, { via: "discord" })
 //   acting.listen((event) => …)       work orders, notices and everything else, once it's stored
@@ -15,10 +16,12 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { cpus, homedir } from "node:os";
 import { join } from "node:path";
 import { BASEMENT, type BasementLive, type BasementSnapshot, type Guarded, type GuardRequest, type MetricsHistory, type Process, type ProcessDetail, type Range, type SeriesId } from "../../shared/basement.ts";
+import type { Plan } from "../engine/apart.ts";
 import { Refusal } from "../errors.ts";
 import type { Store } from "../store.ts";
 import { Acting } from "./act/index.ts";
 import { later } from "./later.ts";
+import { Tech } from "./tech/index.ts";
 import { Beat } from "./observe/beat.ts";
 import { isBuild } from "./observe/builds.ts";
 import { type Now, now } from "./observe/clock.ts";
@@ -75,6 +78,9 @@ export interface BasementOptions {
   delay?: number;
   /** What can act. It has to ask the basement what is protected, so it's made with that. */
   hands: (ask: Asks) => Hands;
+  /** Runs the tech's turns. Without it nobody answers. */
+  plan?: Plan;
+  tech?: { turnMs?: number; probe?: () => Promise<string> };
 }
 /** What the hands ask while they work. */
 export interface Asks {
@@ -94,6 +100,8 @@ export class Basement {
   readonly inventory: Inventory;
   /** Doing something about it all: work orders, the logbook, rules, the notebook. */
   readonly acting: Acting;
+  /** Who the owner talks to about it all. */
+  readonly tech: Tech;
   private meter: Meter;
   private sweep: Sweep;
   private history: History;
@@ -144,6 +152,7 @@ export class Basement {
       startupChanged: () => void this.inventory.rescan(["startup"]).then(() => this.changed("startup"), (error) => console.error("The basement couldn't look at the startup items:", error)),
       changed: (part) => this.changed(part),
     });
+    this.tech = new Tech({ store, basement: this, data: home, home: realpathSync(userHome), plan: options.plan, ...options.tech });
     this.beats = [
       new Beat(() => this.pace("metrics"), () => this.measure()),
       new Beat(() => this.pace("processes"), () => this.lookAtProcesses()),
@@ -160,10 +169,12 @@ export class Basement {
     this.inventory.start();
     const { delay } = this.options;
     this.acting.start(delay === undefined ? {} : { delay });
+    this.tech.start();
   }
 
   async stop() {
     this.stopped = true;
+    this.tech.close();
     for (const beat of this.beats) beat.stop();
     if (this.telling) clearTimeout(this.telling);
     await Promise.all([this.inventory.stop(), this.refreshing, this.acting.stop()]);
@@ -178,6 +189,8 @@ export class Basement {
     return {
       ...later(),
       ...this.acting.shown(),
+      tech: this.tech.shown(),
+      chat: this.tech.said(),
       ...headline(metrics),
       metrics,
       series: SERIES.map((series) => this.history.read(series, "1h", at)),

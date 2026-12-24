@@ -7,6 +7,7 @@ import { Basement } from "./basement/index.ts";
 import { servedPorts } from "./basement/observe/served.ts";
 import { openHands } from "./basement/ops/index.ts";
 import { startDiscord } from "./discord/index.ts";
+import { planOf } from "./engine/apart.ts";
 import { Engine } from "./engine/index.ts";
 import { messageOf } from "./errors.ts";
 import { checkGitVersion } from "./git.ts";
@@ -34,9 +35,9 @@ async function loadWebsite(): Promise<HTMLBundle | undefined> {
 }
 
 /** The agents can work without it, so whatever is wrong with it doesn't stop the server. */
-function openBasement(store: Store, home: string): Basement | undefined {
+function openBasement(store: Store, home: string, engine: Engine): Basement | undefined {
   try {
-    return new Basement({ store, home, served: servedPorts, hands: (asks) => openHands({ data: home, dryRun: Boolean(process.env.COMPAINY_FAKE), ...asks }) });
+    return new Basement({ store, home, plan: planOf(engine), served: servedPorts, hands: (asks) => openHands({ data: home, dryRun: Boolean(process.env.COMPAINY_FAKE), ...asks }) });
   } catch (error) {
     console.error("The basement couldn't open:", error);
   }
@@ -53,7 +54,7 @@ async function main(): Promise<() => Promise<void>> {
   const home = realpathSync(folder);
   const store = new Store(home);
   const engine = new Engine({ store, runner, home, fake: Boolean(process.env.COMPAINY_FAKE) });
-  const basement = openBasement(store, home);
+  const basement = openBasement(store, home, engine);
   let server: ReturnType<typeof startServer>;
   let key: string;
   const addresses = new ServeAddresses(() => server.port!);

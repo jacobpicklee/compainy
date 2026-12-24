@@ -120,6 +120,9 @@ export function clean(text: string, max = MAX_NAME): string {
   return letters.length > max ? `${letters.slice(0, max - 1).join("")}…` : seen;
 }
 
+/** The same for a longer text, which keeps its lines and its length. */
+export const tame = (text: string): string => text.replace(UNSEEN_ALL, (letter) => (letter === "\n" || letter === "\t" ? letter : "")).replace(RESERVED, "&lt;$1$2");
+
 /** The sentence for a reason. The values may come from outside. */
 export function say(code: Reason, values: Record<string, string | number> = {}): string {
   return REASONS[code].replace(/\{(\w+)\}/g, (_, key: string) => {
