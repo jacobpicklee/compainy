@@ -289,6 +289,10 @@ test("after three rounds the owner gets the card with what is still open, and it
   world.engine.requestChanges(id, "Then say it once");
   await until("it was checked three more times", () => world.store.task(id)!.verdicts!.length === 8);
   await world.needs(id, "approval");
+  // "Fix what's open" only makes sense to somebody who sees what is.
+  const { prompt } = world.requests.find((request) => request.prompt.includes("Then say it once"))!;
+  expect(prompt).toContain("## Still open");
+  expect(prompt).toContain("The file says the same thing twice.");
   expect((await world.engine.approve(id)).column).toBe("done");
 });
 
@@ -537,9 +541,12 @@ async function ownersOwnLine() {
 
 test("when main has moved, a card brings it in before it's checked, and its developer sorts out a conflict", async () => {
   await create();
+  await world.engine.updateCompany(world.company.id, { settings: { checkCommand: "make check" } });
   let hasMoved = false;
   world.script = (request) => {
-    if (!isTurn(request, "submit_work") || hasMoved) return;
+    if (!isTurn(request, "submit_work")) return;
+    expect(world.card(id).checking).not.toBe(true);
+    if (hasMoved) return;
     hasMoved = true;
     return (async () => {
       await ownersOwnLine();
@@ -555,6 +562,7 @@ test("when main has moved, a card brings it in before it's checked, and its deve
   await world.needs(id, "approval");
   const fix = world.requests.filter((request) => isTurn(request, "submit_work"))[1]!;
   expect(fix.prompt).toContain("fake-work/shared.txt");
+  expect(world.commands).toHaveLength(1);
   // Nobody had checked it before, so everybody looks at all of it.
   expect(world.store.task(id)!.verdicts).toHaveLength(2);
   expect(world.store.task(id)!.verdicts!.every(({ onlyMerge }) => !onlyMerge)).toBe(true);
@@ -566,8 +574,9 @@ test("when main has moved, a card brings it in before it's checked, and its deve
   expect(text).toBe("The card's line\nThe owner's own line\n");
 });
 
-test("a conflict at approval is sorted out by the developer, and only the Code Reviewer looks at the merge", async () => {
+test.each(["reviewer", "qa"] as const)("a conflict at approval is sorted out by the developer, and only one looks at the merge: %s", async (checker) => {
   await create();
+  world.engine.staff(world.company.id, { role: "reviewer", hired: checker === "reviewer" });
   const { id } = world.add("Add a thing [conflict]");
   await world.needs(id, "approval");
   await ownersOwnLine();
@@ -580,7 +589,7 @@ test("a conflict at approval is sorted out by the developer, and only the Code R
   // It isn't approved again by itself.
   const card = await world.needs(id, "approval");
   expect(card.report).toContain("It conflicted with newer work after that");
-  expect(world.requests.slice(before).map(({ role }) => role)).toEqual(["senior_dev", "reviewer"]);
+  expect(world.requests.slice(before).map(({ role }) => role)).toEqual(["senior_dev", checker]);
   const { prompt } = world.requests.at(-1)!;
   expect(prompt).toContain("## What was done to merge the two");
   expect(prompt).toContain("The owner's own line");

@@ -8,7 +8,8 @@ const DEFAULTS: Record<Hireable, { model: string; effort: Effort }> = {
   senior_dev: { model: "claude-opus-5-6", effort: "high" },
   uiux: { model: "claude-opus-5-6", effort: "medium" },
   reviewer: { model: "claude-opus-5-6", effort: "high" },
-  qa: { model: "claude-opus-5-6", effort: "high" },
+  // Another model than the Code Reviewer's, because each finds faults that the other misses.
+  qa: { model: "claude-sonnet-5-6", effort: "high" },
   infosec: { model: "claude-opus-5-6", effort: "high" },
   muse: { model: "claude-opus-5-5", effort: "medium" },
   // Never used, because the Janitor has no turns.

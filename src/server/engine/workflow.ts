@@ -115,7 +115,8 @@ export function sendBackForOwner(engine: Engine, cardId: string, messageId: stri
 
 /** A finished card conflicts with the default branch. `head` is the card as it was checked, so only the merge is new. */
 export function sendBackForMerge(engine: Engine, cardId: string, head: string) {
-  updateRound(engine, cardId, { tries: 0, next: ["reviewer"], mergedOnto: head });
+  const reader = engine.hired(engine.card(cardId).companyId, "reviewer") ? "reviewer" : "qa";
+  updateRound(engine, cardId, { tries: 0, next: [reader], mergedOnto: head });
   sendBack(engine, cardId, { mergeFrom: "default" });
 }
 

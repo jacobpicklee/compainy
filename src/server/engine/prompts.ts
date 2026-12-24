@@ -463,7 +463,8 @@ export function fullPrompt(ctx: PromptContext): string {
     note(ctx),
     ownersWords(ctx),
     mockup(ctx),
-    ...(job.kind === "dev.fix" ? [summary(ctx, "Your last summary")] : []),
+    // The owner may answer the report, for example with "fix what's still open".
+    ...(job.kind === "dev.fix" ? [wish ? section("The report that the owner read", cap(ctx.card.report ?? "", 30_000)) : summary(ctx, "Your last summary")] : []),
     ...(isCheck(job.kind)
       ? [
           summary(ctx, "The developer's summary"),

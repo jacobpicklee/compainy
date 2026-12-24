@@ -59,7 +59,7 @@ vulnerabilities in `vulnerabilities/`.
 | Developer (`senior_dev`) | Opus 5.6, high | code | `submit_work`, `ask_owner`, `reply` |
 | UI/UX Engineer (optional) | Opus 5.6, medium | code | `submit_mockup`, `finish_mockup`, `submit_work`, `ask_owner`, `reply` |
 | Code Reviewer (optional) | Opus 5.6, high | test | `submit_review` |
-| QA | Opus 5.6, high | test | `submit_review` |
+| QA | Sonnet 5.6, high | test | `submit_review` |
 | InfoSec (optional) | Opus 5.6, high | test | `submit_review` |
 | Muse (optional) | Opus 5.5, medium | read | `suggest_ideas`, `make_card`, `pass_on_idea`, `reply` |
 | Janitor (optional) | none | none | none: they are ordinary code |
@@ -172,9 +172,9 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 - **After three rounds** the card goes to the owner with what is still open, and `autoMerge` leaves it alone.
 - **The report** is put together by ordinary code: the developer's summary, who checked, what is still open and
   what nobody could check. So it can't leave out what somebody found.
-- **Changes the owner asks for** are one `dev.fix` with their words, in the same session. Then everybody looks at the whole card again.
+- **Changes the owner asks for** are one `dev.fix` with their words and the report they read, in the same session. Then everybody looks at the whole card again.
 - **A conflict at approval** goes to the developer too. Then the check runs, and only the Code Reviewer looks at
-  whether the merge kept both sides, from what was done to merge the two. The owner has to approve it again.
+  whether the merge kept both sides, from what was done to merge the two. Without a Code Reviewer, QA does. The owner has to approve it again.
 - **Cards from before** there was one developer per card have several tasks, a design and reports by the PM, QA and InfoSec.
   They stay readable. Those in the middle of the old steps went back to the inbox once.
 - **When a card changes a lockfile,** the server runs `osv-scanner` first and tells InfoSec which

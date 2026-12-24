@@ -104,13 +104,14 @@ function start(engine: Engine, card: Card, command: string) {
     .catch((error) => {
       if (engine.isStopped) return;
       store.tx(() => {
-        isOver();
         if (store.get(key)) hold(engine, card, command, `The card couldn't be prepared for checking. ${messageOf(error)}`);
       });
     })
     .finally(() => {
       engine.running.delete(key);
-      if (!engine.isStopped) engine.poke();
+      if (engine.isStopped) return;
+      store.tx(isOver);
+      engine.poke();
     });
 }
 

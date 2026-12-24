@@ -247,7 +247,8 @@ test("people are hired and let go, and it's the same person who comes back", asy
   await create();
   const roles = world.store.agents(world.company.id).map(({ role }) => role);
   expect(roles.toSorted()).toEqual(["coach", "janitor", "muse", "pm", "qa", "reviewer", "senior_dev", "uiux"]);
-  for (const role of ["senior_dev", "reviewer", "qa"] as const) expect(world.agent(role)).toMatchObject({ model: "claude-opus-5-6", effort: "high" });
+  for (const role of ["senior_dev", "reviewer"] as const) expect(world.agent(role)).toMatchObject({ model: "claude-opus-5-6", effort: "high" });
+  expect(world.agent("qa")).toMatchObject({ model: "claude-sonnet-5-6", effort: "high" });
   expect(world.agent("uiux")).toMatchObject({ model: "claude-opus-5-6", effort: "medium" });
   const reviewer = world.agent("reviewer");
 
