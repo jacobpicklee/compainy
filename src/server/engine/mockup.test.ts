@@ -203,7 +203,7 @@ test("without a UI/UX Engineer nobody can ask for a mock-up or give them a card"
   await world.needs(id, "approval");
   expect(jobs(id)).not.toContain("uiux.mockup");
   expect(turnsOf("submit_work")).toMatchObject([{ role: "senior_dev" }]);
-  expect(Object.keys(turnsOf("pass_on")[0]!.tools[0]!.input)).toEqual(["note", "bubble"]);
+  expect(Object.keys(turnsOf("pass_on")[0]!.tools[0]!.input)).toEqual(["guessed", "note", "bubble"]);
   for (const { prompt } of world.requests) expect(prompt).not.toMatch(/uiux|mock-up/i);
 });
 

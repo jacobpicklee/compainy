@@ -234,7 +234,7 @@ const SCREENSHOTS = `Save them as PNG files in the folder \`${PICTURES_FOLDER}\`
 const hasUiux = ({ team }: PromptContext) => team.some(({ role, away }) => role === "uiux" && !away);
 
 /** When to ask the owner, for whoever may. */
-const ASK = "If the owner's words can be read in two ways that people would notice in the result, and the owner's own example doesn't settle it, ask them with ask_owner. Put everything you need into one message.";
+const ASK = "Hold what would be built against the owner's words, and take their examples literally: the names in them too. If it would differ from an example, or if the words fit two results that people would tell apart, ask them with ask_owner which one they mean. That something exists already, or is easier, doesn't tell you what they want. Put everything you need into one message.";
 
 function instructions(ctx: PromptContext): string {
   const { job } = ctx;
@@ -244,7 +244,7 @@ function instructions(ctx: PromptContext): string {
 
 ${ASK} Everything else is for whoever builds it to decide.
 
-Write a note only if you know something that isn't on the card and isn't said below, for example from talking with the owner.${hasUiux(ctx) ? `
+Write a note only if you know something that isn't on the card and isn't said below, for example from talking with the owner. What you suppose they mean is a question for them, never a note.${hasUiux(ctx) ? `
 
 Set builder to "uiux", the UI/UX Engineer, if the card is mostly about what people see. Otherwise leave it with the developer.
 

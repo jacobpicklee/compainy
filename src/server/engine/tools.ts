@@ -121,6 +121,8 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
       "pass_on",
       "Gives the card to whoever builds it, with the owner's words as they are. Ends the job.",
       {
+        // Asked for by name, because a guess in a note reads like a fact to whoever builds the card.
+        guessed: z.array(text(1000)).max(10).default([]).describe("Where you had to guess what the owner means: another careful reader of the same words, and of the names in their examples, would build something that people would tell apart from yours. Not a guess: how it's built, how much of it comes first, what happens to old data, and what simply stays as it is. Whoever builds it decides that and tells the owner. Empty if there is nothing."),
         note: text(10_000).optional().describe("Markdown. Only what you know that isn't on the card, such as something the owner told you."),
         ...(uiux && {
           builder: z.enum(["developer", "uiux"]).default("developer").describe("\"uiux\" if the card is mostly about what people see."),
@@ -129,6 +131,8 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         bubble,
       },
       inTx((input) => {
+        const isAnswered = store.cardMessages(start.cardId).some(({ from, kind, answeredAt }) => from === me.id && kind === "question" && answeredAt);
+        if (input.guessed.length && !isAnswered) throw new Error("The owner can tell you, so don't guess. Ask them with ask_owner: say what you'd do, and what else they may mean.");
         const designer = engine.hired(start.companyId, "uiux");
         const builder = (input.builder === "uiux" && designer) || engine.byRole(start.companyId, "senior_dev");
         const mockup = input.mockup === true;

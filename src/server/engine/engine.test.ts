@@ -238,6 +238,27 @@ test("a question to the owner survives a restart, and the answer reaches the sam
   expect(next.resumeSessionId).not.toBeNull();
 });
 
+test("the PM can't pass on a guess about what the owner means before they have asked", async () => {
+  await create();
+  const passOn = { guessed: ["\"Everyone\" is only those who are signed in"], bubble: "b" };
+  let refusal = "";
+  world.script = (request) => {
+    if (request.role !== "pm") return;
+    if (refusal) return call(request, "pass_on", passOn).then(() => ok());
+    return call(request, "pass_on", passOn)
+      .catch((error) => (refusal = error.message))
+      .then(() => call(request, "ask_owner", { question: "Who is everyone?", bubble: "b" }))
+      .then(() => ok());
+  };
+  const { id } = world.add("Add a thing for everyone");
+  const { needsYou } = await world.needs(id, "question");
+  expect(refusal).toContain("Ask them with ask_owner");
+  expect(world.store.tasks(id)).toEqual([]);
+  world.engine.sendMessage(id, { to: world.agent("pm").id, body: "Really everyone", replyTo: needsYou!.messageId! });
+  await world.needs(id, "approval");
+  expect(world.requests.find((request) => isTurn(request, "submit_work"))!.prompt).toContain("Really everyone");
+});
+
 test("an answer that comes before the asking turn has ended isn't lost", async () => {
   await create();
   let asked = false;

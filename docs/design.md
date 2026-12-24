@@ -55,7 +55,7 @@ vulnerabilities in `vulnerabilities/`.
 
 | Role | Model, effort | Access | Tools for changing the company |
 |---|---|---|---|
-| Project Manager | Sonnet 5.5, medium | read | `pass_on`, `ask_owner`, `reply` |
+| Project Manager | Sonnet 5.6, medium | read | `pass_on`, `ask_owner`, `reply` |
 | Developer (`senior_dev`) | Opus 5.6, high | code | `submit_work`, `ask_owner`, `reply` |
 | UI/UX Engineer (optional) | Opus 5.6, medium | code | `submit_mockup`, `finish_mockup`, `submit_work`, `ask_owner`, `reply` |
 | Code Reviewer (optional) | Opus 5.6, high | test | `submit_review` |
@@ -149,7 +149,8 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 - **The PM passes on the owner's words** as they are. They choose who builds it, the Developer or, if it's mostly
   about what people see, the UI/UX Engineer, and whether there is a mock-up first. They add a note
   (`card.requirements`) only if they know something that isn't on the card, and ask the owner only when the
-  card can be read in two ways that people would notice.
+  card can be read in two ways that people would notice. `pass_on` has a field for what they had to guess about
+  that, and refuses while there is a guess and the owner hasn't answered anything.
 - **A mock-up** is for a new screen or a big change to a layout. `submit_mockup` is a question to the owner
   with pictures, so it can wait like any other. With the answer they show another one or call
   `finish_mockup`, which stores what was agreed in `card.mockup`. It's refused without an answer
