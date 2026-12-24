@@ -476,6 +476,25 @@ there, and aren't here.
 - **Reversible first.** Files go to the Trash and can be put back, startup items go into the cage
   (quarantine), quit apps can be opened again. Every call is in the logbook (append-only), with
   its undo where there is one.
+- **Acting** is a library (`ops/index.ts`): `prepare` looks and says exactly what would be done,
+  `run` looks again and does it only if it's still the same thing, and the outcome has its undo as
+  another ordinary action. Files are told apart by device and inode, processes by number and start
+  time. Refusals ignore case, like the disk. No action goes through a shell.
+- **The helper** (`helper/helper.swift`) does what only AppKit can: running apps, quitting and
+  opening them, the Trash, the lock screen, who signed a file. It is built with the Command Line
+  Tools into the data folder when it's first needed, and again when its source changes. Without
+  the tools, what needs it says how to install them.
+- **Storage** (`storage/`) is a fixed list of kinds of space, each with the only folders it may
+  touch. A scan reads names and sizes, in a program of its own at low priority. Caches are deleted
+  with the tool's own command where there is one; whatever could be missed is chosen one by one
+  and goes to the Trash. The space freed is measured on the disk. What uninstalled apps left is a
+  guess from several clues, and only likely ones are offered.
+- **Two cages.** The owner's is in `basement/cage/` in the data folder, root's in
+  `/Library/Application Support/compAIny/cage/`. Nothing empties them by itself. All records are in the
+  data folder, so root believes nothing in them without checking it.
+- **As root** only commands from a short list run (`ops/commands.ts`), each with the password given
+  anew. Three wrong passwords in a row lock this for 15 minutes, also across a restart. If sudo
+  asks for no password at all, admin actions are refused: typing one would prove nothing.
 - **With pretend agents** (`COMPAINY_FAKE=1`) nothing is done to the Mac: actions only say what
   they would have done.
 - **Discord.** The tech posts in a channel of his own, `tech-support`, and reads only the owner
