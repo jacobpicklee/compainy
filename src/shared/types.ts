@@ -4,7 +4,9 @@
 import type { ChristmasSetting, OfficeTheme } from "./theme.ts";
 
 export type Role = "pm" | "architect" | "senior_dev" | "junior_dev" | "qa" | "reviewer" | "infosec" | "uiux" | "muse" | "janitor" | "coach";
-/** Roles a company can do without. The PM, the Senior Developer and QA are needed to finish a card. Nobody can become an Architect or a Junior Developer any more, but old cards name them. */
+/** Everybody who can work here now. Nobody can become an Architect or a Junior Developer any more, but old cards name them. */
+export type Hireable = Exclude<Role, "architect" | "junior_dev">;
+/** Roles a company can do without. The PM, the Developer and QA are needed to finish a card. */
 export const OPTIONAL_ROLES = ["reviewer", "infosec", "uiux", "muse", "janitor", "coach"] as const satisfies readonly Role[];
 export type OptionalRole = (typeof OPTIONAL_ROLES)[number];
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";

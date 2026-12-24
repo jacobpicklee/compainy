@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { Role } from "../../shared/types.ts";
+import type { Hireable } from "../../shared/types.ts";
 import { arrange } from "./layout.ts";
 import { World } from "./world.ts";
 
-const ROLES: Role[] = ["pm", "architect", "senior_dev", "junior_dev", "qa", "reviewer", "infosec", "uiux", "muse", "janitor", "coach"];
+const ROLES: Hireable[] = ["pm", "senior_dev", "uiux", "qa", "reviewer", "infosec", "muse", "janitor", "coach"];
 const SIZES = { wide: arrange(480, 300), tall: arrange(250, 520) };
 let now: number;
 let world: World;
@@ -29,8 +29,8 @@ describe.each(Object.entries(SIZES))("in the %s office", (_, layout) => {
     for (const role of ROLES) world.set(role, "typing");
     pass(1);
     expect(world.people.map(({ spot, pose }) => [spot.id, pose])).toEqual([
-      ["pm-seat", "typing"], ["architect-seat", "typing"], ["senior_dev-seat", "typing_back"], ["junior_dev-seat", "typing_back"], ["qa-seat", "typing"],
-      ["reviewer-seat", "typing"], ["post", "standing"], ["uiux-seat", "typing"], ["muse-seat", "typing"], ["closet", "standing"], ["flipchart", "standing"],
+      ["pm-seat", "typing"], ["senior_dev-seat", "typing_back"], ["uiux-seat", "typing_back"], ["qa-seat", "typing"],
+      ["reviewer-seat", "typing"], ["post", "standing"], ["muse-seat", "typing"], ["closet", "standing"], ["flipchart", "standing"],
     ]);
   });
 
@@ -46,21 +46,14 @@ describe.each(Object.entries(SIZES))("in the %s office", (_, layout) => {
   });
 });
 
-test("the Architect thinks at the whiteboard", () => {
-  world.set("architect", "thinking");
-  world.set("pm", "thinking");
-  pass(20);
-  expect([where("architect"), where("pm")]).toEqual(["whiteboard", "pm-seat"]);
-});
-
 test("three can wait at the owner's desk, and the next one moves up", () => {
-  for (const role of ["pm", "architect", "senior_dev", "qa"]) world.set(role, "waiting", true);
+  for (const role of ["pm", "senior_dev", "uiux", "qa"]) world.set(role, "waiting", true);
   pass(20);
-  expect(["pm", "architect", "senior_dev"].map(where)).toEqual(["owner-1", "owner-2", "owner-3"]);
+  expect(["pm", "senior_dev", "uiux"].map(where)).toEqual(["owner-1", "owner-2", "owner-3"]);
   expect(where("qa")).toBe("qa-seat");
-  world.set("architect", "reading", false);
+  world.set("senior_dev", "reading", false);
   pass(20);
-  expect(["pm", "architect", "senior_dev", "qa"].map(where)).toEqual(["owner-1", "architect-seat", "owner-3", "owner-2"]);
+  expect(["pm", "senior_dev", "uiux", "qa"].map(where)).toEqual(["owner-1", "senior_dev-seat", "owner-3", "owner-2"]);
   expect(isThere("qa")).toBe(true);
 });
 
@@ -80,7 +73,7 @@ describe("an errand", () => {
 
   test("comes before waiting for the owner, and several are done in turn, without the oldest", () => {
     world.set("pm", "waiting", true);
-    for (const text of ["old", "first", "second"]) world.send("pm", "architect", text);
+    for (const text of ["old", "first", "second"]) world.send("pm", "reviewer", text);
     const heard = new Set<string>();
     for (let i = 0; i < 600; i++) {
       pass(0.1);

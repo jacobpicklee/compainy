@@ -1,6 +1,6 @@
 // Everything agents read. A full prompt gives an agent the material for one job;
 // a follow-up continues a session that has already seen it.
-import type { Agent, Card, Company, Idea, Message, Role, Task, Verdict } from "../../shared/types.ts";
+import type { Agent, Card, Company, Hireable, Idea, Message, Role, Task, Verdict } from "../../shared/types.ts";
 import { mockupFile, PICTURES_FOLDER } from "../pictures.ts";
 import type { Access } from "../runner/types.ts";
 import { isCheck, type Job } from "../store.ts";
@@ -29,7 +29,7 @@ export const cap = (text: string, max: number): string =>
 export const dayOf = (time: number) => new Date(time).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 /** Everybody who has turns. */
-type Worker = Exclude<Role, "architect" | "junior_dev" | "janitor">;
+type Worker = Exclude<Hireable, "janitor">;
 
 const CHECKER = "You check finished work before the owner sees it. You weren't there when it was built. You don't change anything, and files you leave are thrown away.";
 

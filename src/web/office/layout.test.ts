@@ -73,6 +73,17 @@ describe("the office", () => {
     }
   });
 
+  test("whoever builds sits side by side in front, with their back to you, and nobody has a desk who can't be hired", () => {
+    for (const { name, layout: { w, h, desks } } of rooms) {
+      const { senior_dev, uiux, ...others } = desks;
+      expect(Object.keys(others).sort(), name).toEqual(["pm", "qa", "reviewer"]);
+      expect([senior_dev.facing, uiux.facing, senior_dev.y], name).toEqual(["north", "north", uiux.y]);
+      for (const { y, facing } of Object.values(others)) expect(facing === "south" && y < uiux.y, name).toBe(true);
+      const { pm, qa, reviewer } = others;
+      if (w > h) expect(Math.abs(pm.x + reviewer.x - 2 * qa.x), name).toBeLessThan(2);
+    }
+  });
+
   test("Muse, their beanbag and the ideas board are in full sight", () => {
     for (const { name, layout } of rooms) {
       const { things, beanbag, lift, lights } = layout;
@@ -91,7 +102,7 @@ describe("the office", () => {
       const { at } = closet.seat;
       const door = things.find(({ art }) => art === "closet")!;
       const janitor = { x: at.x - 12, y: at.y - 48, w: 28, h: 48 };
-      const others = [post.seat, post.visit, layout.whiteboard, ...owner.visits].map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 }));
+      const others = [post.seat, post.visit, ...owner.visits].map(({ at }) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 }));
       expect(inside(janitor, layout) && !overlap(janitor, door), name).toBe(true);
       for (const other of [lift, lights, board, ...others, ...deskBoxes(layout), ...layout.props.filter(({ desk }) => !desk), ...things])
         for (const box of [janitor, door]) if (other !== door) expect(overlap(box, other), `${name}: ${"art" in other ? other.art : ""}`).toBe(false);

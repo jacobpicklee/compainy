@@ -15,11 +15,11 @@ export function Lease({ first, close }: { first: boolean; close(): void }) {
   const { busy, error, run } = useAction();
   return (
     <Near kind="sheet slim" label="Start a company" close={close} back="Back to the street" head={<h2>{first ? "Start your first company" : "Start a company"}</h2>}>
-      <p>This floor is empty. Give it a name and a project to work on, and a team of eleven moves in.</p>
+      <p>This floor is empty. Give it a name and a project to work on, and a team of eight moves in.</p>
       {first && (
         <ol className="steps">
           <li>You write what you want on cards. A sentence or two is enough.</li>
-          <li>They plan it, build it and test it, and come to your desk when something's unclear.</li>
+          <li>They build it and check it, and come to your desk when something's unclear.</li>
           <li>You approve the result. Nothing reaches your main branch before you say so.</li>
         </ol>
       )}

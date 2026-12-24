@@ -2,12 +2,13 @@
 // repeated; then one transaction closes the job and moves the work on. If the
 // process dies in between, the whole step runs again after the restart.
 import { existsSync } from "node:fs";
+import { openFindings } from "../../shared/verdicts.ts";
 import { type Checker, CHECKS, isCheck, type Job } from "../store.ts";
 import { messageOf, Refusal } from "../errors.ts";
 import { askCheck } from "./check.ts";
 import type { Engine } from "./index.ts";
 import { MAX_AUTO_CONFLICTS, MAX_REVIEW_ROUNDS } from "./limits.ts";
-import { openFindings, reportOf } from "./report.ts";
+import { currentVerdicts, reportOf } from "./report.ts";
 
 /** How far the checking of a card is. */
 export interface Round {
@@ -168,7 +169,7 @@ async function toApproval(engine: Engine, cardId: string, alsoInTx: () => void) 
   const { store } = engine;
   const { settings } = engine.company(engine.card(cardId).companyId);
   const report = reportOf(engine, cardId);
-  const open = openFindings(engine, cardId).length;
+  const open = openFindings(currentVerdicts(engine, cardId)).length;
   const finish = () => {
     alsoInTx();
     store.updateTask(cardId, { status: "merged" });

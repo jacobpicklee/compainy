@@ -61,7 +61,7 @@ function emit(companyId: string | null, body: EventBody, at = Date.now()) {
 }
 const sendStatus = () => emit(null, { type: "engine.status", status });
 
-// The Architect and the Junior Developer only work at the company with an old card.
+// The Architect and the Junior Developer are only in the big company, whose old card names them.
 const TEAM: [Role, string, string, string, Agent["effort"]][] = [
   ["pm", "Mabel", "Warm, tidy, loves a list", "claude-sonnet-5-5", "medium"],
   ["architect", "Anselm", "Thinks in boxes and arrows", "claude-opus-5-5", "high"],
@@ -287,7 +287,7 @@ async function playCard(card: Card) {
     }
     setTask(task, { status: "merged" });
     const report = `${summary}\n\n## How it was checked\n\n${checkers.map(({ name }) => name).join(" and ")} checked it, in ${round} rounds.`;
-    setCard(card, { report, column: "approval", needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null } });
+    setCard(card, { report, column: "approval", needsYou: { reason: "approval", text: "The work is finished. Approve it, or ask for changes.", messageId: null } });
     const choice = await new Promise<string>((done) => decisions.set(card.id, done));
     if (choice === "approve") break;
     setCard(card, { column: "in_progress", needsYou: null });
@@ -332,10 +332,28 @@ const SUMMARY = `There's a new switch on the settings page. It's **off** until s
 
 The setting is per browser. Sharing it between devices would be a new card.`;
 
+/** What the first round finds. */
 const FOUND: Record<"reviewer" | "qa", Finding> = {
   reviewer: { what: "The page reads the setting on its own, so an old settings file breaks it.", where: "src/page.tsx:41", how: "`loadSettings` has the default for a missing field, and the page doesn't call it.", instead: "Use `loadSettings`, which already does this." },
   qa: { what: "The switch can't be reached with the keyboard.", where: "The settings page", how: "I pressed Tab from the top to the bottom, and the focus skipped it.", instead: "Tab reaches it, and Space turns it on and off." },
 };
+
+/** About as long as a finding gets. */
+const LONG_FINDING: Finding = {
+  where: "`src/import/spreadsheet.ts:118`, and every other place that turns a row into a plant",
+  what: `A plant loses its watering dates when the spreadsheet comes from a computer that writes the day first.
+
+${["04/03/2026", "11/12/2026", "31/12/2026"].map((date) => `- \`${date}\` is read with \`new Date(text)\`, which takes the first number for the month. The plant then asks for water on the wrong day, or never, and nobody is told that anything went wrong.`).join("\n")}
+
+\`\`\`ts
+const watered = new Date(row[headings.indexOf("Last watered")] ?? row[headings.indexOf("Watered")] ?? row.at(-1));
+\`\`\`
+
+It goes wrong for everybody outside the United States, and quietly: the first two dates are valid either way, so the import says "**3 plants added**" and looks fine. Whoever trusts it waters too late.`,
+  how: "I imported `samples/dutch.csv` with the time zone and the language of the browser set to the Netherlands, then opened each plant and compared its date with the file. Two of three were wrong, and the third had none.",
+  instead: "Ask once per file which of the two it is, with the first date that can only be read in one way as the suggestion. Then read the parts yourself instead of leaving it to `new Date`.",
+};
+const BUTTON: Finding = { what: "The **Import** button is 28 pixels high, so it's easy to miss with a thumb.", where: "The import page, on a phone", how: "I measured it at 390 pixels wide.", instead: "At least 44 pixels, like the other buttons." };
 
 const REQUIREMENTS = `## Goal
 
@@ -551,7 +569,7 @@ if (process.env.MOCK !== "empty") {
   addIdea(garden.id, "Water by room", "See thirsty plants room by room, so you walk through your home only once.", "The list is sorted by name today, so people go back and forth. Every plant gets a room, and the rooms come in the order you drag them into.", 3);
   addIdea(garden.id, "Before and after", "Slide between a plant's first photo and its newest to see how it has grown.", "It shows up on a plant's page once there are two photos a month apart.", 2);
   addIdea(garden.id, "One way to write dates", "Dates were a day off three times. One shared way to write them stops that.", "QA sent work back three times in two weeks because a date was a day off: on cards 1 and 3, and in the reminder. Each time somebody turned a date into text by hand, in their own time zone.\n\nPut the one right way into `src/dates.ts`, and add a lint rule that refuses `toISOString().slice` anywhere else and says to use it. That would have caught all three.", 1, { by: "coach" });
-  tell(garden.id, { from: team(garden.id, "coach").id, to: "user", kind: "report", createdAt: minutesAgo(60), bubble: "Good hustle this week, everybody!", body: "**4 of 9 tasks** were sent back this week, after 5 of 8 the week before. With so few, that can still be chance. Three of the four were about dates, so I pinned a suggestion to the board." });
+  tell(garden.id, { from: team(garden.id, "coach").id, to: "user", kind: "report", createdAt: minutesAgo(60), bubble: "Good hustle this week, everybody!", body: "**4 of 9 cards** were sent back this week, after 5 of 8 the week before. With so few, that can still be chance. Three of the four were about dates, so I pinned a suggestion to the board." });
   addLeftovers(garden);
   tell(garden.id, { from: team(garden.id, "janitor").id, to: "user", kind: "report", createdAt: minutesAgo(26 * 60), bubble: "All swept! 6.4 GB lighter.", body: "I threw away 6.4 GB:\n\n- `target/debug`\n- `target/content/2026-10-19`\n\nI also found `tools/old-exporter/dist/bundles`, 3.1 GB. It isn't on your list, so I left it alone." });
   const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
@@ -559,6 +577,32 @@ if (process.env.MOCK !== "empty") {
   addIdea(tools.id, "A dark terminal theme", undefined, "Half of the people who use it have a dark terminal, and the grey is hard to read there.", 400);
   addBigCompany();
   setTimeout(() => runInbox(garden.id), 1500 / speed);
+}
+
+/** Cards that stand still at each step of the checking. */
+function addChecked(company: Company) {
+  const who = (role: Role) => team(company.id, role).id;
+  const looked = (round: number, role: Role, findings: Finding[], unchecked: string | null, more: Partial<Verdict> = {}): Verdict =>
+    ({ round, role, agentId: who(role), findings, unchecked, looked: "- Every changed file\n- `bun test`: 212 passed\n- The page at 390 and 1440 pixels, with the mouse and the keyboard", at: minutesAgo(60 - round * 10), ...more });
+  const add = (title: string, column: Card["column"], verdicts: Verdict[], more: Partial<Card> = {}, status: Task["status"] = "merged") => {
+    const card = addCard(company.id, title, "", { column, branch: "compainy/card", createdAt: minutesAgo(200), updatedAt: minutesAgo(20), ...more });
+    const task: Task = { id: card.id, companyId: company.id, cardId: card.id, number: 1, title, description: "", assigneeId: who("senior_dev"), status, summary: SUMMARY, pictures: FINISHED, verdicts, createdAt: card.createdAt, updatedAt: card.updatedAt };
+    tasks.set(task.id, task);
+    emit(company.id, { type: "task.updated", task });
+    return card;
+  };
+  const approval = (text: string): Partial<Card> => ({ needsYou: { reason: "approval", text, messageId: null } });
+  const phone = "A real phone. I used a window of the same size, which can't show whether the keyboard covers the list.";
+  const first = [looked(1, "reviewer", [LONG_FINDING, FOUND.reviewer], null), looked(1, "qa", [BUTTON, FOUND.qa, LONG_FINDING], phone)];
+  act(team(company.id, "infosec"), "reading", "Reading src/import/spreadsheet.ts", add("Import plants from a photo of a list", "qa", first, {}, "qa"));
+  add("Sort plants by thirst", "approval", [...first, looked(2, "reviewer", [], null), looked(2, "qa", [LONG_FINDING], phone), looked(3, "qa", [BUTTON], phone)], {
+    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 3 rounds.\n\n**Juno (QA)** couldn't check: ${phone}\n\n## Still open\n\n### 1. **${BUTTON.where}**\n\n${BUTTON.what}`,
+    ...approval("One thing that was found is still open. The report says what. Approve the card as it is, or ask for changes."),
+  });
+  add("Remember which list was open", "approval", [looked(1, "reviewer", [FOUND.reviewer], null), looked(1, "qa", [], null), looked(2, "reviewer", [], null), looked(3, "reviewer", [], null, { onlyMerge: true })], {
+    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 2 rounds. It conflicted with newer work after that, and Odile (Code Reviewer) checked how that was sorted out.`,
+    ...approval("The work is finished. Approve it, or ask for changes."),
+  });
 }
 
 /** A finished card in a large workspace, and somebody busy enough to send an event every second. */
@@ -571,7 +615,7 @@ function addBigCompany() {
   for (const agent of [architect, junior, muse]) letGo(agent);
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
     column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, security: SECURITY, reproduction: REPRODUCTION, mockup: { text: MOCKUP, pictures: AGREED }, branch: "compainy/card-1", createdAt: minutesAgo(600),
-    needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
+    needsYou: { reason: "approval", text: "The work is finished. Approve it, or ask for changes.", messageId: null },
   });
   const done = (agent: Agent, task: Task | null, job: string, start: number, minutes: number, usd: number, more: Partial<Turn> = {}) =>
     addTurn(agent, card, task, job, { startedAt: minutesAgo(start), endedAt: minutesAgo(start - minutes), outcome: "completed", usage: usage(usd), ...more });
@@ -605,10 +649,11 @@ function addBigCompany() {
   done(pm, null, "pm.wrap_up", 50, 3, 0.22);
   addCard(company.id, "Explain the sample files in the README", "", {
     column: "approval", report: "The README now says what each sample shows.", branch: "compainy/card-2", createdAt: minutesAgo(45),
-    needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
+    needsYou: { reason: "approval", text: "The work is finished. Approve it, or ask for changes.", messageId: null },
   });
   spent.set(company.id, 21.4);
   const next = addCard(company.id, "Remember the window's position", "", { column: "in_progress" });
+  addChecked(company);
   setInterval(() => act(senior, "running", `Running cargo build --workspace, crate ${(Math.floor(Date.now() / 1000) % 13) + 1} of 13`, next), 1000).unref();
 }
 

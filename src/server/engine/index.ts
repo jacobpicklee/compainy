@@ -613,7 +613,7 @@ export class Engine {
     const { store } = this;
     return store.tx(() => {
       const card = this.card(cardId);
-      if (card.column !== "approval") throw new Refusal("You can request changes once the card is waiting for approval.");
+      if (card.column !== "approval") throw new Refusal("You can ask for changes once the card is waiting for approval.");
       const message = newMessage({ companyId: card.companyId, cardId, from: "user", to: this.developerOf(card).id, kind: "handoff", body });
       store.putMessage(message);
       store.set(`note:${cardId}`, null);

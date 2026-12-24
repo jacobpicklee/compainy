@@ -3,7 +3,7 @@
 import type { Agent, Card, Company, EngineStatus, Message, Role } from "../../shared/types.ts";
 import { lookOf } from "../office/looks.ts";
 import type { Teammate } from "../office/room.tsx";
-import { BOARD, isUnmerged, needsOwner, shorten, type CompanyState } from "./state.ts";
+import { BOARD, needsOwner, shorten, type CompanyState } from "./state.ts";
 import { DOING, ROLE_NAMES, teamOf } from "./text.ts";
 
 const NOTES = ["#f6d55c", "#f2a0b5", "#9fd0ea", "#b5d98a", "#f5b87f", "#cbb5ea"];
@@ -103,14 +103,6 @@ function paperwork({ agents, turns }: CompanyState, now: number): RoomState["pap
     if (role && startedAt >= today) used[role] = (used[role] ?? 0) + (usage?.estimatedUsd ?? 0);
   }
   return Object.fromEntries(Object.entries(used).map(([role, usd]) => [role, PILES.filter((from) => usd > from).length]));
-}
-
-/** The design the team works by now: of open cards, the one furthest from done that has one. */
-export function currentPlans(state: CompanyState): Card[] {
-  const order = ["design", "in_progress", "qa", "approval"];
-  return Object.values(state.cards)
-    .filter((card) => card.design && isUnmerged(card))
-    .sort((a, b) => order.indexOf(a.column) - order.indexOf(b.column) || newestFirst(a, b));
 }
 
 // ---- What just happened ----------------------------------------------------

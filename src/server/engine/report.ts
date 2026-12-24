@@ -1,6 +1,7 @@
 // What the checkers found, in words: for the owner, the developer and each other. Ordinary code
 // puts the report together, so it can't leave out what somebody said.
 import type { Finding, Verdict } from "../../shared/types.ts";
+import { lastWords, openFindings } from "../../shared/verdicts.ts";
 import { passedCheck } from "./check.ts";
 import type { Engine } from "./index.ts";
 import { ROLE_NAMES } from "./prompts.ts";
@@ -22,14 +23,6 @@ export const verdictText = ({ findings, looked, unchecked }: Pick<Verdict, "find
 export const currentVerdicts = (engine: Engine, cardId: string): Verdict[] =>
   (engine.store.task(cardId)?.verdicts ?? []).filter(({ round }) => round >= roundOf(engine, cardId).since);
 
-/** The last word of everybody who checked. A look at a merge doesn't replace one at the whole card. */
-const lastWords = (verdicts: Verdict[]) =>
-  verdicts.filter(({ role, onlyMerge }, i) => !verdicts.slice(i + 1).some((later) => later.role === role && later.onlyMerge === onlyMerge));
-
-/** What nobody has said is settled. */
-export const openFindings = (engine: Engine, cardId: string): Finding[] =>
-  lastWords(currentVerdicts(engine, cardId)).flatMap(({ findings }) => findings);
-
 export function reportOf(engine: Engine, cardId: string): string {
   const { store } = engine;
   const verdicts = currentVerdicts(engine, cardId);
@@ -38,7 +31,7 @@ export function reportOf(engine: Engine, cardId: string): string {
   const names = [...new Set(whole.map(nameOf))];
   const rounds = new Set(whole.map(({ round }) => round)).size;
   const command = passedCheck(engine, cardId);
-  const open = openFindings(engine, cardId);
+  const open = openFindings(verdicts);
   const unchecked = lastWords(verdicts).flatMap((verdict) => (verdict.unchecked ? [`**${nameOf(verdict)}** couldn't check: ${verdict.unchecked}`] : []));
   return [
     store.task(cardId)!.summary,

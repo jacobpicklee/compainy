@@ -33,6 +33,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Dependencies | `src/server/engine/dependencies.ts` | Finds known vulnerabilities that a card's lockfiles add |
 | Checking | `src/server/engine/check.ts` | What happens between a hand-in and a round of checking: the merge with the default branch, and the company's check command |
 | Report | `src/server/engine/report.ts` | Puts what was found in words, and together for the owner |
+| Open or settled | `src/shared/verdicts.ts` | Which of what was found is still open. The report and the website both use it |
 | Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
 | Pictures | `src/server/pictures.ts` | Takes pictures from agents and stores them |
 | Leftovers | `src/server/leftovers.ts` | Finds old build leftovers, and which of them are safe to throw away |
@@ -170,6 +171,8 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
   card goes to the owner. Otherwise the developer gets everything at once, and fixes it or says why not. In the
   next round only those who found something look again, with what all found before and the developer's
   answer. If only Markdown changed, only the Code Reviewer looks.
+- **Something found is settled** once the same checker has looked again and doesn't bring it up. A look at only a
+  merge settles nothing of the whole card.
 - **After three rounds** the card goes to the owner with what is still open, and `autoMerge` leaves it alone.
 - **The report** is put together by ordinary code: the developer's summary, who checked, what is still open and
   what nobody could check. So it can't leave out what somebody found.
@@ -311,6 +314,12 @@ week's Monday.
   `src/web/lib/room.ts` turns a company's state into the room: who does what, who stands at the
   owner's desk, the cards on the wall and the papers in the tray. It's pure, and so is
   `office/world.ts`, which knows who walks where.
+- **Whoever builds sits in front:** the Developer and the UI/UX Engineer, side by side, with their screens in sight.
+  The PM, QA and the Code Reviewer sit behind them. Where there's room left, the theme's own things stand.
+- **A card is sorted into tabs.** "Checks" has what everybody found, the newest round first: at once what is still
+  open and what nobody could check, and folded how they know. "Report" has the developer's summary from the first
+  hand-in on, and the whole report once the card is finished. Only old cards have "Tasks" and "Design". It opens at what
+  matters now (`firstTab` in `lib/checks.ts`).
 - **Who comes to the desk.** For a question, whoever asked it. For an approval, the PM. After a
   failure, whoever couldn't finish, or else the PM. Somebody with several cards comes once. Three
   can stand there, and the others wait at their own desk.

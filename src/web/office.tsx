@@ -16,7 +16,6 @@ import { Newspaper } from "./near/newspaper.tsx";
 import { Shelf } from "./near/shelf.tsx";
 import { Talk } from "./near/talk.tsx";
 import { Tray } from "./near/tray.tsx";
-import { Whiteboard } from "./near/whiteboard.tsx";
 import type { Use } from "./office/layout.ts";
 import { steady } from "./office/props.ts";
 import { Room, type Handoff, type Saying } from "./office/room.tsx";
@@ -67,7 +66,7 @@ export function Office({ route, state }: { route: Route | null; state: CompanySt
         {...room} {...life} theme={steady(company.theme)} lights={!company.paused} hour={hour} christmas={christmas} focus={focus} liftOpen={focus === "lift"}
         labels={{
           board: "The task board", lift: "The elevator, to other companies and the street", papers: room.papers ? "Papers on your desk to approve" : "Your tray, empty",
-          computer: "Your computer, with the company's settings", whiteboard: "The whiteboard, with the current design", shelf: "The bookshelf, with finished cards", news: "Today's paper",
+          computer: "Your computer, with the company's settings", shelf: "The bookshelf, with finished cards", news: "Today's paper",
           ideas: `The ideas board, with ${count(room.ideas?.length ?? 0, "open idea")}`,
           lights: company.paused ? "Turn the lights on and start work again" : "Turn the lights off and pause work",
         }}
@@ -105,7 +104,6 @@ function Held({ route, state, close }: Close & { route: Route }) {
         case "board": return <Board state={state} close={close} />;
         case "tray": return <Tray state={state} close={close} />;
         case "lift": return <Lift state={state} close={close} />;
-        case "whiteboard": return <Whiteboard state={state} close={close} />;
         case "shelf": return <Shelf state={state} close={close} />;
         case "ideas": return <Ideas state={state} close={close} />;
         case "news": return <Newspaper state={state} close={close} />;

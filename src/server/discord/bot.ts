@@ -492,7 +492,7 @@ export class Bot {
           ? [{ id: `looks-good:${card.id}`, label: "Looks good", look: "good" }]
           : undefined
         : need.reason === "approval"
-          ? [{ id: `approve:${card.id}`, label: company.settings.deployCommand ? "Approve and deploy" : "Approve", look: "good" }, { id: `changes:${card.id}`, label: "Request changes", look: "plain" }]
+          ? [{ id: `approve:${card.id}`, label: company.settings.deployCommand ? "Approve and deploy" : "Approve", look: "good" }, { id: `changes:${card.id}`, label: "Ask for changes", look: "plain" }]
           : [{ id: `retry:${card.id}`, label: "Try again", look: "plain" }];
       const pictures = await this.load(question ? question.pictures : need.reason === "approval" ? store.tasks(cardId).flatMap((task) => task.pictures ?? []) : []);
       const parts: Pick<Post, "content" | "pictures">[] = pieces(text, MAX_MESSAGE - 100).map((content) => ({ content }));

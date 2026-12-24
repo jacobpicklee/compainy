@@ -57,7 +57,8 @@ again, scan a new code: Safari forgets the key of a site you haven't used for a 
 
 ## Checking work
 
-The Code Reviewer reads every card and QA uses the result, but agents decide how. To be sure, give the company a check command, such as
+The Code Reviewer reads every card and QA uses the result. What they found, and what they couldn't check,
+is on the card under "Checks". But agents decide how they check. To be sure, give the company a check command, such as
 `scripts/check.sh`: click the computer on your desk, then "Company". It runs whenever
 a card is handed in, and the card reaches you only if it exits with 0. If it fails, the developer gets the end of
 its output and fixes it. It runs in the sandbox and uses nothing of your plan.
