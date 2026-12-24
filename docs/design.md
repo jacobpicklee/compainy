@@ -444,6 +444,9 @@ there, and aren't here.
   and minutes (7 days) and quarter hours (90 days) in the database. What changes slowly (hardware,
   apps, startup items, ports, security settings, storage) is looked at now and then, at low
   priority, with a time limit.
+  A source that changed is stored as a new version, says so with `basement.changed`, and waits
+  while the Mac is short of memory or hot. What can't be read says why. Other users' processes
+  can't be measured without admin rights, so they're one row together.
 - **The tech** (Ozzie) is an agent like the designer: no team, no card, no files and no
   commands, only the basement's tools (`access: "none"`). He runs when the owner talks to him, or
   to hear how a work order went. Pausing the basement stops him too. One conversation goes on
@@ -455,8 +458,12 @@ there, and aren't here.
   again that it is still the same process or file.
 - **The protected set** is worked out by the server: everything under `~/.t3/` and the data
   folder, the processes started from there and what they started, compAIny itself, and macOS's
-  own. Nothing in it is quit, cleaned or turned off; the owner can override it in the room, one
-  action at a time.
+  own. Also what started those processes, programs they're connected to, programs installed from a
+  project (a link to it, or the same file as its build), and launch agents that name one. What only
+  looks related, such as a program with a project's name, is suggested, and counts once the owner
+  confirms it. Nothing in the set is quit, cleaned or turned off; the owner can override it in the
+  room, one action at a time. `Basement.protects` is asked right before acting: it looks at the
+  processes again, and until everything was looked at once after a start, it says yes to all.
 - **Local-only.** Some work orders can be answered only in the room, never on Discord: anything
   that needs the admin password, removing more than 20 GB in a day, turning off a startup item
   the basement didn't make, and overriding the protected set. The admin password is typed for one

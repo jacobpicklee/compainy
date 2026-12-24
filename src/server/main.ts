@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { HTMLBundle } from "bun";
 import { keyLink, localAddress } from "../shared/auth.ts";
+import { Basement } from "./basement/index.ts";
+import { servedPorts } from "./basement/observe/served.ts";
 import { startDiscord } from "./discord/index.ts";
 import { Engine } from "./engine/index.ts";
 import { messageOf } from "./errors.ts";
@@ -30,6 +32,15 @@ async function loadWebsite(): Promise<HTMLBundle | undefined> {
   return ((await import(path)) as { default: HTMLBundle }).default;
 }
 
+/** The agents can work without it, so whatever is wrong with it doesn't stop the server. */
+function openBasement(store: Store, home: string): Basement | undefined {
+  try {
+    return new Basement({ store, home, served: servedPorts });
+  } catch (error) {
+    console.error("The basement couldn't open:", error);
+  }
+}
+
 async function main(): Promise<() => Promise<void>> {
   const port = Number(process.env.PORT || 4600);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("PORT must be a number from 0 to 65535.");
@@ -41,18 +52,20 @@ async function main(): Promise<() => Promise<void>> {
   const home = realpathSync(folder);
   const store = new Store(home);
   const engine = new Engine({ store, runner, home, fake: Boolean(process.env.COMPAINY_FAKE) });
+  const basement = openBasement(store, home);
   let server: ReturnType<typeof startServer>;
   let key: string;
   const addresses = new ServeAddresses(() => server.port!);
   try {
     key = ensureKey(home);
     // First the port, so a server that can't be reached starts no work.
-    server = startServer({ engine, port, key, website, addresses, development: process.execArgv.includes("--hot") });
+    server = startServer({ engine, basement, port, key, website, addresses, development: process.execArgv.includes("--hot") });
   } catch (error) {
     store.close();
     throw error;
   }
   await engine.start();
+  basement?.start();
   noteRunning(home, server.port!);
   console.log(`compAIny is running${process.env.COMPAINY_FAKE ? " with pretend agents" : ""}. Open it with this link, which signs you in:\n\n  ${keyLink(localAddress(server.port!), key)}\n`);
   // Not waited for: the server is ready, with or without Tailscale.
@@ -68,6 +81,7 @@ async function main(): Promise<() => Promise<void>> {
     // The agents first: one that was still running could take the port and be handed the key.
     await engine.stop();
     await server.stop(true);
+    await basement?.stop();
     store.close();
   };
 }
