@@ -4,6 +4,7 @@ A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager passes each to one of two developers, who builds all of it, and
 a Code Reviewer and a QA tester check the result side by side. If the company has them, a UI/UX Engineer
 takes care of what people see, and the Janitor throws away old build leftovers. The website is a pixel-art office building where you see them at work.
+In its basement, a tech support agent looks after the Mac itself.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
 
@@ -41,6 +42,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Discord | `src/server/discord/` | Passes messages between the owner's Discord server and the engine |
 | Runner | `src/server/runner/` | Runs one agent turn: `claude.ts` or `fake.ts` |
 | HTTP | `src/server/http.ts`, `main.ts` | API, WebSocket, serves the website |
+| The basement | `src/shared/basement.ts`, `src/server/basement/`, `src/web/basement/` | Tech support for the Mac: measuring, what's on it, acting under a policy, the tech |
 | Website | `src/web/` | React. The drawing is in `office/`, what you hold close in `near/`, and everything without a page in `lib/` |
 
 Data lives in `~/.compainy` (override with `COMPAINY_HOME`): `compainy.db` and
@@ -427,6 +429,47 @@ companies go on working.
   where another program could serve a page on the same port. This only holds while agents
   can't read the data folder or the owner's browser profile, so the sandbox has to deny both.
 - Text from cards, code and messages is shown as Markdown without raw HTML.
+
+## The basement
+
+Tech support for the Mac that compAIny runs on. It took over from mac-commander, a separate Go
+daemon with its own dashboard and Discord bot, so that everything is in one place. It does what
+mac-commander had built: measuring, what is on the Mac, talking with a tech, Discord, and acting
+safely. Dialogs, screenshots, incidents, the daily digest and autopilot rules were never built
+there, and aren't here.
+
+- **Measuring is code; the tech does the thinking.** The server measures the Mac through
+  `bun:ffi` (libproc, sysctl, Mach, IOKit), never by starting a program on a timer: every 2
+  seconds while somebody watches the basement, every 15 otherwise. The last hour stays in memory,
+  and minutes (7 days) and quarter hours (90 days) in the database. What changes slowly (hardware,
+  apps, startup items, ports, security settings, storage) is looked at now and then, at low
+  priority, with a time limit.
+- **The tech** (Ozzie) is an agent like the designer: no team, no card, no files and no
+  commands, only the basement's tools (`access: "none"`). He runs when the owner talks to him, or
+  to hear how a work order went. Pausing the basement stops him too. One conversation goes on
+  between the room and Discord, and the owner can start it over.
+- **Policy is code.** Every action has a tier, and the policy decides before anything runs, in
+  this order: forbidden (T3) is refused, protected is refused, then the mode and the rules say
+  whether it runs or waits for the owner. The tech can propose, never decide: what needs the
+  owner becomes a work order, and the server runs exactly what was approved, after checking
+  again that it is still the same process or file.
+- **The protected set** is worked out by the server: everything under `~/.t3/` and the data
+  folder, the processes started from there and what they started, compAIny itself, and macOS's
+  own. Nothing in it is quit, cleaned or turned off; the owner can override it in the room, one
+  action at a time.
+- **Local-only.** Some work orders can be answered only in the room, never on Discord: anything
+  that needs the admin password, removing more than 20 GB in a day, turning off a startup item
+  the basement didn't make, and overriding the protected set. The admin password is typed for one
+  work order, goes to `sudo -S` on stdin, and is forgotten. It is never stored, logged, shown to
+  the tech or sent to Discord.
+- **Reversible first.** Files go to the Trash and can be put back, startup items go into the cage
+  (quarantine), quit apps can be opened again. Every call is in the logbook (append-only), with
+  its undo where there is one.
+- **With pretend agents** (`COMPAINY_FAKE=1`) nothing is done to the Mac: actions only say what
+  they would have done.
+- **Discord.** The tech posts in a channel of his own, `tech-support`, and reads only the owner
+  there. Work orders come with buttons; local-only ones only with Deny. Notices obey quiet hours
+  and a limit per hour.
 
 ## Later
 
