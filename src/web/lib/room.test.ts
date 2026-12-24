@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { Agent, Card, Company, NeedsYou, Role } from "../../shared/types.ts";
 import { agent, card, company, idea, message, snapshot, turn } from "./fixtures.ts";
-import { colourOf, currentPlans, happenings, noticesFor, roomOf, visits } from "./room.ts";
+import { colourOf, happenings, noticesFor, roomOf, visits } from "./room.ts";
 import { fromSnapshot } from "./state.ts";
 
 const person = (role: Role, name: string, more: Partial<Agent> = {}) => agent({ id: role, role, name, ...more });
-const agents = [person("qa", "Juno"), person("pm", "Mabel"), person("architect", "Anselm"), person("senior_dev", "Petra"), person("junior_dev", "Wick")];
+const agents = [person("qa", "Juno"), person("pm", "Mabel"), person("reviewer", "Odile"), person("senior_dev", "Petra"), person("uiux", "Linnea")];
 const office = (more: Parameters<typeof snapshot>[0]) => fromSnapshot(snapshot({ agents, ...more }));
 const needing = (number: number, needsYou: Partial<NeedsYou>, more: Partial<Card> = {}) =>
   card({ id: `c${number}`, number, column: "qa", needsYou: { reason: "question", text: "Hm?", messageId: null, ...needsYou }, ...more });
@@ -13,8 +13,8 @@ const who = (state: ReturnType<typeof office>) => Object.fromEntries(Object.entr
 
 describe("who comes to the owner's desk", () => {
   test("whoever asked, also when they are stuck", () => {
-    const messages = [message({ id: "m1", from: "junior_dev" }), message({ id: "m2", from: "architect" })];
-    expect(who(office({ messages, cards: [needing(1, { messageId: "m1" }), needing(2, { reason: "stuck", messageId: "m2" })] }))).toEqual({ junior_dev: [1], architect: [2] });
+    const messages = [message({ id: "m1", from: "uiux" }), message({ id: "m2", from: "reviewer" })];
+    expect(who(office({ messages, cards: [needing(1, { messageId: "m1" }), needing(2, { reason: "stuck", messageId: "m2" })] }))).toEqual({ uiux: [1], reviewer: [2] });
   });
 
   test("for a question that's too old to be loaded, whoever waits on the card, or else the PM", () => {
@@ -30,12 +30,12 @@ describe("who comes to the owner's desk", () => {
 
   test("whoever couldn't finish, by name or by their last bad turn", () => {
     const turns = [
-      turn({ id: "u1", cardId: "c2", agentId: "architect", startedAt: 1, outcome: "error" }),
+      turn({ id: "u1", cardId: "c2", agentId: "reviewer", startedAt: 1, outcome: "error" }),
       turn({ id: "u2", cardId: "c2", agentId: "qa", startedAt: 2, outcome: "max_turns" }),
       turn({ id: "u3", cardId: "c2", agentId: "pm", startedAt: 3, outcome: "completed" }),
     ];
-    const cards = [needing(1, { reason: "failed", text: "Wick couldn't finish. No idea why." }), needing(2, { reason: "failed" }), needing(3, { reason: "failed" })];
-    expect(who(office({ turns, cards }))).toEqual({ junior_dev: [1], qa: [2], pm: [3] });
+    const cards = [needing(1, { reason: "failed", text: "Linnea couldn't finish. No idea why." }), needing(2, { reason: "failed" }), needing(3, { reason: "failed" })];
+    expect(who(office({ turns, cards }))).toEqual({ uiux: [1], qa: [2], pm: [3] });
   });
 
   test("nobody for work held by the daily limit, or for a card that's over", () => {
@@ -47,15 +47,15 @@ describe("the room", () => {
   test("shows the team in order, with what they do", () => {
     const busy = person("qa", "Juno", { activity: { state: "running", detail: "Running bun test", cardId: "c1", taskId: null, since: 0 } });
     const { team } = roomOf(office({ agents: [busy, ...agents.slice(1)] }), 0);
-    expect(team.map(({ role }) => role)).toEqual(["pm", "architect", "senior_dev", "junior_dev", "qa"]);
-    expect(team[4]).toMatchObject({ state: "running", asking: false, about: "Juno, QA. Running bun test, for card 1, Undo" });
+    expect(team.map(({ role }) => role)).toEqual(["pm", "senior_dev", "qa", "reviewer", "uiux"]);
+    expect(team[2]).toMatchObject({ state: "running", asking: false, about: "Juno, QA. Running bun test, for card 1, Undo" });
     expect(team[0]?.about).toBe("Mabel, Project Manager. Free right now");
   });
 
   test("has nobody in it who left, and nobody who left comes to the owner", () => {
-    const left = person("reviewer", "Odile", { away: true });
-    const state = office({ agents: [...agents, left, person("infosec", "Bram")], cards: [needing(1, { reason: "failed", text: "Odile couldn't finish." })] });
-    expect(roomOf(state, 0).team.map(({ role }) => role)).toEqual(["pm", "architect", "senior_dev", "junior_dev", "qa", "infosec"]);
+    const left = [person("infosec", "Bram", { away: true }), person("architect", "Anselm", { away: true })];
+    const state = office({ agents: [...agents, ...left], cards: [needing(1, { reason: "failed", text: "Anselm couldn't finish." })] });
+    expect(roomOf(state, 0).team.map(({ role }) => role)).toEqual(["pm", "senior_dev", "qa", "reviewer", "uiux"]);
     expect(who(state)).toEqual({ pm: [1] });
   });
 
@@ -90,14 +90,6 @@ describe("the room", () => {
     ];
     expect(roomOf(office({ turns }), now).paperwork).toEqual({ senior_dev: 3, qa: 1 });
   });
-
-  test("puts the design being worked on first", () => {
-    const cards = [
-      card({ id: "c1", number: 1, column: "done", design: "x" }), card({ id: "c2", number: 2, column: "approval", design: "x" }),
-      card({ id: "c3", number: 3, column: "in_progress", design: "x" }), card({ id: "c4", number: 4, column: "pm_review" }),
-    ];
-    expect(currentPlans(office({ cards })).map(({ number }) => number)).toEqual([3, 2]);
-  });
 });
 
 describe("what people act out", () => {
@@ -108,16 +100,16 @@ describe("what people act out", () => {
   test("a walk for a message between colleagues, and words for the owner", () => {
     const messages = after(
       { id: "2", from: "pm", to: "user", bubble: null, body: "**Which** one?" },
-      { id: "1", from: "pm", to: "architect", bubble: "All yours!", createdAt: now - 5 },
+      { id: "1", from: "pm", to: "reviewer", bubble: "All yours!", createdAt: now - 5 },
     );
-    expect(happenings({}, messages, state.agents, now)).toEqual([{ from: "pm", to: "architect", text: "All yours!" }, { from: "pm", to: null, text: "Which one?" }]);
+    expect(happenings({}, messages, state.agents, now)).toEqual([{ from: "pm", to: "reviewer", text: "All yours!" }, { from: "pm", to: null, text: "Which one?" }]);
   });
 
   test("nothing for old, known, silent or the owner's own messages", () => {
-    const known = after({ id: "1", to: "architect", bubble: "Hi" });
+    const known = after({ id: "1", to: "reviewer", bubble: "Hi" });
     const messages = {
-      ...after({ id: "1", to: "architect", bubble: "Hi", answeredAt: now }),
-      ...after({ id: "2", to: "architect", bubble: "Hi", createdAt: now - 60_000 }, { id: "3", to: "architect" }, { id: "4", from: "user", to: "pm", bubble: "Hi" }),
+      ...after({ id: "1", to: "reviewer", bubble: "Hi", answeredAt: now }),
+      ...after({ id: "2", to: "reviewer", bubble: "Hi", createdAt: now - 60_000 }, { id: "3", to: "reviewer" }, { id: "4", from: "user", to: "pm", bubble: "Hi" }),
     };
     expect(happenings(known, messages, state.agents, now)).toEqual([]);
   });

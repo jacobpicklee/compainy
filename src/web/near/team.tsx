@@ -11,7 +11,9 @@ import { Scroll } from "./near.tsx";
 
 const MODELS: Record<string, string> = {
   "claude-fable-5-2": "Fable 5.2",
+  "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
+  "claude-sonnet-5-6": "Sonnet 5.6",
   "claude-sonnet-5-5": "Sonnet 5.5",
   "claude-haiku-5-5": "Haiku 5.5",
 };
@@ -139,9 +141,9 @@ function AgentForm({ agent, hidden, back, mark, children }: Page & { agent: Agen
 }
 
 const WORK: Record<OptionalRole, string> = {
-  reviewer: "Reads the code of every task before QA tests it. This adds some time and usage to each card.",
+  reviewer: "Reads the code of every finished card, while QA uses the result. This adds some time and usage to each card.",
   infosec: "Checks every finished card for security problems. This adds some time and usage to each card.",
-  uiux: "Shows you a mock-up of new screens, then builds them. They only work on cards that change what people see.",
+  uiux: "Shows you a mock-up of new screens, and builds the cards that are mostly about what people see.",
   muse: "Looks at your project every morning and suggests up to three ideas. Only you can make one a card. This uses about one short turn a day.",
   janitor: "Throws away old builds every night, when no card is in progress. Only what's on your list. This uses no Claude at all.",
   coach: "Reads every Monday why work was sent back, tells you how the week went, and suggests at most one change to the project that keeps a mistake from happening again. Only you can make it a card. This uses about one short turn a week.",

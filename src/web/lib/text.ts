@@ -1,9 +1,9 @@
-import type { ActivityState, Agent, Idea, Role, TurnOutcome } from "../../shared/types.ts";
+import type { ActivityState, Agent, Hireable, Idea, Role, TurnOutcome } from "../../shared/types.ts";
 
 export const ROLE_NAMES: Record<Role, string> = {
   pm: "Project Manager",
   architect: "Architect",
-  senior_dev: "Senior Developer",
+  senior_dev: "Developer",
   junior_dev: "Junior Developer",
   qa: "QA",
   reviewer: "Code Reviewer",
@@ -16,7 +16,7 @@ export const ROLE_NAMES: Record<Role, string> = {
 export const ROLE_ORDER = Object.keys(ROLE_NAMES) as Role[];
 export const byRole = (a: Agent, b: Agent) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role);
 /** Who works here now, in order. */
-export const teamOf = (agents: Agent[]) => agents.filter(({ away }) => !away).sort(byRole);
+export const teamOf = (agents: Agent[]) => agents.filter((agent): agent is Agent & { role: Hireable } => !agent.away).sort(byRole);
 
 export const DOING: Record<ActivityState, string> = {
   idle: "Free right now", thinking: "Thinking", reading: "Reading", typing: "Writing", running: "Running a command", talking: "Talking", waiting: "Waiting for an answer",
@@ -58,7 +58,7 @@ export function size(bytes: number): string {
 }
 
 const JOBS: Record<string, string> = {
-  "pm.review": "Writing the requirements",
+  "pm.review": "Looking at the card",
   "pm.wrap_up": "Writing the report",
   "uiux.mockup": "Making a mock-up",
   "qa.reproduce": "Reproducing the bug",

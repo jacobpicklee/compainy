@@ -19,16 +19,15 @@ const create = async () => {
 const passed: CommandResult = { outcome: "passed", output: "" };
 const failed: CommandResult = { outcome: "failed", output: "```\n\u001b[31mexpected 2, got 3\u001b[0m" };
 const turnsWith = (tool: string) => world.requests.filter((request: RunRequest) => request.tools.some(({ name }) => name === tool));
-const fixes = (id: string) => world.store.tasks(id).filter(({ title }) => title === "Make the check pass");
+const fixes = () => world.requests.filter(({ prompt }) => prompt.includes("## What the check printed"));
 const untilAborted = ({ signal }: CommandRequest) =>
   new Promise<CommandResult>((resolve) => signal.addEventListener("abort", () => resolve({ outcome: "aborted", output: "" })));
 
-test("the check runs on the merged tasks before the Architect signs off, and what it leaves behind is gone", async () => {
+test("the check runs before anybody looks at the work, and what it leaves behind is gone", async () => {
   await create();
   world.command = async ({ cwd }) => {
     expect(world.card(id).checking).toBe(true);
-    expect(world.store.tasks(id).every(({ status }) => status === "merged")).toBe(true);
-    expect(turnsWith("sign_off")).toHaveLength(0);
+    expect(turnsWith("submit_review")).toHaveLength(0);
     expect(existsSync(join(cwd, "fake-work"))).toBe(true);
     await writeFile(join(cwd, "coverage.txt"), "87%");
     return passed;
@@ -38,9 +37,8 @@ test("the check runs on the merged tasks before the Architect signs off, and wha
   expect(world.commands.map(({ command }) => command)).toEqual([CHECK]);
   expect((await world.engine.diff(id)).patch).not.toContain("coverage.txt");
 
-  const says = `The server ran \`${CHECK}\` on the combined result, and it passed.`;
-  expect(turnsWith("sign_off")[0]!.prompt).toContain(says);
-  expect(turnsWith("submit_report")[0]!.prompt).toContain(says);
+  for (const { prompt } of turnsWith("submit_review")) expect(prompt).toContain(`The server ran \`${CHECK}\` on this work, and it passed.`);
+  expect(world.card(id).report).toContain("The project's own check passed.");
   expect(turnsWith("submit_work")[0]!.systemPrompt).toContain(`the server runs \`${CHECK}\``);
 });
 
@@ -52,18 +50,18 @@ test("without a check command nothing runs, and nobody is told about one", async
   for (const { systemPrompt, prompt } of world.requests) expect(systemPrompt + prompt).not.toMatch(/the server r[ua]ns? `/i);
 });
 
-test("a check that fails becomes a task for the Senior Developer, and runs again", async () => {
+test("a check that fails goes back to the developer, and runs again", async () => {
   await create();
   world.command = async () => (world.commands.length === 1 ? failed : passed);
   const { id } = world.add("Add a thing");
   await world.needs(id, "approval");
   expect(world.commands).toHaveLength(2);
-  expect(turnsWith("sign_off")).toHaveLength(1);
-  const [fix, ...more] = fixes(id);
-  expect(more).toHaveLength(0);
-  expect(fix).toMatchObject({ status: "merged", assigneeId: world.agent("senior_dev").id });
+  // Nobody looked at work that didn't pass.
+  expect(turnsWith("submit_review")).toHaveLength(2);
+  expect(fixes()).toHaveLength(1);
+  expect(fixes()[0]).toMatchObject({ role: "senior_dev" });
   // Output with a fence in it stays inside its own.
-  expect(fix!.description).toEndWith("````\n```\nexpected 2, got 3\n````");
+  expect(fixes()[0]!.prompt).toContain("````\n```\nexpected 2, got 3\n````");
 });
 
 test("a check that keeps failing comes to the owner, through a restart, and trying again starts over", async () => {
@@ -76,7 +74,7 @@ test("a check that keeps failing comes to the owner, through a restart, and tryi
   expect(text).toContain('"expected 2, got 3"');
   expect(await readFile(text.split("more of it is in ")[1]!.replace(/^~/, homedir()), "utf8")).toBe("```\nexpected 2, got 3\n");
   expect(world.commands).toHaveLength(3);
-  expect(turnsWith("sign_off")).toHaveLength(0);
+  expect(turnsWith("submit_review")).toHaveLength(0);
 
   await world.restart();
   await Bun.sleep(100);
@@ -84,7 +82,7 @@ test("a check that keeps failing comes to the owner, through a restart, and tryi
   world.command = async () => (world.commands.length === 4 ? failed : passed);
   expect(world.engine.retry(id).needsYou).toBeNull();
   await world.needs(id, "approval");
-  expect(fixes(id)).toHaveLength(3);
+  expect(fixes()).toHaveLength(3);
 });
 
 test("a check cut short by a restart runs again, and cancelling the card stops it", async () => {
@@ -106,7 +104,7 @@ test("a check that can't run comes to the owner at once, and goes away with the 
   world.command = async () => ({ outcome: "error", output: "The macOS sandbox can't start." });
   const { id } = world.add("Add a thing");
   expect((await world.needs(id, "failed")).needsYou!.text).toBe("The check couldn't be run. The macOS sandbox can't start.");
-  expect(fixes(id)).toHaveLength(0);
+  expect(fixes()).toHaveLength(0);
   await world.engine.updateCompany(world.company.id, { settings: { checkCommand: "" } });
   await world.needs(id, "approval");
 });
@@ -125,5 +123,19 @@ test("a paused company starts no check, and a changed command replaces the one t
   await world.engine.updateCompany(world.company.id, { paused: false });
   await world.needs(id, "approval");
   expect(world.commands.map(({ command }) => command)).toEqual([CHECK, "make check"]);
-  expect(fixes(id)).toHaveLength(0);
+  expect(fixes()).toHaveLength(0);
+});
+
+test("the check runs again after a fix, and has to pass on what a conflict was sorted out to", async () => {
+  await create();
+  world.command = async () => passed;
+  const { id } = world.add("Add a thing [fail-qa] [conflict]");
+  await world.needs(id, "approval");
+  expect(world.commands).toHaveLength(2);
+  await Bun.write(join(world.repo, "fake-work/shared.txt"), "Mine\n");
+  await ownerGit(world.repo, "add", ".");
+  await ownerGit(world.repo, "commit", "--quiet", "-m", "Mine");
+  await world.engine.approve(id);
+  await world.needs(id, "approval");
+  expect(world.commands).toHaveLength(3);
 });

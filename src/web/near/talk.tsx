@@ -5,7 +5,7 @@ import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { Link, urls } from "../lib/router.tsx";
 import { lastWords, openIdeas, visits } from "../lib/room.ts";
-import { isOpen, shorten, type CompanyState } from "../lib/state.ts";
+import { developerOf, isOpen, shorten, type CompanyState } from "../lib/state.ts";
 import { count, DOING, ROLE_NAMES } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { Ago, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
@@ -65,6 +65,8 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
   const by = agent.role === "coach" ? "coach" : undefined;
   const ideas = agent.role === "muse" || by ? openIdeas(state).filter((idea) => idea.by === by).length : 0;
   const discusses = agent.role === "pm" || agent.role === "muse";
+  // Finished cards can be talked about too, but come last.
+  const built = Object.values(state.cards).filter((one) => one.column !== "cancelled" && developerOf(one, state)?.id === agent.id).sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.updatedAt - a.updatedAt);
   return (
     <>
       <p>
@@ -77,8 +79,8 @@ function Chat({ agent, state, close }: Close & { agent: Agent }) {
       {ideas > 0 && <p><Link to={urls.thing(agent.companyId, "ideas")} replace>{count(ideas, by ? "open suggestion" : "open idea")}</Link> on the board.</p>}
       {discusses ? (
         <Discuss agent={agent} state={state} />
-      ) : agent.role === "architect" ? (
-        <Write agent={agent} state={state} first={card} close={close} />
+      ) : built.length > 0 ? (
+        <Write agent={agent} cards={built} first={card} close={close} />
       ) : agent.role === "janitor" ? (
         <CleaningUp agent={agent} state={state} />
       ) : (
@@ -127,15 +129,12 @@ function Discuss({ agent, state }: { agent: Agent; state: CompanyState }) {
   );
 }
 
-function Write({ agent, state, first, close }: Close & { agent: Agent; first: Card | undefined }) {
+function Write({ agent, cards, first, close }: Pick<Close, "close"> & { agent: Agent; cards: Card[]; first: Card | undefined }) {
   const { live } = useApp();
-  // Finished cards can be talked about too, but come last.
-  const cards = Object.values(state.cards).filter(({ column }) => column !== "cancelled").sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.updatedAt - a.updatedAt);
   const [cardId, setCardId] = useState(first?.id ?? cards[0]?.id);
   const [text, setText] = useDraft(`talk:${agent.id}`);
   const { busy, error, run } = useAction();
-  const card = cards.find(({ id }) => id === cardId) ?? cards[0];
-  if (!card) return <p>There's no card to talk about. <Link to={urls.thing(agent.companyId, "board")} replace>Pin one to the board</Link> first.</p>;
+  const card = cards.find(({ id }) => id === cardId) ?? cards[0]!;
   return (
     <form
       className="fields"

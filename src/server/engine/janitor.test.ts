@@ -108,7 +108,7 @@ test("a card in progress holds the Janitor back, and they go later that day", as
   await Bun.sleep(80);
   expect(world.engine.status().queuedJobs).toBe(0);
   expect(await cleaning(world.engine, id())).toMatchObject({ blocked: `Card ${card.number} is in progress.`, going: [{ path: "target/old-one" }], last: null });
-  expect(clean()).rejects.toMatchObject({ status: 409, message: "Card 1 is in progress." });
+  await expect(clean()).rejects.toMatchObject({ status: 409, message: "Card 1 is in progress." });
   // A blocked round doesn't keep the engine busy with itself.
   let ticks = 0;
   const status = world.engine.status.bind(world.engine);
@@ -133,8 +133,8 @@ test("a card that waits for approval doesn't, and keeps its worktree, but an ans
   await age(join(worktree, "target/old-one"));
 
   world.script = untilAborted;
-  world.engine.sendMessage(card.id, { to: world.agent("architect").id, body: "Why?" });
-  await until("the Architect is at work", () => world.engine.isBusy(world.agent("architect").id));
+  world.engine.sendMessage(card.id, { to: world.agent("senior_dev").id, body: "Why?" });
+  await until("the Architect is at work", () => world.engine.isBusy(world.agent("senior_dev").id));
   at(four());
   await Bun.sleep(50);
   expect((await cleaning(world.engine, id())).blocked).toBe("Somebody is working on card 1.");
@@ -171,7 +171,7 @@ test("two rounds never run at once, and nobody cleans where nobody has the job",
   await create();
   await build("target/old-one");
   const [first, second] = [clean(), clean()];
-  expect(second).rejects.toMatchObject({ status: 409, message: "The Janitor is cleaning already." });
+  await expect(second).rejects.toMatchObject({ status: 409, message: "The Janitor is cleaning already." });
   expect((await first).going).toEqual([]);
   expect(reports()).toHaveLength(1);
 
@@ -179,7 +179,7 @@ test("two rounds never run at once, and nobody cleans where nobody has the job",
   world.engine.staff(id(), { role: "janitor", hired: false });
   at(four());
   await quietly();
-  expect(clean()).rejects.toMatchObject({ status: 409, message: "Nobody has the job of Janitor here." });
+  await expect(clean()).rejects.toMatchObject({ status: 409, message: "Nobody has the job of Janitor here." });
   expect(isThere("target/old-two")).toBe(true);
 });
 
@@ -257,12 +257,12 @@ test("a deploy and a round never run at once", async () => {
   await world.engine.approve(card.id);
   await until("it deploys", () => existsSync(join(world.root, "runs")));
   at(four());
-  expect(clean()).rejects.toThrow("Card 1 is merged but not live yet.");
+  await expect(clean()).rejects.toThrow("Card 1 is merged but not live yet.");
   await rm(join(world.root, "slow"));
   await world.needs(card.id, "failed");
   // The checkout may be in between.
   await Bun.sleep(50);
-  expect(clean()).rejects.toThrow("Card 1 is merged but not live yet.");
+  await expect(clean()).rejects.toThrow("Card 1 is merged but not live yet.");
   expect(isThere("target/old-one")).toBe(true);
 
   // A round that is throwing things away holds up the deploy.

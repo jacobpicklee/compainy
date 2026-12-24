@@ -108,7 +108,7 @@ test("Muse waits while the company is paused, over budget or held back by a plan
 test("Muse comes after the cards, and takes a place among the turns", async () => {
   await create();
   world.engine.updateSettings({ maxConcurrentTurns: 1 });
-  world.script = (request) => (isTurn(request, "submit_requirements") || isDaily(request) ? untilAborted(request) : undefined);
+  world.script = (request) => (isTurn(request, "pass_on") || isDaily(request) ? untilAborted(request) : undefined);
   const card = world.add("One");
   at(nine());
   await until("the PM is at work", () => world.engine.isBusy(world.agent("pm").id));
@@ -388,7 +388,7 @@ test("data from before there was a Muse works as it did, and the PM still answer
   db.close();
   world.now = nine();
   await world.boot();
-  expect(world.engine.snapshot(world.company.id)).toMatchObject({ ideas: [], agents: { length: 10 } });
+  expect(world.engine.snapshot(world.company.id)).toMatchObject({ ideas: [], agents: { length: 7 } });
   await world.engine.updateCompany(world.company.id, { settings: { dailyBudgetUsd: 5 } });
   await until("the PM answered", () => answersTo(id)[0]);
   expect(world.requests.at(-1)!.prompt).not.toContain("Muse");

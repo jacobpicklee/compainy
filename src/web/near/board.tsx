@@ -71,7 +71,8 @@ function Lane({ column, cards, tasks, agents, children }: { column: Column; card
 
 function CardNote({ card, tasks, agents }: { card: Card; tasks: Task[]; agents: Agent[] }) {
   const needs = needsOwner(card);
-  const live = tasks.filter(({ status }) => status !== "cancelled").sort((a, b) => a.number - b.number);
+  // Only an old card has several. Otherwise the column says it all.
+  const live = tasks.filter(({ id, status }) => id !== card.id && status !== "cancelled").sort((a, b) => a.number - b.number);
   const passed = live.filter(({ status }) => status === "merged").length;
   return (
     <Link

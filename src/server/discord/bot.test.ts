@@ -2,7 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DiscordAPIError } from "@discordjs/rest";
-import type { Idea } from "../../shared/types.ts";
+import type { CompanySettings, Idea } from "../../shared/types.ts";
 import { newMessage } from "../engine/index.ts";
 import { call, ok, until, World } from "../engine/testing.ts";
 import { png } from "../png.ts";
@@ -362,10 +362,27 @@ test("the PM who can't answer now is excused", async () => {
   expect(discord.places.some(({ isThread }) => isThread)).toBe(false);
 });
 
+test("each reason why the company waits is told once a day", async () => {
+  await create();
+  const told = (text: string) => discord.posts.filter(({ as, content }) => as !== "bot" && content.includes(text)).length;
+  const settings = (changes: Partial<CompanySettings>) => world.engine.updateCompany(world.company.id, { settings: changes });
+  await settings({ dailyBudgetUsd: 0 });
+  world.add("One");
+  await until("the budget is told", () => told("budget") === 1);
+  await settings({ dailyBudgetUsd: 50, readPaths: [join(world.root, "not-there")] });
+  await until("the folder is told too", () => told("not-there is missing") === 1);
+  await settings({ dailyBudgetUsd: 0 });
+  await until("the card says it's the budget again", () => world.store.cards(world.company.id)[0]!.needsYou!.text.includes("budget"));
+  await settings({ dailyBudgetUsd: 50 });
+  await until("and the folder", () => world.store.cards(world.company.id)[0]!.needsYou!.text.includes("not-there"));
+  await Bun.sleep(100);
+  expect([told("budget"), told("not-there is missing")]).toEqual([1, 1]);
+});
+
 // ---- Everybody's own channel --------------------------------------------------------
 
 /** Somebody asks the owner about a card, as if their turn had. Returns the question's id. */
-function ask(cardId: string, role: "architect" | "qa" | "uiux", body: string): string {
+function ask(cardId: string, role: "senior_dev" | "qa" | "uiux", body: string): string {
   const { id } = world.agent(role);
   const question = newMessage({ companyId: world.company.id, cardId, from: id, to: "user", kind: "question", body });
   world.store.tx(() => {
@@ -438,11 +455,11 @@ test("the others get a channel with their first question, and answers and button
   await create();
   const { id } = await still();
   expect(tree()).toEqual(["Testers", "Testers/pm", "Testers/design"]);
-  const question = ask(id, "architect", "One table or two?");
-  const { name } = world.agent("architect");
+  const question = ask(id, "senior_dev", "One table or two?");
+  const { name } = world.agent("senior_dev");
   const { channel: place } = await posted("One table or two?");
-  expect(await posted(`I'm ${name}, Architect at Testers`)).toMatchObject({ as: name, channel: channel("architect") });
-  expect(threads("architect").map(({ id }) => id)).toEqual([place]);
+  expect(await posted(`I'm ${name}, Developer at Testers`)).toMatchObject({ as: name, channel: channel("developer") });
+  expect(threads("developer").map(({ id }) => id)).toEqual([place]);
   expect(discord.places.some(({ name }) => name === "qa")).toBe(false);
 
   const said = write(place, "Two");
@@ -463,7 +480,7 @@ test("the others get a channel with their first question, and answers and button
   await world.engine.cancel(id);
   await until("all are put away", () => discord.places.every(({ isThread, archived }) => !isThread || archived));
   expect(saying("This card was cancelled.").map(({ as, channel }) => [as, channel]).sort()).toEqual(
-    (["pm", "architect", "qa"] as const).map((role) => [world.agent(role).name, threads(role)[0]!.id]).sort(),
+    ([["pm", "pm"], ["senior_dev", "developer"], ["qa", "qa"]] as const).map(([role, name]) => [world.agent(role).name, threads(name)[0]!.id]).sort(),
   );
 });
 
@@ -499,7 +516,7 @@ test("who isn't waiting for an answer says where to write instead, also after a 
   // What somebody else asks can only be answered in their thread. The PM listens in theirs anyway.
   finish(id);
   const done = await waitsForApproval();
-  const open = ask(id, "architect", "One table or two?");
+  const open = ask(id, "senior_dev", "One table or two?");
   await posted("One table or two?");
   write(place, "Two");
   write(done.channel, "Three");
@@ -512,10 +529,10 @@ test("who isn't waiting for an answer says where to write instead, also after a 
 test("a question is asked again when its channel was removed, even if the line breaks meanwhile", async () => {
   await create();
   const { id } = await still();
-  ask(id, "architect", "One table or two?");
+  ask(id, "senior_dev", "One table or two?");
   await posted("One table or two?");
   await bot.idle();
-  discord.remove("architect");
+  discord.remove("developer");
   const { createHook } = discord;
   discord.createHook = async () => {
     discord.createHook = createHook;
@@ -524,12 +541,12 @@ test("a question is asked again when its channel was removed, even if the line b
   bot.ready();
   await until("it's there again", () => saying("One table or two?").length === 2);
   await bot.idle();
-  expect(discord.places.filter(({ name }) => name === "architect")).toHaveLength(1);
-  const said = write(threads("architect")[0]!.id, "Two");
+  expect(discord.places.filter(({ name }) => name === "developer")).toHaveLength(1);
+  const said = write(threads("developer")[0]!.id, "Two");
   await until("the answer was taken", () => discord.reactions.includes(`✅ ${said.id}`));
 
   // Without an open question, nobody needs it.
-  discord.remove("architect");
+  discord.remove("developer");
   bot.ready();
   await bot.idle();
   expect(tree()).toEqual(["Testers", "Testers/pm", "Testers/design"]);
@@ -698,8 +715,8 @@ test("more pictures than fit in one message are spread, with the buttons last", 
       return picture;
     }),
   );
-  const task = world.engine.addServerTask(id, { title: "T", description: "D", acceptance: [] });
-  world.store.updateTask(task.id, { pictures });
+  world.engine.assign(id, world.agent("uiux"), "merged");
+  world.store.updateTask(id, { pictures });
   world.store.updateCard(id, { column: "approval", report: "It works." });
   world.engine.refreshNeedsYou(id);
   const done = await until("it can be approved", () => discord.posts.find(({ buttons }) => buttons?.length === 2));
@@ -848,7 +865,7 @@ test("the Coach's weekly words and suggestion are in their channel, once, with b
   const coach = world.agent("coach");
   const card = world.add("One");
   world.store.updateCard(card.id, { column: "done" });
-  world.store.putMessage(newMessage({ companyId: card.companyId, cardId: card.id, from: world.agent("infosec").id, to: world.agent("pm").id, kind: "report", body: "Fine" }));
+  world.store.putMessage(newMessage({ companyId: card.companyId, cardId: card.id, from: world.agent("qa").id, to: world.agent("pm").id, kind: "report", body: "Fine" }));
   world.script = (request) =>
     request.role === "coach"
       ? call(request, "submit_coaching", { week: "**2 of 3** tasks were sent back.", suggestion: { title: "A check", summary: "No more wrong_dates.", body: "It repeats." }, bubble: "b" }).then(() => ok())

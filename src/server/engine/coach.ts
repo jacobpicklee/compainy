@@ -1,14 +1,15 @@
 // The Coach reads why work was sent back, once a week, tells the owner how the week went, and
 // suggests at most one change to the project that keeps a mistake from happening again. A
 // suggestion is an idea like Muse's, and what becomes of it is for the owner to say.
-import type { Agent, Company, Message } from "../../shared/types.ts";
+import type { Agent, Company, Message, Verdict } from "../../shared/types.ts";
 import type { OfficeTool } from "../runner/types.ts";
 import { markWeekly, weeklyDue } from "./daily.ts";
 import { dropErrand, type Errand, newErrand, startErrand } from "./errand.ts";
 import { type Engine, newMessage } from "./index.ts";
 import { COACHING_DAYS, COACHING_HOUR, COACHING_LIMITS, MAX_COACHING_MATERIAL } from "./limits.ts";
 import { addIdea, ideaInput, isMuses } from "./muse.ts";
-import { cap, coachingPrompt, dayOf, systemPrompt } from "./prompts.ts";
+import { cap, coachingPrompt, dayOf, ROLE_NAMES, systemPrompt } from "./prompts.ts";
+import { verdictText } from "./report.ts";
 import { bubble, text, type ToolMaker } from "./tools.ts";
 
 const DAY = 24 * 3_600_000;
@@ -95,7 +96,7 @@ function submitCoaching(engine: Engine, coach: Agent, tool: ToolMaker, finish: (
 // ---- What they read
 
 interface Entry {
-  kind: "review" | "qa passed" | "qa failed" | "architect" | "infosec" | "owner";
+  kind: "reviewer" | "qa" | "infosec" | "owner" | "other";
   at: number;
   title: string;
   body: string;
@@ -103,41 +104,50 @@ interface Entry {
 
 const roleOf = (team: Agent[], id: string) => team.find((agent) => agent.id === id)?.role;
 
-/** Something has been handed to the owner or checked since the Coach's last time. */
+/** Something has been checked since the Coach's last time. */
 function hasNews({ store }: Engine, companyId: string): boolean {
   const since = store.get<number>(readKey(companyId)) ?? 0;
   const team = store.agents(companyId);
   return store.cards(companyId).some(({ id }) =>
-    store.cardMessages(id).some(({ kind, from, to, createdAt }) => {
-      if (kind !== "report" || createdAt < since) return false;
-      const role = roleOf(team, from);
-      return role === "pm" ? to === "user" : role === "reviewer" || role === "qa" || role === "infosec";
-    }),
+    store.cardMessages(id).some(({ kind, from, createdAt }) => kind === "report" && createdAt >= since && ["reviewer", "qa", "infosec"].includes(roleOf(team, from) ?? "")),
   );
 }
 
-/** What was said on a card about work that wasn't right, and all that QA reported. */
+/** What somebody found, or couldn't check. */
+function entryOf(verdict: Verdict): Entry[] {
+  const { role, round, findings, unchecked, at } = verdict;
+  if (!findings.length && !unchecked) return [];
+  const by = `Round ${round}: ${ROLE_NAMES[role]}`;
+  return [{ kind: findings.length ? (role as Entry["kind"]) : "other", at, title: `${by} ${findings.length ? "sent it back" : "couldn't check everything"}`, body: verdictText(verdict) }];
+}
+
+/** What was said on a card about work that wasn't right. */
 function entriesOf({ store }: Engine, cardId: string, messages: Message[], team: Agent[]): Entry[] {
   const tasks = store.tasks(cardId);
-  // A report doesn't say whether the work passed. Its job does, and they come in the same order.
-  const verdicts = store.cardJobs(cardId).flatMap(({ taskId, result }) => (result?.type === "qa" ? [{ taskId, passed: result.passed }] : []));
-  return messages.flatMap(({ kind, from, body, taskId, createdAt: at }): Entry[] => {
+  const verdicts = tasks.flatMap(({ verdicts = [] }) => verdicts.flatMap(entryOf));
+  // On old cards, QA's report doesn't say whether the work passed. Its job does, and they come in the same order.
+  const results = store.cardJobs(cardId).flatMap(({ taskId, result }) => {
+    const { type, passed } = (result ?? {}) as { type?: string; passed?: boolean };
+    return type === "qa" ? [{ taskId, passed }] : [];
+  });
+  const said = messages.flatMap(({ kind, from, body, taskId, createdAt: at }): Entry[] => {
     const role = roleOf(team, from);
-    const task = tasks.find(({ id }) => id === taskId);
-    const on = task && `Task ${task.number}, "${task.title}"`;
     if (kind === "handoff" && from === "user") return [{ kind: "owner", at, title: "The owner wanted changes", body }];
     if (kind === "report" && role === "infosec" && body.startsWith("**Has to be fixed.**")) return [{ kind: "infosec", at, title: "InfoSec sent the card back", body }];
-    if (!task) return [];
-    if (kind === "report" && role === "reviewer" && body.startsWith("**Sent back.**")) return [{ kind: "review", at, title: `${on}: the Code Reviewer sent it back`, body }];
+    const task = tasks.find(({ id }) => id === taskId);
+    if (!task || task.id === cardId) return [];
+    const on = `Task ${task.number}, "${task.title}"`;
+    if (kind === "report" && role === "reviewer" && body.startsWith("**Sent back.**")) return [{ kind: "reviewer", at, title: `${on}: the Code Reviewer sent it back`, body }];
     // A task's first handoff only gives it to a developer.
-    if (kind === "handoff" && role === "architect" && !body.startsWith(`**Task ${task.number}: `)) return [{ kind: "architect", at, title: `${on}: the Architect decided or rewrote it`, body }];
+    if (kind === "handoff" && role === "architect" && !body.startsWith(`**Task ${task.number}: `)) return [{ kind: "other", at, title: `${on}: the Architect decided or rewrote it`, body }];
     if (kind === "report" && role === "qa") {
-      const i = verdicts.findIndex((verdict) => verdict.taskId === taskId);
-      const passed = i >= 0 && verdicts.splice(i, 1)[0]!.passed;
-      return [passed ? { kind: "qa passed", at, title: `${on}: passed QA`, body } : { kind: "qa failed", at, title: `${on}: QA sent it back`, body }];
+      const i = results.findIndex((result) => result.taskId === taskId);
+      const passed = i >= 0 && results.splice(i, 1)[0]!.passed;
+      return [passed ? { kind: "other", at, title: `${on}: passed QA`, body } : { kind: "qa", at, title: `${on}: QA sent it back`, body }];
     }
     return [];
   });
+  return [...said, ...verdicts].sort((a, b) => a.at - b.at);
 }
 
 /** Why work was sent back on the cards of the last weeks, newest first, and how often. */
@@ -156,12 +166,11 @@ function sentBack(engine: Engine, companyId: string): string {
     .map(({ card, messages, lastAt }) => ({ card, lastAt, entries: entriesOf(engine, card.id, messages, team) }));
 
   const table = [
-    "| Card | Last worked on | Now | Tasks | Sent back in review | Failed QA | Sent back by InfoSec | Changes the owner asked for | Cost |",
-    "|---|---|---|---|---|---|---|---|---|",
+    "| Card | Last worked on | Now | Sent back by the Code Reviewer | Sent back by QA | Sent back by InfoSec | Changes the owner asked for | Cost |",
+    "|---|---|---|---|---|---|---|---|",
     ...cards.map(({ card, entries, lastAt }) => {
       const count = (kind: Entry["kind"]) => entries.filter((entry) => entry.kind === kind).length;
-      const tasks = store.tasks(card.id).filter(({ status }) => status !== "cancelled").length;
-      return `| ${card.number}${mark(lastAt)} | ${dayOf(lastAt)} | ${card.column.replace("_", " ")} | ${tasks} | ${count("review")} | ${count("qa failed")} | ${count("infosec")} | ${count("owner")} | $${(usd.get(card.id) ?? 0).toFixed(2)} |`;
+      return `| ${card.number}${mark(lastAt)} | ${dayOf(lastAt)} | ${card.column.replace("_", " ")} | ${count("reviewer")} | ${count("qa")} | ${count("infosec")} | ${count("owner")} | $${(usd.get(card.id) ?? 0).toFixed(2)} |`;
     }),
   ].join("\n");
 
@@ -179,5 +188,5 @@ function sentBack(engine: Engine, companyId: string): string {
     return fitting.length ? [`### Card ${card.number}: ${card.title}`, ...fitting.reverse()] : [];
   });
   if (left) told.push(`(The oldest ${left} are left out, because there was no more room.)`);
-  return [`## The cards of the last ${COACHING_DAYS} days, newest first`, table, "## Why work was sent back, and what QA reported", ...(told.length ? told : ["Nothing."])].join("\n\n");
+  return [`## The cards of the last ${COACHING_DAYS} days, newest first`, table, "## Why work was sent back, and what couldn't be checked", ...(told.length ? told : ["Nothing."])].join("\n\n");
 }

@@ -15,20 +15,17 @@ import type {
   Turn,
 } from "../shared/types.ts";
 
+/** Everybody who checks a finished card. */
+export const CHECKS = { reviewer: "reviewer.review", qa: "qa.test", infosec: "infosec.check" } as const;
+export type Checker = keyof typeof CHECKS;
+export const isCheck = (kind: JobKind): kind is (typeof CHECKS)[Checker] => Object.values<JobKind>(CHECKS).includes(kind);
+
 export type JobKind =
   | "pm.review"
-  | "pm.wrap_up"
   | "uiux.mockup"
-  | "qa.reproduce"
-  | "architect.design"
-  | "architect.sign_off"
-  | "architect.escalation"
-  | "architect.settle"
   | "dev.work"
   | "dev.fix"
-  | "reviewer.review"
-  | "qa.test"
-  | "infosec.check"
+  | (typeof CHECKS)[Checker]
   | "answer";
 
 export type JobState = "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
@@ -42,12 +39,8 @@ export type Nudge =
 /** What an agent's tool call decided. Stored at once, acted on when the turn ends. */
 export type JobResult =
   | { type: "asked"; messageId: string }
-  /** From the PM. `mockup`: the owner should see one before the design. `bug`: QA should make it happen before that. */
-  | { type: "submitted"; mockup?: boolean; bug?: boolean }
-  | { type: "qa"; passed: boolean }
-  | { type: "review"; approved: boolean }
-  /** The Architect's word on a review. Without changes, the work goes on as it is. */
-  | { type: "settled"; changes: string | null }
+  /** `mockup`, from the PM: the owner should see one before anybody builds. */
+  | { type: "submitted"; mockup?: boolean }
   /** Whoever had the job doesn't work here any more. Only its last step is left. */
   | { type: "skipped" };
 
@@ -60,20 +53,16 @@ export interface Job {
   kind: JobKind;
   state: JobState;
   data: {
-    /** answer: the message to reply to. */
+    /** answer: the message to reply to. dev.fix: the one in which the owner asked for changes. */
     messageId?: string;
-    /** architect.design: what the owner wants changed. */
-    changes?: string;
-    /** dev.*: branch the server merges into the task first, leaving conflicts for the developer. */
-    mergeFrom?: "card" | "default";
-    /** dev.fix: the Architect rewrote the task. */
-    revised?: boolean;
-    /** dev.fix: the Code Reviewer sent it back. */
-    review?: boolean;
-    /** dev.fix: what the Architect wants changed after the Code Reviewer kept sending it back. */
-    settled?: string;
-    /** architect.escalation: the owner has to answer first. */
-    stuck?: boolean;
+    /** dev.fix: the server merges the default branch into the card first, leaving conflicts for the developer. */
+    mergeFrom?: "default";
+    /** dev.fix: the end of what the company's check printed. */
+    check?: string;
+    /** dev.fix: the round whose findings to settle. For a checker: the round they are part of. */
+    round?: number;
+    /** For a checker: the card's commit that was checked before, so only what was done since is new. Null: the whole card is. */
+    since?: string | null;
   };
   result: JobResult | null;
   waitingOn: string | null;

@@ -2,14 +2,13 @@
 // the stored state, records the outcome on the job, and the engine takes it from
 // there when the turn ends. Errors are written for the agent to act on.
 import { z } from "zod";
-import type { Message, Picture, Task } from "../../shared/types.ts";
+import type { Message, Picture, Verdict } from "../../shared/types.ts";
 import { keepPictures, MAX_MB, PICTURES_FOLDER, readPictures } from "../pictures.ts";
 import type { OfficeTool } from "../runner/types.ts";
 import type { Job, JobKind, JobResult } from "../store.ts";
 import { type Engine, newMessage, type Run } from "./index.ts";
-import { MAX_QUESTIONS, MAX_SECURITY_ROUNDS, MAX_SIGN_OFF_ROUNDS } from "./limits.ts";
-import { REPRODUCED } from "./prompts.ts";
-import { needsReview } from "./workflow.ts";
+import { verdictText } from "./report.ts";
+import { roundOf } from "./workflow.ts";
 
 /** Nobody sees what an agent writes after its last tool call, so a summary there is wasted. */
 export const STOP = "Stop here. Nothing you write now is read, so answer only \"Done\".";
@@ -17,54 +16,26 @@ export const STOP = "Stop here. Nothing you write now is read, so answer only \"
 export const text = (max: number) => z.string().trim().min(1).max(max);
 export const bubble = text(300).describe("One short in-character line for the office, up to 100 characters.");
 
-const DEVELOPERS = { senior: "senior_dev", junior: "junior_dev", uiux: "uiux" } as const;
-type Developer = keyof typeof DEVELOPERS;
-
-const taskInput = (assignee: z.ZodType<Developer>) => z.object({
-  title: text(200),
-  description: text(20_000).describe("What to build, with everything the developer needs to know."),
-  acceptance: z.array(text(2000)).min(1).max(20).describe("Criteria that QA can check, one per item."),
-  assignee,
-  dependsOn: z
-    .array(z.number().int().positive())
-    .max(50)
-    .default([])
-    .describe("Numbers of the tasks that must be merged first."),
-});
-type TaskInput = z.infer<ReturnType<typeof taskInput>>;
-
 const pictureInput = z.object({
   file: text(200).describe(`The file's name in \`${PICTURES_FOLDER}\`, like "phone.png". At most ${MAX_MB} MB.`),
   caption: text(200).describe("What it shows, in a few words."),
 });
 
 const findingInput = z.object({
-  where: text(500).describe("File and line, or the name of what it is about."),
-  problem: text(4000),
+  what: text(4000).describe("What is wrong, and for whom."),
+  where: text(500).describe("File and line, or the screen and the step."),
+  how: text(4000).describe("How you know: what you ran and saw, or what you read in the code."),
   instead: text(4000).describe("What to do instead, concretely."),
 });
 
-const holeInput = z.object({
-  title: text(200),
-  where: text(500).describe("File and line."),
-  attack: text(8000).describe("Who could do it, step by step, and what they gain."),
-  fix: text(4000).describe("What has to change."),
-});
-
 const JOB_TOOLS: Record<JobKind, string[]> = {
-  "pm.review": ["submit_requirements", "ask_owner"],
-  "pm.wrap_up": ["submit_report", "ask_owner"],
+  "pm.review": ["pass_on", "ask_owner"],
   "uiux.mockup": ["submit_mockup", "finish_mockup", "ask_owner"],
-  "qa.reproduce": ["submit_reproduction", "ask_owner"],
-  "architect.design": ["submit_design", "ask_pm", "ask_owner"],
-  "architect.sign_off": ["sign_off", "ask_pm", "ask_owner"],
-  "architect.escalation": ["revise_task", "ask_pm", "ask_owner"],
-  "architect.settle": ["settle_review"],
-  "dev.work": ["submit_work", "ask_architect"],
-  "dev.fix": ["submit_work", "ask_architect"],
+  "dev.work": ["submit_work", "ask_owner"],
+  "dev.fix": ["submit_work", "ask_owner"],
   "reviewer.review": ["submit_review"],
-  "qa.test": ["submit_qa"],
-  "infosec.check": ["submit_security", "ask_owner"],
+  "qa.test": ["submit_review"],
+  "infosec.check": ["submit_review"],
   answer: ["reply", "ask_owner"],
 };
 
@@ -103,18 +74,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
   const { store } = engine;
   const card = () => engine.card(start.cardId);
   const me = store.agent(start.agentId)!;
-  const pm = engine.byRole(start.companyId, "pm");
-  const architect = engine.byRole(start.companyId, "architect");
-  const qa = engine.byRole(start.companyId, "qa");
   const uiux = engine.hired(start.companyId, "uiux");
-  const assignee: z.ZodType<Developer> = z.enum(uiux ? ["senior", "junior", "uiux"] : ["senior", "junior"]);
-
-  const developer = (wanted: Developer) => {
-    const role = DEVELOPERS[wanted];
-    const agent = role === "uiux" ? engine.hired(start.companyId, role) : engine.byRole(start.companyId, role);
-    if (!agent) throw new Error("The UI/UX Engineer doesn't work here any more. Give their tasks to the other developers.");
-    return agent;
-  };
 
   /** Refuses calls that are late, or come after the one that ended the job. */
   const liveJob = (): Job => {
@@ -149,81 +109,39 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
     (input: I) =>
       store.tx(() => handler(input, liveJob()));
 
-  const ask = (to: string, body: string, line: string, pictures?: Picture[]) => {
-    const question = say(to, "question", body, line, { pictures });
+  const ask = (body: string, line: string, pictures?: Picture[]) => {
+    const question = say("user", "question", body, line, { pictures });
     record({ type: "asked", messageId: question.id }, { waitingOn: question.id });
-    if (to === "user") engine.refreshNeedsYou(start.cardId);
-    else engine.enqueue({ kind: "answer", agentId: to, cardId: start.cardId, taskId: start.taskId, data: { messageId: question.id } });
+    engine.refreshNeedsYou(start.cardId);
     return `Your question has been sent. You'll carry on when the answer arrives. ${STOP}`;
-  };
-
-  const createTasks = (inputs: TaskInput[]): Task[] => {
-    const existing = store.tasks(start.cardId);
-    const byNumber = new Map(existing.filter((task) => task.status !== "cancelled").map((task) => [task.number, task]));
-    const first = Math.max(0, ...existing.map((task) => task.number)) + 1;
-    const last = first + inputs.length - 1;
-    const now = Date.now();
-    return inputs.map((input, i) => {
-      const number = first + i;
-      const dependsOn = [...new Set(input.dependsOn)].map((wanted) => {
-        const dependency = byNumber.get(wanted);
-        if (dependency) return dependency.id;
-        throw new Error(
-          wanted >= number && wanted <= last
-            ? `Task ${number} ("${input.title}") can't depend on task ${wanted}, because it doesn't come before it. Put the tasks in the order they can be built.`
-            : `Task ${number} ("${input.title}") depends on task ${wanted}, which doesn't exist. Your new tasks are numbered ${first} to ${last}, in the order you list them.`,
-        );
-      });
-      const task: Task = {
-        id: crypto.randomUUID(),
-        companyId: start.companyId,
-        cardId: start.cardId,
-        number,
-        title: input.title,
-        description: input.description,
-        acceptance: input.acceptance,
-        assigneeId: developer(input.assignee).id,
-        dependsOn,
-        status: "todo",
-        branch: null,
-        qaFailures: 0,
-        escalations: 0,
-        summary: null,
-        qaReport: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      byNumber.set(number, task);
-      store.putTask(task);
-      return task;
-    });
-  };
-
-  const handOver = (tasks: Task[], line: string) => {
-    tasks.forEach((task, i) =>
-      say(task.assigneeId, "handoff", `**Task ${task.number}: ${task.title}**\n\n${task.description}`, i === 0 ? line : `Task ${task.number} is for you.`, { taskId: task.id }),
-    );
   };
 
   const all: OfficeTool[] = [
     tool(
-      "submit_requirements",
-      "Stores the requirements and hands them on. Ends the job.",
+      "pass_on",
+      "Gives the card to whoever builds it, with the owner's words as they are. Ends the job.",
       {
-        requirements: text(60_000).describe("Markdown."),
-        bug: z.boolean().default(false).describe("Whether the card reports something that is broken. QA makes it happen first."),
-        ...(uiux && { mockup: z.boolean().default(false).describe("Whether the owner should see a mock-up first. Only for a new screen or a big change to a layout.") }),
+        // Asked for by name, because a guess in a note reads like a fact to whoever builds the card.
+        guessed: z.array(text(1000)).max(10).default([]).describe("Where you had to guess what the owner means: another careful reader of the same words, and of the names in their examples, would build something that people would tell apart from yours. Not a guess: how it's built, how much of it comes first, what happens to old data, and what simply stays as it is. Whoever builds it decides that and tells the owner. Empty if there is nothing."),
+        note: text(10_000).optional().describe("Markdown. Only what you know that isn't on the card, such as something the owner told you."),
+        ...(uiux && {
+          builder: z.enum(["developer", "uiux"]).default("developer").describe("\"uiux\" if the card is mostly about what people see."),
+          mockup: z.boolean().default(false).describe("Whether the owner should agree to a mock-up first. Only for a new screen or a big change to a layout."),
+        }),
         bubble,
       },
       inTx((input) => {
-        const { bug } = input;
+        const isAnswered = store.cardMessages(start.cardId).some(({ from, kind, answeredAt }) => from === me.id && kind === "question" && answeredAt);
+        if (input.guessed.length && !isAnswered) throw new Error("The owner can tell you, so don't guess. Ask them with ask_owner: say what you'd do, and what else they may mean.");
+        const designer = engine.hired(start.companyId, "uiux");
+        const builder = (input.builder === "uiux" && designer) || engine.byRole(start.companyId, "senior_dev");
         const mockup = input.mockup === true;
-        if (bug && mockup) throw new Error("A card can't have both bug and mockup. Choose one: a fix rarely needs a mock-up.");
-        store.updateCard(start.cardId, { requirements: input.requirements });
-        const next = bug ? qa : (mockup && uiux) || architect;
-        say(next.id, "handoff", input.requirements, input.bubble);
-        record({ type: "submitted", mockup, bug });
-        return `The requirements are with ${next.name}. ${STOP}`;
+        store.updateCard(start.cardId, { requirements: input.note ?? null });
+        engine.assign(start.cardId, builder, "todo");
+        const next = (mockup && designer) || builder;
+        say(next.id, "handoff", input.note ?? "This card is yours. It says all there is to know.", input.bubble);
+        record({ type: "submitted", mockup });
+        return `The card is with ${next.name}. ${STOP}`;
       }),
     ),
 
@@ -241,14 +159,14 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         const pictures = await keepPictures(engine.home, worktree, await readPictures(worktree, input.pictures));
         return store.tx(() => {
           liveJob();
-          return ask("user", input.text, input.bubble, pictures);
+          return ask(input.text, input.bubble, pictures);
         });
       },
     ),
 
     tool(
       "finish_mockup",
-      "Hands what the owner agreed to on to the Architect, with the pictures you last showed. Ends the job.",
+      "Hands what the owner agreed to on to whoever builds it, with the pictures you last showed. Ends the job.",
       { agreed: text(20_000).describe("Markdown. What was agreed, with the owner's remarks worked in."), bubble },
       inTx((input) => {
         const asked = store.cardMessages(start.cardId).filter(({ from, to, kind }) => from === me.id && to === "user" && kind === "question");
@@ -256,236 +174,61 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
         if (!asked.at(-1)?.answeredAt) throw new Error("The owner hasn't agreed to anything yet. Show them a mock-up with submit_mockup first.");
         const pictures = asked.findLast((message) => message.pictures)?.pictures ?? [];
         store.updateCard(start.cardId, { mockup: { text: input.agreed, pictures } });
-        say(architect.id, "handoff", input.agreed, input.bubble);
+        const builder = engine.developerOf(card());
+        say(builder.id, "handoff", input.agreed, input.bubble);
         record({ type: "submitted" });
-        return `The mock-up is with the Architect. ${STOP}`;
-      }),
-    ),
-
-    tool(
-      "submit_reproduction",
-      "Hands what you found out about the bug on to the Architect. Ends the job.",
-      {
-        reproduced: z.boolean().describe("Whether you made the bug happen."),
-        report: text(40_000).describe("Markdown."),
-        bubble,
-      },
-      inTx((input) => {
-        const reproduction = `${input.reproduced ? REPRODUCED : "**Not reproduced.**"}\n\n${input.report}`;
-        store.updateCard(start.cardId, { reproduction });
-        say(architect.id, "report", reproduction, input.bubble);
-        record({ type: "submitted" });
-        return `Your report is with the Architect. ${STOP}`;
-      }),
-    ),
-
-    tool(
-      "submit_design",
-      "Stores the design and gives the tasks to the developers. Ends the job.",
-      {
-        design: text(80_000).describe("Markdown. Developers and QA read it along with their task."),
-        tasks: z.array(taskInput(assignee)).min(1).max(8).describe("In an order in which they can be built."),
-        bubble,
-      },
-      inTx((input) => {
-        const tasks = createTasks(input.tasks);
-        store.updateCard(start.cardId, { design: input.design });
-        handOver(tasks, input.bubble);
-        record({ type: "submitted" });
-        return `The design is stored with tasks ${tasks.map((task) => task.number).join(", ")}. ${STOP}`;
-      }),
-    ),
-
-    tool(
-      "sign_off",
-      "Approves the combined result, or adds tasks for what still has to change. Ends the job.",
-      {
-        approved: z.boolean(),
-        notes: text(20_000).describe("Markdown. What you checked, and what is missing if anything."),
-        tasks: z.array(taskInput(assignee)).max(8).default([]).describe("Only when approved is false."),
-        bubble,
-      },
-      inTx((input) => {
-        if (input.approved && input.tasks.length) {
-          throw new Error("You approved the work and added tasks. Either approve it without tasks, or set approved to false.");
-        }
-        if (!input.approved) {
-          if (!input.tasks.length) throw new Error("Add at least one task that says what has to change, or set approved to true.");
-          const rounds = store.get<number>(`rounds:${start.cardId}`) ?? 0;
-          if (rounds >= MAX_SIGN_OFF_ROUNDS) {
-            throw new Error(`You have added tasks at sign-off ${rounds} times on this card. Approve the work, or use ask_owner to explain what is still wrong and ask how to go on.`);
-          }
-          const tasks = createTasks(input.tasks);
-          store.set(`rounds:${start.cardId}`, rounds + 1);
-          handOver(tasks, input.bubble);
-        }
-        say(pm.id, "report", input.notes, input.bubble);
-        record({ type: "submitted" });
-        return input.approved ? `Signed off. ${STOP}` : `The new tasks are with the developers. ${STOP}`;
-      }),
-    ),
-
-    tool(
-      "revise_task",
-      "Replaces the task's text and sends it back to a developer. Ends the job.",
-      {
-        title: text(200).optional().describe("Leave out to keep the current title."),
-        description: text(20_000).describe("The whole new description."),
-        acceptance: z.array(text(2000)).min(1).max(20).describe("All acceptance criteria."),
-        assignee: assignee.optional().describe("Leave out to keep the current developer."),
-        bubble,
-      },
-      inTx((input) => {
-        const task = store.task(start.taskId!)!;
-        const assigneeId = input.assignee ? developer(input.assignee).id : task.assigneeId;
-        store.updateTask(task.id, {
-          title: input.title ?? task.title,
-          description: input.description,
-          acceptance: input.acceptance,
-          assigneeId,
-          qaFailures: 0,
-          reviewRounds: 0,
-        });
-        say(assigneeId, "handoff", input.description, input.bubble);
-        record({ type: "submitted" });
-        return `The task has been rewritten. ${STOP}`;
+        return `The mock-up is with ${builder.name}. ${STOP}`;
       }),
     ),
 
     tool(
       "submit_work",
-      "Commits your working folder and hands the task in to be checked. Ends the job.",
+      "Commits your working folder and hands the card in to be checked. Ends the job.",
       {
-        summary: text(20_000).describe("Markdown. What changed, how you checked it, what whoever checks it should know."),
-        pictures: z.array(pictureInput).max(4).default([]).describe("The result, if the task changes what people see."),
+        summary: text(20_000).describe("Markdown, for the owner, who reads it before they approve the work: what they can do now, decisions you made for them, what behaves differently, how you checked it, and what you couldn't check. It replaces the one from your last hand-in."),
+        pictures: z.array(pictureInput).max(4).default([]).describe("The result, if the card changes what people see. Leave it out to keep those from your last hand-in."),
         bubble,
       },
       (input) =>
         engine.repo(start.companyId).lock(async () => {
           liveJob();
-          const task = store.task(start.taskId!)!;
           const repo = engine.repo(start.companyId);
-          const worktree = engine.taskPath(card(), task);
+          const worktree = engine.cardPath(card());
           const shown = await readPictures(worktree, input.pictures);
-          const since =
-            store.get<string>(`handed-in:${task.id}`) ?? (await repo.mergeBase(await repo.tip(card().branch!), await repo.tip(task.branch!)));
-          const commit = await repo.commitAll(
-            worktree,
-            `${task.title}\n\nCard ${card().number}, task ${task.number}.`,
-            `${me.name} (compAIny)`,
-            { since },
-          );
+          // A fix may come down to a good reason to leave everything as it is.
+          const since = start.kind === "dev.work" ? (await engine.changesOf(card())).base : undefined;
+          await repo.commitAll(worktree, `${card().title}\n\nCard ${card().number}.`, `${me.name} (compAIny)`, { since });
           const kept = await keepPictures(engine.home, worktree, shown);
-          const pictures = kept.length ? kept : undefined;
-          const needed = await needsReview(engine, task);
           return store.tx(() => {
             liveJob();
-            store.set(`handed-in:${task.id}`, commit);
-            store.updateTask(task.id, { summary: input.summary, pictures });
-            const next = (needed && engine.hired(start.companyId, "reviewer")) || qa;
+            const pictures = kept.length ? kept : undefined;
+            store.updateTask(start.cardId, { summary: input.summary, ...(pictures && { pictures }) });
+            const next = engine.hired(start.companyId, "reviewer") ?? engine.byRole(start.companyId, "qa");
             say(next.id, "handoff", input.summary, input.bubble, { pictures });
             record({ type: "submitted" });
-            return `Your work is committed and on its way to ${next.name}. ${STOP}`;
+            return `Your work is committed and on its way to be checked. ${STOP}`;
           });
         }),
     ),
 
     tool(
       "submit_review",
-      "Records your review. Approving sends the task to QA; otherwise it goes back to the developer with your findings. Ends the job.",
+      "Records what you found. With findings the card goes back to the developer, who gets them as you write them. Without any it passes. Ends the job.",
       {
-        approved: z.boolean(),
-        findings: z.array(findingInput).max(30).default([]).describe("Only when approved is false. Everything that has to change."),
-        notes: text(10_000).optional().describe("Markdown. Anything else worth knowing."),
+        findings: z.array(findingInput).max(30).describe("Everything that is wrong, however small. Empty if nothing is."),
+        looked: text(10_000).describe("Markdown. What you ran and saw. Something wrong belongs in findings, not here."),
+        unchecked: text(5000).optional().describe("Markdown. What you couldn't check, and why. Something wrong belongs in findings, not here."),
         bubble,
       },
-      inTx((input) => {
-        if (input.approved && input.findings.length) throw new Error("You approved the work and listed findings. Either approve it without findings, or set approved to false.");
-        if (!input.approved && !input.findings.length) throw new Error("Add at least one finding that says what has to change, or set approved to true.");
-        const findings = input.findings.map(({ where, problem, instead }, i) => `### ${i + 1}. ${where}\n\n${problem}\n\n**Instead:** ${instead}`);
-        const review = [input.approved ? "**Approved.**" : "**Sent back.**", ...findings, input.notes && `### Notes\n\n${input.notes}`].filter(Boolean).join("\n\n");
-        const task = store.updateTask(start.taskId!, { review });
-        say(task.assigneeId, "report", review, input.bubble);
-        record({ type: "review", approved: input.approved });
+      inTx(({ findings, looked, unchecked = null, bubble: line }, job) => {
+        const { verdicts = [], assigneeId } = store.task(start.cardId)!;
+        const { onlyMerge } = roundOf(engine, start.cardId);
+        const verdict: Verdict = { agentId: me.id, role: me.role, round: job.data.round!, ...(onlyMerge && { onlyMerge }), findings, looked, unchecked, at: Date.now() };
+        store.updateTask(start.cardId, { verdicts: [...verdicts, verdict] });
+        say(assigneeId, "report", verdictText(verdict), line);
+        record({ type: "submitted" });
         return `Your review is recorded. ${STOP}`;
       }),
-    ),
-
-    tool(
-      "settle_review",
-      "Decides what happens to the work after the Code Reviewer kept sending it back. Ends the job.",
-      { changes: text(20_000).optional().describe("Markdown. What exactly the developer has to change. Leave out if the work can go to QA as it is."), bubble },
-      inTx((input) => {
-        const changes = input.changes ?? null;
-        say(store.task(start.taskId!)!.assigneeId, "handoff", changes ?? "The work stays as it is and goes to QA.", input.bubble);
-        record({ type: "settled", changes });
-        return `Your decision is recorded. ${STOP}`;
-      }),
-    ),
-
-    tool(
-      "submit_security",
-      "Records your verdict. Without blocking findings the card goes on; otherwise they become a task for the Senior Developer. Ends the job.",
-      {
-        blocking: z.array(holeInput).max(10).default([]).describe("Only what you can show an attack for, in what this card changes."),
-        notes: text(20_000).describe("Markdown. What you checked, and lesser findings."),
-        bubble,
-      },
-      inTx(({ blocking, notes, bubble: line }) => {
-        const holes = blocking.map(({ title, where, attack, fix }, i) => `### ${i + 1}. ${title}\n\n**Where:** ${where}\n\n**Attack:** ${attack}\n\n**Fix:** ${fix}`).join("\n\n");
-        if (blocking.length) {
-          const rounds = store.get<number>(`security-rounds:${start.cardId}`) ?? 0;
-          if (rounds >= MAX_SECURITY_ROUNDS) {
-            throw new Error(`You have sent this card back ${rounds} times. Use ask_owner to explain what is still wrong and ask how to go on.`);
-          }
-          store.set(`security-rounds:${start.cardId}`, rounds + 1);
-          engine.addServerTask(start.cardId, {
-            title: "Close the security holes",
-            description: `InfoSec found ways to misuse what this card changes. Close them at the cause, and look for the same mistake elsewhere in the card's changes.\n\n${holes}`,
-            acceptance: [...blocking.map(({ title }) => `The attack in "${title}" no longer works`), "Everything else the card asks for still works"],
-          });
-        }
-        const security = [blocking.length ? "**Has to be fixed.**" : "**Nothing blocking found.**", holes, `### Notes\n\n${notes}`].filter(Boolean).join("\n\n");
-        store.updateCard(start.cardId, { security });
-        say(pm.id, "report", security, line);
-        record({ type: "submitted" });
-        return `Your verdict is recorded. ${STOP}`;
-      }),
-    ),
-
-    tool(
-      "submit_qa",
-      "Records the verdict. Passing merges the task; failing sends it back with your report. Ends the job.",
-      { passed: z.boolean(), report: text(40_000).describe("Markdown."), bubble },
-      inTx((input) => {
-        const task = store.updateTask(start.taskId!, { qaReport: input.report });
-        say(task.assigneeId, "report", input.report, input.bubble);
-        record({ type: "qa", passed: input.passed });
-        return `Your verdict is recorded. ${STOP}`;
-      }),
-    ),
-
-    tool(
-      "submit_report",
-      "Commits your docs changes and gives the report to the owner. Ends the job.",
-      { report: text(40_000).describe("Markdown, for the owner."), bubble },
-      (input) =>
-        engine.repo(start.companyId).lock(async () => {
-          liveJob();
-          await engine.repo(start.companyId).commitAll(
-            engine.cardPath(card()),
-            `Update docs for "${card().title}"\n\nCard ${card().number}.`,
-            `${me.name} (compAIny)`,
-            { since: "", allowEmpty: true },
-          );
-          return store.tx(() => {
-            liveJob();
-            store.updateCard(start.cardId, { report: input.report });
-            say("user", "report", input.report, input.bubble);
-            record({ type: "submitted" });
-            return `The report is with the owner. ${STOP}`;
-          });
-        }),
     ),
 
     tool(
@@ -494,9 +237,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
       { message: text(40_000).describe("Markdown."), bubble },
       inTx((input, job) => {
         const original = store.message(job.data.messageId!)!;
-        const fields = { companyId: start.companyId, cardId: start.cardId, taskId: original.taskId, from: me.id, to: original.from, body: input.message, bubble: input.bubble };
-        if (original.kind === "question") engine.answer(original, newMessage({ ...fields, kind: "answer" }));
-        else store.putMessage(newMessage({ ...fields, kind: "answer", replyTo: original.id }));
+        store.putMessage(newMessage({ companyId: start.companyId, cardId: start.cardId, taskId: original.taskId, from: me.id, to: original.from, kind: "answer", replyTo: original.id, body: input.message, bubble: input.bubble }));
         record({ type: "submitted" });
         return `Your answer has been sent. ${STOP}`;
       }),
@@ -504,37 +245,9 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
 
     tool(
       "ask_owner",
-      "Asks the owner a question, for decisions only they can make. Ends your turn; you carry on when they answer, which can take days.",
+      "Asks the owner a question that only they can settle. Ends your turn; you carry on when they answer, which can take days.",
       { question: text(20_000).describe("Markdown. Give the options and what you recommend."), bubble },
-      inTx((input) => ask("user", input.question, input.bubble)),
-    ),
-
-    tool(
-      "ask_pm",
-      "Asks the Project Manager about the requirements. Ends your turn; you carry on when the answer arrives.",
-      { question: text(20_000).describe("Markdown."), bubble },
-      inTx((input) => {
-        const asked = store.cardMessages(start.cardId).filter((message) => message.kind === "question" && message.from === me.id && message.to === pm.id);
-        if (asked.length >= MAX_QUESTIONS) {
-          throw new Error(`You have asked the Project Manager ${MAX_QUESTIONS} questions on this card, which is the limit. Use ask_owner if you can't go on, or decide yourself and say so in your result.`);
-        }
-        return ask(pm.id, input.question, input.bubble);
-      }),
-    ),
-
-    tool(
-      "ask_architect",
-      "Asks the Architect about your task. Ends your turn; you carry on when the answer arrives.",
-      { question: text(20_000).describe("Markdown. Quote the code that matters; the Architect can't see your uncommitted files."), bubble },
-      inTx((input) => {
-        const asked = store.cardMessages(start.cardId).filter(
-          (message) => message.kind === "question" && message.taskId === start.taskId && message.from !== architect.id && message.to === architect.id,
-        );
-        if (asked.length >= MAX_QUESTIONS) {
-          throw new Error(`The Architect has answered ${MAX_QUESTIONS} questions on this task, which is the limit. Decide for yourself, do what fits the task best, and say what you decided in submit_work.`);
-        }
-        return ask(architect.id, input.question, input.bubble);
-      }),
+      inTx((input) => ask(input.question, input.bubble)),
     ),
   ];
   return all.filter((candidate) => JOB_TOOLS[start.kind].includes(candidate.name));

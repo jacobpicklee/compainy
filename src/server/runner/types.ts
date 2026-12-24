@@ -5,12 +5,11 @@ import type { ActivityState, DESIGNER, Effort, Role, TurnOutcome, TurnUsage } fr
 
 /**
  * What an agent may do in its working folder.
- * - read: read files only (Architect, Code Reviewer, Muse, Coach, designer)
- * - docs: read, and edit Markdown files (PM)
+ * - read: read files only (PM, Muse, Coach, designer, and whoever answers the owner)
  * - code: read, edit, and run sandboxed commands (developers)
- * - test: read and run sandboxed commands, no edit tools (QA, InfoSec)
+ * - test: read and run sandboxed commands, no edit tools (Code Reviewer, QA, InfoSec)
  */
-export type Access = "read" | "docs" | "code" | "test";
+export type Access = "read" | "code" | "test";
 
 /** A tool the engine gives an agent to act on the company, e.g. submit_work. */
 export interface OfficeTool<S extends z.ZodRawShape = z.ZodRawShape> {

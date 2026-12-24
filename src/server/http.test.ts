@@ -3,7 +3,7 @@ import { chmodSync, existsSync, statSync, utimesSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { KEY_PATTERN, KEY_PROTOCOL, SOCKET_PROTOCOL } from "../shared/auth.ts";
-import type { Card, Company, CompanyEvent, CompanySnapshot, EngineStatus, ServerMessage } from "../shared/types.ts";
+import type { Card, Company, CompanyEvent, CompanySnapshot, EngineStatus, Role, ServerMessage } from "../shared/types.ts";
 import { makeRepo, ownerGit, tempFolder, until, World } from "./engine/testing.ts";
 import { EXAMPLE_THEME } from "./example-theme.ts";
 import { startServer } from "./http.ts";
@@ -337,7 +337,7 @@ test("the real server finishes a card correctly while being killed again and aga
   const headers = () => ({ authorization: `Bearer ${key}` });
   const start = async () => {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts")], {
-      env: { ...process.env, COMPAINY_FAKE: "1", COMPAINY_FAKE_DELAY: "25", COMPAINY_HOME: join(root, "home"), PORT: "0" },
+      env: { ...process.env, COMPAINY_FAKE: "1", COMPAINY_FAKE_DELAY: "40", COMPAINY_HOME: join(root, "home"), PORT: "0" },
       stdout: "pipe",
       stderr: "inherit",
     });
@@ -358,7 +358,7 @@ test("the real server finishes a card correctly while being killed again and aga
   const send = (path: string, body: unknown) => fetch(api + path, { method: "POST", body: JSON.stringify(body), headers: headers() });
   try {
     const { id } = (await (await send("/companies", { name: "K", repoPath: repo })).json()) as { id: string };
-    const card = (await (await send(`/companies/${id}/cards`, { title: "Thing [conflict] [fail-qa] [fail-review] [insecure]", body: "" })).json()) as Card;
+    const card = (await (await send(`/companies/${id}/cards`, { title: "Thing [conflict] [fail-qa] [fail-review]", body: "" })).json()) as Card;
     const look = async () => (await (await fetch(`${api}/companies/${id}`, { headers: headers() })).json()) as CompanySnapshot;
 
     let kills = 0;
@@ -376,19 +376,17 @@ test("the real server finishes a card correctly while being killed again and aga
     }
     expect(snapshot.cards[0]!.column).toBe("approval");
     expect(kills).toBeGreaterThan(8);
-    expect(snapshot.tasks.map((task) => [task.number, task.status, task.qaFailures])).toEqual([[1, "merged", 1], [2, "merged", 1], [3, "merged", 1]]);
-    // One message per step: nothing was done twice.
-    const toPm = snapshot.messages.filter((message) => message.kind === "report" && message.to === snapshot.agents[0]!.id);
-    expect(toPm).toHaveLength(4); // the Architect and InfoSec, twice each
-    // Muse and the Coach may have had something to say too, depending on the day and the time.
-    const others = snapshot.agents.filter(({ role }) => role === "muse" || role === "coach").map(({ id }) => id);
-    expect(snapshot.messages.filter((message) => message.to === "user" && !others.includes(message.from))).toHaveLength(1);
+    // One of everything: nothing was done twice.
+    expect(snapshot.tasks.map((task) => [task.number, task.status])).toEqual([[1, "merged"]]);
+    expect(snapshot.tasks[0]!.verdicts!.map(({ round, role, findings }) => `${round} ${role} ${findings.length}`).sort()).toEqual(["1 qa 1", "1 reviewer 1", "2 qa 0", "2 reviewer 0"]);
+    const from = (role: Role) => snapshot.messages.filter((message) => message.cardId === card.id && snapshot.agents.find(({ id }) => id === message.from)?.role === role);
+    expect([from("pm").length, from("senior_dev").length, from("reviewer").length, from("qa").length]).toEqual([1, 2, 2, 2]);
 
     child.kill("SIGKILL");
     await child.exited;
     ({ child, api } = await start());
     expect((await send(`/cards/${card.id}/approve`, {})).status).toBe(200);
-    expect(await ownerGit(repo, "show", "main:fake-work/shared.txt")).toContain("task 2");
+    expect(await ownerGit(repo, "show", "main:fake-work/shared.txt")).toStartWith("Thing: card 1, version 1\nThing: card 1, version 2");
     expect(await ownerGit(repo, "status", "--porcelain")).toBe("");
   } finally {
     child.kill("SIGKILL");

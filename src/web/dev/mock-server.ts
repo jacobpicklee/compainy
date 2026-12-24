@@ -14,8 +14,8 @@ import type { OfficeTheme } from "../../shared/theme.ts";
 import { OPTIONAL_ROLES } from "../../shared/types.ts";
 import type {
   Activity, Agent, Card, CardDiff, Cleaning, ClientMessage, Company, CompanyEvent, CompanySnapshot, CompanySummary,
-  CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Idea, Leftover, Message, PassRequest, RequestChangesRequest, Role,
-  SendMessageRequest, ServerMessage, Settings, StaffRequest, Task, TellRequest, Turn, UpdateAgentRequest, UpdateCompanyRequest,
+  CreateCardRequest, CreateCompanyRequest, DecorateRequest, EngineStatus, EventBody, Finding, Idea, Leftover, Message, PassRequest, RequestChangesRequest, Role,
+  SendMessageRequest, ServerMessage, Settings, StaffRequest, Task, TellRequest, Turn, UpdateAgentRequest, UpdateCompanyRequest, Verdict,
 } from "../../shared/types.ts";
 
 type Socket = ServerWebSocket<{ companyId: string | null }>;
@@ -61,15 +61,16 @@ function emit(companyId: string | null, body: EventBody, at = Date.now()) {
 }
 const sendStatus = () => emit(null, { type: "engine.status", status });
 
+// The Architect and the Junior Developer are only in the big company, whose old card names them.
 const TEAM: [Role, string, string, string, Agent["effort"]][] = [
   ["pm", "Mabel", "Warm, tidy, loves a list", "claude-sonnet-5-5", "medium"],
   ["architect", "Anselm", "Thinks in boxes and arrows", "claude-opus-5-5", "high"],
-  ["senior_dev", "Petra", "Calm and dry", "claude-opus-5-5", "high"],
+  ["senior_dev", "Petra", "Calm and dry", "claude-opus-5-6", "high"],
   ["junior_dev", "Wick", "Eager, asks good questions", "claude-sonnet-5-5", "low"],
-  ["qa", "Juno", "Kindly suspicious", "claude-sonnet-5-5", "medium"],
-  ["reviewer", "Odile", "Reads everything twice", "claude-opus-5-5", "medium"],
-  ["infosec", "Bram", "Trusts nobody, politely", "claude-opus-5-5", "medium"],
-  ["uiux", "Linnea", "Moves everything two pixels", "claude-opus-5-5", "medium"],
+  ["qa", "Juno", "Kindly suspicious", "claude-opus-5-6", "high"],
+  ["reviewer", "Odile", "Reads everything twice", "claude-opus-5-6", "high"],
+  ["infosec", "Bram", "Trusts nobody, politely", "claude-opus-5-6", "high"],
+  ["uiux", "Linnea", "Moves everything two pixels", "claude-opus-5-6", "medium"],
   ["muse", "Isolde", "Always somewhere else, then back with something", "claude-opus-5-5", "medium"],
   ["janitor", "Osric", "Hums while sweeping", "claude-haiku-5-5", "low"],
   ["coach", "Sunniva", "Claps for small things", "claude-opus-5-5", "medium"],
@@ -78,11 +79,11 @@ const TEAM: [Role, string, string, string, Agent["effort"]][] = [
 function addCompany(name: string, repoPath: string, defaultBranch = "main"): Company {
   const company: Company = {
     id: crypto.randomUUID().slice(0, 8), name, repoPath, defaultBranch, paused: false, createdAt: Date.now(),
-    settings: { autoMerge: false, dailyBudgetUsd: 25, maxQaFailures: 3, allowedDomains: ["registry.npmjs.org", "github.com"], readPaths: [], writePaths: [], copyPaths: [] },
+    settings: { autoMerge: false, dailyBudgetUsd: 25, allowedDomains: ["registry.npmjs.org", "github.com"], readPaths: [], writePaths: [], copyPaths: [] },
   };
   companies.set(company.id, company);
   emit(company.id, { type: "company.updated", company });
-  for (const [role] of TEAM) hire(company.id, role);
+  for (const [role] of TEAM) if (!["architect", "junior_dev", "infosec"].includes(role)) hire(company.id, role);
   return company;
 }
 
@@ -127,8 +128,7 @@ const team = (companyId: string, role: Role) => [...agents.values()].find((a) =>
 function addCard(companyId: string, title: string, body: string, more: Partial<Card> = {}): Card {
   const number = [...cards.values()].filter((c) => c.companyId === companyId).length + 1;
   const card: Card = {
-    id: crypto.randomUUID(), companyId, number, title, body, column: "inbox", needsYou: null, requirements: null,
-    design: null, report: null, branch: null, createdAt: Date.now(), updatedAt: Date.now(), ...more,
+    id: crypto.randomUUID(), companyId, number, title, body, column: "inbox", needsYou: null, requirements: null, report: null, branch: null, createdAt: Date.now(), updatedAt: Date.now(), ...more,
   };
   cards.set(card.id, card);
   emit(companyId, { type: "card.updated", card }, card.createdAt);
@@ -204,8 +204,8 @@ const usage = (estimatedUsd: number) => ({ inputTokens: 4_000, outputTokens: 9_0
 function startTurn(agent: Agent, card: Card | null, task: Task | null) {
   if (agent.role === "janitor") return;
   const job = {
-    pm: card?.column === "pm_review" ? "pm.review" : "pm.wrap_up",
-    architect: card?.column === "design" ? "architect.design" : "architect.sign_off",
+    pm: "pm.review",
+    architect: "architect.design",
     senior_dev: "dev.work",
     junior_dev: "dev.work",
     qa: "qa.test",
@@ -215,7 +215,7 @@ function startTurn(agent: Agent, card: Card | null, task: Task | null) {
     muse: "chat",
     coach: "coaching",
   }[agent.role];
-  addTurn(agent, card, task, job === "dev.work" && (task?.qaFailures || task?.reviewRounds) ? "dev.fix" : job);
+  addTurn(agent, card, task, job === "dev.work" && task?.summary ? "dev.fix" : job);
 }
 
 function endTurn(agent: Agent) {
@@ -240,122 +240,75 @@ async function wait(card: Card, seconds: number) {
 }
 
 async function playCard(card: Card) {
-  const [pm, architect, senior, junior, qa] = TEAM.map(([role]) => team(card.companyId, role)) as [Agent, Agent, Agent, Agent, Agent];
+  const [pm, dev] = [team(card.companyId, "pm"), team(card.companyId, "senior_dev")];
   setCard(card, { column: "pm_review" });
   act(pm, "reading", "Reading README.md", card);
   await wait(card, 5);
   act(pm, "talking", "Asking you a question", card);
   await wait(card, 2);
   const question = say(card, {
-    from: pm.id, to: "user", kind: "question", bubble: "One quick thing before I write this up…",
+    from: pm.id, to: "user", kind: "question", bubble: "One quick thing before I pass this on…",
     body: "Two ways to read this card:\n\n1. Change it **for everyone** straight away.\n2. Add a switch, **off by default**.\n\nWhich would you like? I lean towards 2, since nobody gets a surprise.",
   });
   act(pm, "waiting", "Waiting for your answer", card);
   setCard(card, { needsYou: { reason: "question", text: `${pm.name} asks: change it for everyone, or add a switch that's off by default?`, messageId: question.id } });
   await new Promise<void>((done) => answers.set(question.id, done));
 
-  act(pm, "typing", "Writing the requirements", card);
-  await wait(card, 5);
-  setCard(card, { requirements: REQUIREMENTS, column: "design" });
-  say(card, { from: pm.id, to: architect.id, kind: "handoff", body: REQUIREMENTS, bubble: "All yours! I even numbered them." });
-  act(pm, "idle");
-
-  act(architect, "reading", "Reading src/settings.ts", card);
-  await wait(card, 4);
-  act(architect, "thinking", "Planning the work", card);
-  await wait(card, 5);
-  const branch = `compainy/card-${card.number}`;
-  setCard(card, { design: DESIGN, branch, column: "in_progress" });
-  const plan = (number: number, title: string, agent: Agent, dependsOn: string[], acceptance: string[]): Task => {
-    const task: Task = {
-      id: crypto.randomUUID(), companyId: card.companyId, cardId: card.id, number, title, acceptance, dependsOn,
-      description: "Follow the design above. Keep the change small and cover it with a test.", assigneeId: agent.id, status: "todo",
-      branch: null, qaFailures: 0, escalations: 0, summary: null, qaReport: null, createdAt: Date.now(), updatedAt: Date.now(),
-    };
-    tasks.set(task.id, task);
-    setTask(task, {});
-    say(card, { from: architect.id, to: agent.id, taskId: task.id, kind: "handoff", body: `**${title}**\n\n${task.description}`, bubble: "A neat little box for you." });
-    return task;
+  act(pm, "typing", "Passing the card on", card);
+  await wait(card, 3);
+  const task: Task = {
+    id: card.id, companyId: card.companyId, cardId: card.id, number: 1, title: card.title, description: "", assigneeId: dev.id,
+    status: "in_progress", summary: null, verdicts: [], createdAt: Date.now(), updatedAt: Date.now(),
   };
-  const first = plan(1, "Store the setting", senior, [], ["The choice survives a restart", "Old settings files still load"]);
-  const builder = (team(card.companyId, "uiux") as Agent | undefined) ?? junior;
-  const second = plan(2, "Add the switch to the settings page", builder, [first.id], ["The switch works with the keyboard", "Turning it on applies at once"]);
-  act(architect, "idle");
-
-  await build(first, senior, false);
-  await build(second, builder, true);
-
-  act(architect, "reading", "Checking the combined result", card);
-  await wait(card, 4);
-  say(card, { from: architect.id, to: pm.id, kind: "report", body: "Signed off. Both parts fit the design.", bubble: "It holds together. I'm quietly pleased." });
-  act(architect, "idle");
-  const infosec = team(card.companyId, "infosec") as Agent | undefined;
-  if (infosec) {
-    act(infosec, "reading", "Checking what others could send", card);
-    await wait(card, 5);
-    if (!infosec.away) {
-      setCard(card, { security: SECURITY });
-      say(card, { from: infosec.id, to: pm.id, kind: "report", body: SECURITY, bubble: "Nothing gets past me. This may." });
-      act(infosec, "idle");
-    }
-  }
-  act(pm, "typing", "Writing your report", card);
-  await wait(card, 4);
+  tasks.set(task.id, task);
+  setCard(card, { requirements: NOTE, branch: `compainy/card-${card.number}`, column: "in_progress" });
+  setTask(task, {});
+  say(card, { from: pm.id, to: dev.id, taskId: task.id, kind: "handoff", body: NOTE, bubble: "All yours! I kept it short." });
   act(pm, "idle");
-  for (;;) {
-    setCard(card, { report: REPORT, column: "approval", needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null } });
+
+  let summary = SUMMARY;
+  for (let round = 1; ; round++) {
+    act(dev, "reading", "Reading src/settings.ts", card, task);
+    await wait(card, 3);
+    act(dev, "typing", "Editing src/settings.ts", card, task);
+    await wait(card, 6);
+    act(dev, "running", "Running bun test", card, task);
+    await wait(card, 3);
+    act(dev, "idle");
+    setTask(task, { status: "qa", summary, pictures: FINISHED });
+    setCard(card, { column: "qa" });
+    say(card, { from: dev.id, to: team(card.companyId, "qa").id, taskId: task.id, kind: "handoff", body: summary, bubble: round === 1 ? "Works on my machine!" : "Okay, *now* it works." });
+    const checkers = (["reviewer", "qa", "infosec"] as const).flatMap((role) => (team(card.companyId, role) as Agent | undefined) ?? []);
+    await Promise.all(checkers.map((checker, i) => check(checker, round, 5 + i * 3)));
+    if (round === 1) {
+      setTask(task, { status: "changes_requested" });
+      setCard(card, { column: "in_progress" });
+      continue;
+    }
+    setTask(task, { status: "merged" });
+    const report = `${summary}\n\n## How it was checked\n\n${checkers.map(({ name }) => name).join(" and ")} checked it, in ${round} rounds.`;
+    setCard(card, { report, column: "approval", needsYou: { reason: "approval", text: "The work is finished. Approve it, or ask for changes.", messageId: null } });
     const choice = await new Promise<string>((done) => decisions.set(card.id, done));
     if (choice === "approve") break;
-    setCard(card, { column: "design", needsYou: null });
-    say(card, { from: "user", to: architect.id, kind: "chat", body: choice });
-    act(architect, "thinking", "Working out your changes", card);
-    await wait(card, 5);
-    act(architect, "idle");
-    setCard(card, { column: "in_progress" });
-    await build(plan([...tasks.values()].filter((t) => t.cardId === card.id).length + 1, "Make the changes you asked for", senior, [], ["Matches what the owner asked for"]), senior, false);
+    setCard(card, { column: "in_progress", needsYou: null });
+    setTask(task, { status: "changes_requested" });
+    say(card, { from: "user", to: dev.id, kind: "chat", body: choice });
+    summary = `${SUMMARY}\n\nThe changes you asked for are in it too.`;
   }
   setCard(card, { column: "done", needsYou: null });
 
-  async function build(task: Task, dev: Agent, failsOnce: boolean) {
-    setTask(task, { status: "in_progress", branch: `${branch}-task-${task.number}` });
-    for (;;) {
-      const again = task.qaFailures + (task.reviewRounds ?? 0) > 0;
-      act(dev, "reading", "Reading src/settings.ts", card, task);
-      await wait(card, 3);
-      act(dev, "typing", "Editing src/settings.ts", card, task);
-      await wait(card, 5);
-      act(dev, "running", "Running bun test", card, task);
-      await wait(card, 3);
-      const reviewer = team(card.companyId, "reviewer") as Agent | undefined;
-      setTask(task, { status: reviewer ? "review" : "qa", summary: !again ? "Done, with a test for each criterion." : "The switch now takes focus and answers to Space.", pictures: dev.role === "uiux" ? FINISHED : [] });
-      say(card, { from: dev.id, to: (reviewer ?? qa).id, taskId: task.id, kind: "handoff", body: task.summary!, bubble: !again ? "Works on my machine!" : "Okay, *now* it works." });
-      act(dev, "idle");
-      if (reviewer) {
-        act(reviewer, "reading", "Reading the changes", card, task);
-        await wait(card, 5);
-        if (!reviewer.away) {
-          const asks = failsOnce && !again;
-          const review = asks ? REVIEW_ASKS : "**Approved.** Small, clear, and it uses what was there.";
-          setTask(task, { status: asks ? "changes_requested" : "qa", review, reviewRounds: (task.reviewRounds ?? 0) + (asks ? 1 : 0) });
-          say(card, { from: reviewer.id, to: asks ? dev.id : qa.id, taskId: task.id, kind: asks ? "report" : "handoff", body: review, bubble: asks ? "Half of this is already in settings.ts." : "I'd be happy to have written this." });
-          act(reviewer, "idle");
-          if (asks) continue;
-        }
-        setTask(task, { status: "qa" });
-      }
-      setCard(card, { column: "qa" });
-      act(qa, "running", "Running bun test", card, task);
-      await wait(card, 5);
-      const failed = failsOnce && task.qaFailures === 0;
-      const report = failed
-        ? "**Failed.** The switch can't be reached with the Tab key.\n\n- [x] Turning it on applies at once\n- [ ] The switch works with the keyboard"
-        : `**Passed.**\n\n${task.acceptance.map((a) => `- [x] ${a}`).join("\n")}`;
-      setTask(task, { status: failed ? "changes_requested" : "merged", qaReport: report, qaFailures: task.qaFailures + (failed ? 1 : 0) });
-      say(card, { from: qa.id, to: failed ? dev.id : architect.id, taskId: task.id, kind: "report", body: report, bubble: failed ? "Found one! Sorry. Not sorry." : "I tried to break it. It won." });
-      act(qa, "idle");
-      if (!failed) return;
-      setCard(card, { column: "in_progress" });
-    }
+  /** In the first round, the Code Reviewer and QA each find something. */
+  async function check(checker: Agent, round: number, seconds: number) {
+    act(checker, checker.role === "qa" ? "running" : "reading", checker.role === "qa" ? "Running bun test" : "Reading the changes", card, task);
+    await wait(card, seconds);
+    if (checker.away) return;
+    const role = checker.role as Verdict["role"];
+    const findings = round === 1 && role !== "infosec" ? [role === "qa" ? FOUND.qa : FOUND.reviewer] : [];
+    const verdict: Verdict = { round, role, agentId: checker.id, findings, looked: "Every changed file, and the settings page with the keyboard and the mouse.", unchecked: role === "qa" ? "A screen reader: there is none here." : null, at: Date.now() };
+    setTask(task, { verdicts: [...(task.verdicts ?? []), verdict] });
+    const body = findings.map(({ what, where, how, instead }) => `**${where}**\n\n${what}\n\n**How they know:** ${how}\n\n**Instead:** ${instead}`).join("\n\n") || "**Nothing found.**";
+    say(card, { from: checker.id, to: findings.length ? dev.id : pm.id, taskId: task.id, kind: "report", body, bubble: findings.length ? "Found one! Sorry. Not sorry." : "I tried to break it. It won." });
+    act(checker, "idle");
   }
 }
 
@@ -372,6 +325,35 @@ async function runInbox(companyId: string) {
 }
 
 // ---- Documents -------------------------------------------------------------
+
+const NOTE = "The owner wants a switch that's **off by default**, so nobody gets a surprise.";
+
+const SUMMARY = `There's a new switch on the settings page. It's **off** until someone turns it on, and the choice is remembered.
+
+The setting is per browser. Sharing it between devices would be a new card.`;
+
+/** What the first round finds. */
+const FOUND: Record<"reviewer" | "qa", Finding> = {
+  reviewer: { what: "The page reads the setting on its own, so an old settings file breaks it.", where: "src/page.tsx:41", how: "`loadSettings` has the default for a missing field, and the page doesn't call it.", instead: "Use `loadSettings`, which already does this." },
+  qa: { what: "The switch can't be reached with the keyboard.", where: "The settings page", how: "I pressed Tab from the top to the bottom, and the focus skipped it.", instead: "Tab reaches it, and Space turns it on and off." },
+};
+
+/** About as long as a finding gets. */
+const LONG_FINDING: Finding = {
+  where: "`src/import/spreadsheet.ts:118`, and every other place that turns a row into a plant",
+  what: `A plant loses its watering dates when the spreadsheet comes from a computer that writes the day first.
+
+${["04/03/2026", "11/12/2026", "31/12/2026"].map((date) => `- \`${date}\` is read with \`new Date(text)\`, which takes the first number for the month. The plant then asks for water on the wrong day, or never, and nobody is told that anything went wrong.`).join("\n")}
+
+\`\`\`ts
+const watered = new Date(row[headings.indexOf("Last watered")] ?? row[headings.indexOf("Watered")] ?? row.at(-1));
+\`\`\`
+
+It goes wrong for everybody outside the United States, and quietly: the first two dates are valid either way, so the import says "**3 plants added**" and looks fine. Whoever trusts it waters too late.`,
+  how: "I imported `samples/dutch.csv` with the time zone and the language of the browser set to the Netherlands, then opened each plant and compared its date with the file. Two of three were wrong, and the third had none.",
+  instead: "Ask once per file which of the two it is, with the first date that can only be read in one way as the suggestion. Then read the parts yourself instead of leaving it to `new Date`.",
+};
+const BUTTON: Finding = { what: "The **Import** button is 28 pixels high, so it's easy to miss with a thumb.", where: "The import page, on a phone", how: "I measured it at 390 pixels wide.", instead: "At least 44 pixels, like the other buttons." };
 
 const REQUIREMENTS = `## Goal
 
@@ -446,11 +428,6 @@ A new switch on the settings page. It's **off** until someone turns it on, and t
 ## Worth knowing
 
 The setting is per browser. Sharing it between devices would be a new card.`;
-
-const REVIEW_ASKS = `**Changes needed.**
-
-- \`page.tsx\` reads the setting on its own. Use \`loadSettings\`, which already does this.
-- The new \`useToggle\` has one caller. Put it there and delete the file.`;
 
 const REPRODUCTION = `**Reproduced.**
 
@@ -569,7 +546,7 @@ if (process.env.MOCK !== "empty") {
   const watered = addCard(garden.id, "Show when a plant was last watered", "Under the plant's name, small.", { column: "done", report: REPORT, requirements: REQUIREMENTS, design: DESIGN, createdAt: minutesAgo(1500), updatedAt: minutesAgo(1300) });
   const failed = addCard(garden.id, "Import plants from a spreadsheet", "People keep lists in spreadsheets. Let them drop one in.", {
     column: "pm_review", createdAt: minutesAgo(90), updatedAt: minutesAgo(40),
-    needsYou: { reason: "failed", text: "Mabel couldn't finish the requirements: Claude stopped responding twice. Nothing is lost.", messageId: null },
+    needsYou: { reason: "failed", text: "Mabel couldn't finish looking at the card: Claude stopped responding twice. Nothing is lost.", messageId: null },
   });
   say(failed, { from: "user", to: team(garden.id, "pm").id, kind: "chat", body: "CSV is enough, no need for Excel files.", createdAt: minutesAgo(80) });
   const look = addCard(garden.id, "A page for each plant", "Everything about one plant in one place, with a photo.", { column: "design", requirements: REQUIREMENTS, createdAt: minutesAgo(70) });
@@ -592,14 +569,40 @@ if (process.env.MOCK !== "empty") {
   addIdea(garden.id, "Water by room", "See thirsty plants room by room, so you walk through your home only once.", "The list is sorted by name today, so people go back and forth. Every plant gets a room, and the rooms come in the order you drag them into.", 3);
   addIdea(garden.id, "Before and after", "Slide between a plant's first photo and its newest to see how it has grown.", "It shows up on a plant's page once there are two photos a month apart.", 2);
   addIdea(garden.id, "One way to write dates", "Dates were a day off three times. One shared way to write them stops that.", "QA sent work back three times in two weeks because a date was a day off: on cards 1 and 3, and in the reminder. Each time somebody turned a date into text by hand, in their own time zone.\n\nPut the one right way into `src/dates.ts`, and add a lint rule that refuses `toISOString().slice` anywhere else and says to use it. That would have caught all three.", 1, { by: "coach" });
-  tell(garden.id, { from: team(garden.id, "coach").id, to: "user", kind: "report", createdAt: minutesAgo(60), bubble: "Good hustle this week, everybody!", body: "**4 of 9 tasks** were sent back this week, after 5 of 8 the week before. With so few, that can still be chance. Three of the four were about dates, so I pinned a suggestion to the board." });
+  tell(garden.id, { from: team(garden.id, "coach").id, to: "user", kind: "report", createdAt: minutesAgo(60), bubble: "Good hustle this week, everybody!", body: "**4 of 9 cards** were sent back this week, after 5 of 8 the week before. With so few, that can still be chance. Three of the four were about dates, so I pinned a suggestion to the board." });
   addLeftovers(garden);
   tell(garden.id, { from: team(garden.id, "janitor").id, to: "user", kind: "report", createdAt: minutesAgo(26 * 60), bubble: "All swept! 6.4 GB lighter.", body: "I threw away 6.4 GB:\n\n- `target/debug`\n- `target/content/2026-10-19`\n\nI also found `tools/old-exporter/dist/bundles`, 3.1 GB. It isn't on your list, so I left it alone." });
   const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
-  for (const role of OPTIONAL_ROLES) agents.delete(team(tools.id, role).id);
+  for (const agent of [...agents.values()]) if (agent.companyId === tools.id && OPTIONAL_ROLES.some((role) => role === agent.role)) agents.delete(agent.id);
   addIdea(tools.id, "A dark terminal theme", undefined, "Half of the people who use it have a dark terminal, and the grey is hard to read there.", 400);
   addBigCompany();
   setTimeout(() => runInbox(garden.id), 1500 / speed);
+}
+
+/** Cards that stand still at each step of the checking. */
+function addChecked(company: Company) {
+  const who = (role: Role) => team(company.id, role).id;
+  const looked = (round: number, role: Role, findings: Finding[], unchecked: string | null, more: Partial<Verdict> = {}): Verdict =>
+    ({ round, role, agentId: who(role), findings, unchecked, looked: "- Every changed file\n- `bun test`: 212 passed\n- The page at 390 and 1440 pixels, with the mouse and the keyboard", at: minutesAgo(60 - round * 10), ...more });
+  const add = (title: string, column: Card["column"], verdicts: Verdict[], more: Partial<Card> = {}, status: Task["status"] = "merged") => {
+    const card = addCard(company.id, title, "", { column, branch: "compainy/card", createdAt: minutesAgo(200), updatedAt: minutesAgo(20), ...more });
+    const task: Task = { id: card.id, companyId: company.id, cardId: card.id, number: 1, title, description: "", assigneeId: who("senior_dev"), status, summary: SUMMARY, pictures: FINISHED, verdicts, createdAt: card.createdAt, updatedAt: card.updatedAt };
+    tasks.set(task.id, task);
+    emit(company.id, { type: "task.updated", task });
+    return card;
+  };
+  const approval = (text: string): Partial<Card> => ({ needsYou: { reason: "approval", text, messageId: null } });
+  const phone = "A real phone. I used a window of the same size, which can't show whether the keyboard covers the list.";
+  const first = [looked(1, "reviewer", [LONG_FINDING, FOUND.reviewer], null), looked(1, "qa", [BUTTON, FOUND.qa, LONG_FINDING], phone)];
+  act(team(company.id, "infosec"), "reading", "Reading src/import/spreadsheet.ts", add("Import plants from a photo of a list", "qa", first, {}, "qa"));
+  add("Sort plants by thirst", "approval", [...first, looked(2, "reviewer", [], null), looked(2, "qa", [LONG_FINDING], phone), looked(3, "qa", [BUTTON], phone)], {
+    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 3 rounds.\n\n**Juno (QA)** couldn't check:\n\n${phone}\n\n## Still open\n\n### 1. **${BUTTON.where}**\n\n${BUTTON.what}`,
+    ...approval("One thing that was found is still open. The report says what. Approve the card as it is, or ask for changes."),
+  });
+  add("Remember which list was open", "approval", [looked(1, "reviewer", [FOUND.reviewer], null), looked(1, "qa", [], null), looked(2, "reviewer", [], null), looked(3, "reviewer", [], null, { onlyMerge: true })], {
+    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 2 rounds. It conflicted with newer work after that, and Odile (Code Reviewer) checked how that was sorted out.`,
+    ...approval("The work is finished. Approve it, or ask for changes."),
+  });
 }
 
 /** A finished card in a large workspace, and somebody busy enough to send an event every second. */
@@ -608,11 +611,11 @@ function addBigCompany() {
   decorate(company, { decorating: null, theme: greenhouse });
   company.settings.copyPaths = ["target"];
   addLeftovers(company);
-  const [pm, architect, senior, junior, qa, reviewer, infosec, uiux, muse] = TEAM.map(([role]) => team(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent];
-  letGo(muse);
+  const [pm, architect, senior, junior, qa, reviewer, infosec, uiux, muse] = TEAM.map(([role]) => hire(company.id, role)) as [Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent, Agent];
+  for (const agent of [architect, junior, muse]) letGo(agent);
   const card = addCard(company.id, BIG_TITLE, "Opening the Mariana sample takes most of a minute and my laptop starts swapping. I'd like it to open right away and fill in the detail as I move.", {
     column: "approval", requirements: BIG_REQUIREMENTS, design: BIG_DESIGN, report: BIG_REPORT, security: SECURITY, reproduction: REPRODUCTION, mockup: { text: MOCKUP, pictures: AGREED }, branch: "compainy/card-1", createdAt: minutesAgo(600),
-    needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
+    needsYou: { reason: "approval", text: "The work is finished. Approve it, or ask for changes.", messageId: null },
   });
   const done = (agent: Agent, task: Task | null, job: string, start: number, minutes: number, usd: number, more: Partial<Turn> = {}) =>
     addTurn(agent, card, task, job, { startedAt: minutesAgo(start), endedAt: minutesAgo(start - minutes), outcome: "completed", usage: usage(usd), ...more });
@@ -626,9 +629,9 @@ function addBigCompany() {
     const start = 570 - i * 60;
     const report = `**Passed.**\n\n${BIG_ACCEPTANCE.map((line) => `- [x] ${line}`).join("\n")}`;
     const task: Task = {
-      id: crypto.randomUUID(), companyId: company.id, cardId: card.id, number: i + 1, title, acceptance: BIG_ACCEPTANCE, dependsOn: [], assigneeId: dev.id,
+      id: crypto.randomUUID(), companyId: company.id, cardId: card.id, number: i + 1, title, acceptance: BIG_ACCEPTANCE, assigneeId: dev.id,
       description: "Follow the design. Keep the public functions working for existing callers, and don't add a dependency without asking.\n\nStart with `crates/lanternfish_stream/src/streaming/tile_streamer.rs`.",
-      status: "merged", branch: `compainy/card-1-task-${i + 1}`, qaFailures: i === 3 ? 1 : 0, escalations: 0,
+      status: "merged", branch: `compainy/card-1-task-${i + 1}`, qaFailures: i === 3 ? 1 : 0,
       summary: "Done as designed. `cargo test --workspace --all-features` passes locally.", qaReport: report, review: "**Approved.** It follows the design and adds nothing to it.", reviewRounds: i === 5 ? 1 : 0, pictures: i === 5 ? FINISHED : [], createdAt: minutesAgo(574), updatedAt: minutesAgo(start - 50),
     };
     tasks.set(task.id, task);
@@ -646,10 +649,11 @@ function addBigCompany() {
   done(pm, null, "pm.wrap_up", 50, 3, 0.22);
   addCard(company.id, "Explain the sample files in the README", "", {
     column: "approval", report: "The README now says what each sample shows.", branch: "compainy/card-2", createdAt: minutesAgo(45),
-    needsYou: { reason: "approval", text: "The work is finished and tested. Read the report and approve it, or ask for changes.", messageId: null },
+    needsYou: { reason: "approval", text: "The work is finished. Approve it, or ask for changes.", messageId: null },
   });
   spent.set(company.id, 21.4);
   const next = addCard(company.id, "Remember the window's position", "", { column: "in_progress" });
+  addChecked(company);
   setInterval(() => act(senior, "running", `Running cargo build --workspace, crate ${(Math.floor(Date.now() / 1000) % 13) + 1} of 13`, next), 1000).unref();
 }
 

@@ -9,18 +9,12 @@ const MINUTE = 60_000;
 
 export const JOB_LIMITS: Record<JobKind, { access: Access; maxTurns: number; maxUsd: number }> = {
   "pm.review": { access: "read", maxTurns: 150, maxUsd: 5 },
-  "pm.wrap_up": { access: "docs", maxTurns: 150, maxUsd: 5 },
   "uiux.mockup": { access: "code", maxTurns: 500, maxUsd: 20 },
-  "qa.reproduce": { access: "test", maxTurns: 250, maxUsd: 10 },
-  "architect.design": { access: "read", maxTurns: 300, maxUsd: 15 },
-  "architect.sign_off": { access: "read", maxTurns: 200, maxUsd: 10 },
-  "architect.escalation": { access: "read", maxTurns: 200, maxUsd: 10 },
-  "architect.settle": { access: "read", maxTurns: 200, maxUsd: 10 },
-  "dev.work": { access: "code", maxTurns: 500, maxUsd: 20 },
-  "dev.fix": { access: "code", maxTurns: 500, maxUsd: 20 },
-  "reviewer.review": { access: "read", maxTurns: 250, maxUsd: 10 },
-  "qa.test": { access: "test", maxTurns: 250, maxUsd: 10 },
-  "infosec.check": { access: "test", maxTurns: 200, maxUsd: 10 },
+  "dev.work": { access: "code", maxTurns: 500, maxUsd: 25 },
+  "dev.fix": { access: "code", maxTurns: 500, maxUsd: 25 },
+  "reviewer.review": { access: "test", maxTurns: 250, maxUsd: 6 },
+  "qa.test": { access: "test", maxTurns: 250, maxUsd: 6 },
+  "infosec.check": { access: "test", maxTurns: 250, maxUsd: 6 },
   answer: { access: "read", maxTurns: 100, maxUsd: 5 },
 };
 
@@ -57,6 +51,8 @@ export const SILENCE_MS = 45 * MINUTE;
 export const GRACE_MS = 30_000;
 /** Wait before the one retry after an error. */
 export const RETRY_DELAY_MS = 10_000;
+/** How often to look again for a folder that work is waiting for. */
+export const LOOK_AGAIN_MS = MINUTE;
 /** How long to hold back when a plan limit doesn't say when it resets. */
 export const UNKNOWN_RESET_MS = 30 * MINUTE;
 
@@ -64,15 +60,9 @@ export const UNKNOWN_RESET_MS = 30 * MINUTE;
 export const DEPLOY_MS = 60 * MINUTE;
 export const DEPLOY_KILL_MS = 10 * MINUTE;
 
-/** Questions between two colleagues on one task (or card) before they have to settle it. */
-export const MAX_QUESTIONS = 5;
-/** Times the Architect may add tasks at sign-off before the owner is asked. */
-export const MAX_SIGN_OFF_ROUNDS = 2;
-/** Times the Code Reviewer may send a task back before the Architect decides. */
-export const MAX_REVIEW_ROUNDS = 2;
-/** Times InfoSec may send a card back before the owner is asked. */
-export const MAX_SECURITY_ROUNDS = 2;
-/** Tasks to make the check pass, one after the other, before the owner is asked. */
+/** Rounds of checking, one after the other, before the owner decides about what is still open. */
+export const MAX_REVIEW_ROUNDS = 3;
+/** Tries to make the check pass, one after the other, before the owner is asked. */
 export const MAX_CHECK_ROUNDS = 2;
 /** Conflicts with the default branch that are sorted out without the owner when autoMerge is on. */
 export const MAX_AUTO_CONFLICTS = 2;
@@ -82,7 +72,6 @@ export const DEFAULT_SETTINGS: Settings = { maxConcurrentTurns: 2, usagePauseAt:
 export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
   autoMerge: false,
   dailyBudgetUsd: 25,
-  maxQaFailures: 3,
   allowedDomains: [
     "registry.npmjs.org",
     "pypi.org",

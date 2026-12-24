@@ -449,14 +449,14 @@ export class Repo {
 
   /**
    * Commits everything in a worktree and returns the commit. Throws a Refusal the
-   * agent can act on. `since` is the last commit already handed in: work that was
-   * committed just before a crash counts as new until it has been recorded.
+   * agent can act on, also when there is still nothing after `since`: work that was
+   * committed just before a crash counts, until it has been recorded.
    */
   async commitAll(
     path: string,
     message: string,
     who: string,
-    options: { since: string; allowEmpty?: boolean },
+    options: { since?: string } = {},
   ): Promise<string> {
     const nested = await this.nestedRepos(path);
     if (nested.length) {
@@ -479,8 +479,8 @@ export class Repo {
     const head = async () => (await this.inWorktree(path, ["rev-parse", "HEAD"])).out.trim();
     if (changes.length === 0 && !merging) {
       const commit = await head();
-      if (commit !== options.since || options.allowEmpty) return commit;
-      throw new Refusal("Nothing has changed since your last hand-in. Make the change in your working folder, then submit.");
+      if (commit !== options.since) return commit;
+      throw new Refusal("Nothing has changed yet. Make the change in your working folder, then submit.");
     }
     try {
       await this.refuseUnwanted(path, changes);
@@ -696,7 +696,20 @@ export class Repo {
   }
 
   async diff(from: string, to: string, maxChars: number): Promise<{ patch: string; truncated: boolean }> {
-    const { out } = await this.git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", from, to]);
+    return this.patch(["diff", "--no-color", "--no-ext-diff", "--no-textconv", from, to], maxChars);
+  }
+
+  /**
+   * What was done by hand on a branch since `from`, where other work was merged into it: of a merge,
+   * only how it differs from what git would have made of it by itself, conflict markers included.
+   */
+  async mergeDiff(from: string, to: string, maxChars: number): Promise<{ patch: string; truncated: boolean }> {
+    const range = ["--first-parent", "--reverse", `${from}..${to}`];
+    return this.patch(["log", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%n%s%n", "--patch", "--remerge-diff", ...range], maxChars);
+  }
+
+  private async patch(args: string[], maxChars: number) {
+    const { out } = await this.git(args);
     return { patch: out.slice(0, maxChars), truncated: out.length > maxChars };
   }
 }

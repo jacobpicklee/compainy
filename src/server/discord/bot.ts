@@ -34,8 +34,8 @@ interface Room {
 interface Office extends Room {
   /** The last event that has been told. */
   seq: number;
-  /** The day on which the owner last heard that the budget is used up. */
-  budgetDay?: string;
+  /** What the owner heard that day about why the whole company waits. */
+  told?: { day: string; texts: string[] };
 }
 
 /** A card's thread in somebody's channel. There is at most one in each. */
@@ -74,7 +74,7 @@ const seenKey = (channel: string) => `discord:seen:${channel}`;
 const WAITING = "discord:waiting:";
 
 /** Where a channel isn't called like the role. */
-const CHANNEL_NAMES: Partial<Record<Role, string>> = { uiux: "design", infosec: "security" };
+const CHANNEL_NAMES: Partial<Record<Role, string>> = { senior_dev: "developer", uiux: "design", infosec: "security" };
 /** Who has a channel from the start, and what it's for. The others get one with their first question. */
 const HELLOS: Partial<Record<Role, string>> = {
   pm: "Tell me what you'd like built, or ask me how things are going. When a card needs you, I'll open a thread for it here.",
@@ -459,7 +459,7 @@ export class Bot {
       if (hook) await this.discord.removeButtons(hook, thread.buttons!.message, thread.id).catch((error) => this.giveUp("couldn't remove old buttons", error));
       this.changeThread(agent, cardId, { shown: null, buttons: null });
     }
-    if (need?.reason === "stuck" && !need.messageId) return this.tellBudget(company, pm, need.text);
+    if (need?.reason === "stuck" && !need.messageId) return this.tellHold(company, pm, need.text);
 
     if (need && !this.isShown(card)) {
       const question = openQuestion(this.engine, card);
@@ -492,7 +492,7 @@ export class Bot {
           ? [{ id: `looks-good:${card.id}`, label: "Looks good", look: "good" }]
           : undefined
         : need.reason === "approval"
-          ? [{ id: `approve:${card.id}`, label: company.settings.deployCommand ? "Approve and deploy" : "Approve", look: "good" }, { id: `changes:${card.id}`, label: "Request changes", look: "plain" }]
+          ? [{ id: `approve:${card.id}`, label: company.settings.deployCommand ? "Approve and deploy" : "Approve", look: "good" }, { id: `changes:${card.id}`, label: "Ask for changes", look: "plain" }]
           : [{ id: `retry:${card.id}`, label: "Try again", look: "plain" }];
       const pictures = await this.load(question ? question.pictures : need.reason === "approval" ? store.tasks(cardId).flatMap((task) => task.pictures ?? []) : []);
       const parts: Pick<Post, "content" | "pictures">[] = pieces(text, MAX_MESSAGE - 100).map((content) => ({ content }));
@@ -554,12 +554,14 @@ export class Bot {
     store.set(ideaKey(ideaId), { ...post, said });
   }
 
-  /** It holds back the whole company, so it's for the channel, and once a day is enough. */
-  private async tellBudget(company: Company, pm: Agent, text: string) {
-    const today = new Date().toDateString();
-    if (this.officeOf(company.id)!.budgetDay === today) return;
+  /** It holds back the whole company, so it's for the channel, and each reason once a day is enough. */
+  private async tellHold(company: Company, pm: Agent, text: string) {
+    const day = new Date().toDateString();
+    const { told } = this.officeOf(company.id)!;
+    const texts = told?.day === day ? told.texts : [];
+    if (texts.includes(text)) return;
     await this.postAs(company, pm, { content: text });
-    this.change(company.id, { budgetDay: today });
+    this.change(company.id, { told: { day, texts: [...texts, text] } });
   }
 
   /** Posts in the thread of a card that is in somebody's channel. If the owner removed it, the next try makes a new one. */

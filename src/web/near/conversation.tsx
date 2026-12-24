@@ -2,9 +2,9 @@ import { useState } from "react";
 import type { Card, Message } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
-import type { CompanyState } from "../lib/state.ts";
+import { developerOf, type CompanyState } from "../lib/state.ts";
 import { ROLE_NAMES } from "../lib/text.ts";
-import { Ago, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
+import { Ago, Long, Problem, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
 import { Pictures } from "./pictures.tsx";
 
 const LATEST = 6;
@@ -26,12 +26,9 @@ export function Conversation({ card, messages, state }: { card: Card; messages: 
   );
 }
 
-const LONG = 600;
-
 export function MessageItem({ message, state }: { message: Message; state: CompanyState }) {
-  const long = message.body.length > LONG;
-  const [all, setAll] = useState(false);
-  const task = message.taskId ? state.tasks[message.taskId] : undefined;
+  // On old cards. Otherwise the task is the whole card.
+  const task = message.taskId && message.taskId !== message.cardId ? state.tasks[message.taskId] : undefined;
   return (
     <li className={message.from === "user" ? "mine" : undefined}>
       <p className="message-head">
@@ -39,8 +36,7 @@ export function MessageItem({ message, state }: { message: Message; state: Compa
         {task && <span>task {task.number}</span>}
         <Ago at={message.createdAt} />
       </p>
-      <div className={long && !all ? "clamp" : undefined}><Prose text={message.body} /></div>
-      {long && <button type="button" className="quiet" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : "Show all of it"}</button>}
+      <Long text={message.body} />
       <Pictures pictures={message.pictures} />
       {message.kind === "question" && message.answeredAt === null && <p className="help">No answer yet</p>}
     </li>
@@ -49,7 +45,7 @@ export function MessageItem({ message, state }: { message: Message; state: Compa
 
 function Composer({ card, state }: { card: Card; state: CompanyState }) {
   const { live } = useApp();
-  const people = (["pm", "architect"] as const).flatMap((role) => Object.values(state.agents).filter((agent) => agent.role === role));
+  const people = [Object.values(state.agents).find(({ role }) => role === "pm"), developerOf(card, state)].filter((agent) => agent !== undefined);
   const [to, setTo] = useState<string | null>(null);
   const [text, setText] = useDraft(`message:${card.id}`);
   const { busy, error, run } = useAction();

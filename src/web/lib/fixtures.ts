@@ -3,7 +3,7 @@ import type { Agent, Card, Company, CompanyEvent, CompanySnapshot, EventBody, Id
 
 export const company: Company = {
   id: "co", name: "Pocket Garden", repoPath: "~/garden", defaultBranch: "main", paused: false, createdAt: 0,
-  settings: { autoMerge: false, dailyBudgetUsd: 20, maxQaFailures: 3, allowedDomains: [], readPaths: [], writePaths: [], copyPaths: [] },
+  settings: { autoMerge: false, dailyBudgetUsd: 20, allowedDomains: [], readPaths: [], writePaths: [], copyPaths: [] },
 };
 
 export const agent = (more: Partial<Agent> = {}): Agent => ({
@@ -12,13 +12,13 @@ export const agent = (more: Partial<Agent> = {}): Agent => ({
 });
 
 export const card = (more: Partial<Card> = {}): Card => ({
-  id: "c1", companyId: "co", number: 1, title: "Undo", body: "", column: "inbox", needsYou: null, requirements: null, design: null,
+  id: "c1", companyId: "co", number: 1, title: "Undo", body: "", column: "inbox", needsYou: null, requirements: null,
   report: null, branch: null, createdAt: 0, updatedAt: 0, ...more,
 });
 
 export const task = (more: Partial<Task> = {}): Task => ({
-  id: "t1", companyId: "co", cardId: "c1", number: 1, title: "Store it", description: "", acceptance: [], assigneeId: "pm", dependsOn: [],
-  status: "todo", branch: null, qaFailures: 0, escalations: 0, summary: null, qaReport: null, createdAt: 0, updatedAt: 0, ...more,
+  id: "t1", companyId: "co", cardId: "c1", number: 1, title: "Store it", description: "", assigneeId: "pm",
+  status: "todo", summary: null, createdAt: 0, updatedAt: 0, ...more,
 });
 
 export const idea = (more: Partial<Idea> = {}): Idea => ({

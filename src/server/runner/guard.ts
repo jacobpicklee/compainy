@@ -8,7 +8,6 @@ const READ = ["Read", "Glob", "Grep"];
 
 export const BUILT_IN: Record<Access, string[]> = {
   read: READ,
-  docs: [...READ, "Edit", "Write"],
   code: [...READ, "Edit", "Write", "Bash"],
   test: [...READ, "Bash"],
 };
@@ -36,13 +35,8 @@ export function decide(
     case "Read":
       return withPath(input, "file_path", checkFile(turn.cwd, input.file_path, turn.readPaths));
     case "Write":
-    case "Edit": {
-      const check = checkFile(turn.cwd, input.file_path);
-      if (check.ok && turn.access === "docs" && !/\.md$/i.test(check.path)) {
-        return refuse("You can only change Markdown files (.md).");
-      }
-      return withPath(input, "file_path", check);
-    }
+    case "Edit":
+      return withPath(input, "file_path", checkFile(turn.cwd, input.file_path));
     case "Glob": {
       const problem = checkPattern(input.pattern);
       return problem ? refuse(problem) : withPath(input, "path", checkPath(turn.cwd, input.path ?? turn.cwd, turn.readPaths));

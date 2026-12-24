@@ -1,4 +1,4 @@
-// How the work on a card went: its tasks, its code, and who spent how long on it.
+// How the work on a card went: its code, the tasks of an old one, and who spent how long on it.
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Card, CardDiff, Task, Turn } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
@@ -23,11 +23,11 @@ export function Doc({ title, note, closed = false, children }: { title: string; 
 
 const usedBy = (turns: Turn[]) => turns.reduce((sum, turn) => sum + (turn.usage?.estimatedUsd ?? 0), 0);
 
+/** Only old cards have these. */
 export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Task[]; turns: Turn[]; state: CompanyState }) {
-  const waitsFor = tasks.filter((other) => task.dependsOn.includes(other.id) && other.status !== "merged");
   const passed = task.status === "merged";
   const used = usedBy(turns.filter((turn) => turn.taskId === task.id));
-  const sentBack = task.qaFailures + (task.reviewRounds ?? 0);
+  const sentBack = (task.qaFailures ?? 0) + (task.reviewRounds ?? 0);
   // With many tasks, only the ones being worked on start open.
   const [open] = useState(tasks.length <= 3 || (task.status !== "todo" && !passed && task.status !== "cancelled"));
   return (
@@ -40,12 +40,11 @@ export function TaskItem({ task, tasks, turns, state }: { task: Task; tasks: Tas
             <span><Who id={task.assigneeId} agents={state.agents} start /></span>
             {used > 0 && <span>About {money(used)} used</span>}
             {sentBack > 0 && <span>Sent back {count(sentBack, "time")}</span>}
-            {task.status === "todo" && waitsFor.length > 0 && <span>Starts after task {waitsFor.map((other) => other.number).join(" and ")}</span>}
           </span>
         </summary>
         <div className="task-body">
           <Prose text={task.description} />
-          {task.acceptance.length > 0 && (
+          {task.acceptance && task.acceptance.length > 0 && (
             <>
               <h5>Done when</h5>
               <ul className={passed ? "criteria passed" : "criteria"}>{task.acceptance.map((line, index) => <li key={index}>{line}</li>)}</ul>
@@ -80,7 +79,7 @@ export function CodeChanges({ card, version }: { card: Card; version: string }) 
   const files = useMemo(() => (diff ? parseDiff(diff.patch) : []), [diff]);
   if (error) return <><Problem text={error} /><div className="buttons"><button type="button" className="plain" onClick={() => setTries(tries + 1)}>Try again</button></div></>;
   if (!diff) return <p className="help" role="status">Loading the changes…</p>;
-  if (files.length === 0) return <p className="help">Nothing merged into this card's branch yet. Work shows up here once a task passes QA.</p>;
+  if (files.length === 0) return <p className="help">Nothing here yet. Work shows up once the developer has handed it in.</p>;
   // A large change starts as a list of files, so that each is within reach.
   const small = files.reduce((sum, file) => sum + file.lines.length, 0) <= OPEN_LINES;
   const total = (key: "added" | "removed") => files.reduce((sum, file) => sum + file[key], 0);
