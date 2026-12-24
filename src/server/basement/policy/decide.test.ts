@@ -312,3 +312,13 @@ describe("what a tricked tech may try", () => {
     expect(go("storage_clean", tech, state("autopilot", machine({ protectedBuild: true })), cargo).code).toBe("PROTECTED_BUILD");
   });
 });
+
+test("only root's cage needs the admin password", () => {
+  const { request } = example("quarantine_restore");
+  const from = (more: object, asker = room) => decide(request, { ...nothing, ...more }, asker, state());
+  expect(from({ rootOwned: true, byBasement: true })).toMatchObject({ outcome: "ask", admin: true, localOnly: true });
+  // Not looked at: then it does.
+  expect(from({ byBasement: true })).toMatchObject({ outcome: "ask", admin: true });
+  expect(from({ rootOwned: false, byBasement: true })).toMatchObject({ outcome: "allow", admin: false, localOnly: false, tier: "T1" });
+  expect(from({ rootOwned: false, byBasement: true }, tech)).toMatchObject({ outcome: "ask", canAlways: false });
+});

@@ -9,6 +9,7 @@ import { startServer } from "../http.ts";
 import { Basement } from "./index.ts";
 import type { Source } from "./observe/inventory.ts";
 import type { Reading } from "./observe/mac.ts";
+import { type PretendMac, pretendMac } from "./ops/pretend.ts";
 import { FakeTable, GB, reading } from "./observe/testing.ts";
 
 setDefaultTimeout(60_000);
@@ -16,6 +17,7 @@ setDefaultTimeout(60_000);
 const KEY = "k".repeat(43);
 const headers = { authorization: `Bearer ${KEY}` };
 let world: World, userHome: string, table: FakeTable, basement: Basement, server: ReturnType<typeof startServer>;
+let mac: PretendMac;
 let busy: number, more: Partial<Reading>, looks: number;
 
 const source = (id: string, part: Source["part"], items: () => object[]): Source => ({ id, part, every: 1e9, timeout: 5000, look: async () => (looks++, items() as never) });
@@ -29,8 +31,10 @@ beforeEach(async () => {
     { pid: 10, uid: process.getuid!(), path: "/Applications/Big.app/Contents/MacOS/Big", used: { memory: GB } },
     { pid: 11, uid: process.getuid!(), parent: 10, path: "/opt/tool", cwd: join(userHome, ".t3/projects/tool"), used: { memory: 0.5 * GB } },
   );
+  mac = pretendMac();
   basement = new Basement({
     store: world.store,
+    hands: () => mac.hands,
     home: world.home,
     userHome,
     table,
@@ -50,6 +54,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await server.stop(true);
   await basement.stop();
+  mac.stop();
   await world.destroy();
 });
 
@@ -169,7 +174,7 @@ test("a failure is logged once, and measuring goes on", async () => {
 });
 
 test("this Mac can really be measured", async () => {
-  const real = new Basement({ store: world.store, home: world.home, userHome, sources: [] });
+  const real = new Basement({ store: world.store, home: world.home, userHome, sources: [], hands: () => mac.hands });
   const { metrics, processes } = real.snapshot();
   expect(metrics.memory.total).toBeGreaterThan(GB);
   expect(metrics.disk.free).toBeGreaterThan(0);

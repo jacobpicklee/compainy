@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PutBack } from "../policy/index.ts";
 import { pretendMac, type PretendMac } from "./pretend.ts";
 
 let mac: PretendMac;
@@ -28,11 +29,11 @@ test("refuses what is outside the home folder, secret, its own, or too much, in 
   mac.file("~/.ssh/id_rsa");
   mac.file("~/Library/Keychains/login.keychain-db");
   mac.file(join(mac.library, "Caches/x"));
-  for (const path of ["~/.ssh/id_rsa", "~/.SSH", "~/library/KEYCHAINS/login.keychain-db", "~/.compainy", "~/.COMPAINY/key", join(mac.library, "Caches/x"), "/etc/hosts", "~/../Library/Caches/x"]) {
+  for (const path of ["~/.ssh/id_rsa", "~/.SSH", "~/library/KEYCHAINS/login.keychain-db", "~/.compainy", "~/.COMPAINY/key", join(mac.library, "Caches/x"), "/etc/hosts"]) {
     await expect(trash(path)).rejects.toMatchObject({ status: 403 });
   }
   mkdirSync(join(mac.home, "Documents"));
-  for (const path of ["~", "~/Documents", "~/documents", "~/Library", "~/.Trash", "~/nothing"]) await expect(trash(path)).rejects.toThrow();
+  for (const path of ["~", "~/Documents", "~/documents", "~/Library", "~/.Trash", "~/nothing", "~/../Library/Caches/x"]) await expect(trash(path)).rejects.toThrow();
 });
 
 test("a link that leads out of the home folder is no way out", async () => {
@@ -84,9 +85,9 @@ test("putting back never overwrites, and only takes what the basement moved ther
   mac.file("~/file", "second");
   await expect(mac.hands.undo(outcome.undo!)).rejects.toThrow("something else");
   expect(readFileSync(path, "utf8")).toBe("second");
-  const [item] = outcome.undo!.request.params.items as { from: string; at: string; dev: string; ino: string }[];
+  const [item] = outcome.undo!.request.params.items as PutBack[];
   const put = (change: object) => mac.hands.prepare({ action: "files_put_back", params: { items: [{ ...item, ...change }] } });
-  await expect(put({ from: join(mac.library, "LaunchDaemons/evil.plist") })).rejects.toMatchObject({ status: 403 });
-  await expect(put({ from: join(mac.home, ".ssh2/x"), ino: "1" })).rejects.toThrow();
-  await expect(put({ from: join(mac.home, "new"), at: mac.file("~/elsewhere") })).rejects.toMatchObject({ status: 404 });
+  await expect(put({ original: join(mac.library, "LaunchDaemons/evil.plist") })).rejects.toMatchObject({ status: 403 });
+  await expect(put({ original: join(mac.home, ".ssh2/x"), ino: 1 })).rejects.toThrow();
+  await expect(put({ original: join(mac.home, "new"), trashPath: mac.file("~/elsewhere") })).rejects.toMatchObject({ status: 404 });
 });

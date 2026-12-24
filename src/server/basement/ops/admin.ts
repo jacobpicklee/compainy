@@ -1,14 +1,14 @@
 // What needs the admin password. Each action works out its commands when it's proposed, so the
 // owner sees exactly them; before they run they are worked out again and have to be the same.
 import { dirname, join } from "node:path";
-import { z } from "zod";
 import { Refusal, messageOf } from "../../errors.ts";
+import type { ActionParams } from "../policy/index.ts";
 import { ownerOf, vendorOf, isNamedAfter } from "../storage/apps.ts";
-import { gone, lookAtProcess, processChanged, signalImpact, signalOutcome, signalParams, type SignalParams } from "./apps.ts";
-import { cageItem, isCageId, type CageItem, type Manifest } from "./cage.ts";
+import { gone, lookAtProcess, processChanged, signalImpact, signalOutcome } from "./apps.ts";
+import { cageItem, type CageItem, type Manifest } from "./cage.ts";
 import * as commands from "./commands.ts";
 import { canonical, changed, exists, isFolder, look, measured, sameThing, sha256, withinFold, type Seen } from "./files.ts";
-import { readJob, service } from "./startup.ts";
+import { readJob, service, startupEnable, type EnableWas } from "./startup.ts";
 import { SudoRefused } from "./sudo.ts";
 import type { ProcessInfo } from "./system.ts";
 import type { Kind, Mac, Outcome, Prepared, RunOptions, Undo } from "./types.ts";
@@ -49,7 +49,7 @@ async function steps(mac: Mac, prepared: Prepared, again: string[][], { sudo, be
   return { ran, output, failure: null };
 }
 
-const adminUndo = (label: string, cageId: string): Undo => ({ label, request: { action: "quarantine_restore", params: { cageId } }, until: null, admin: true });
+const adminUndo = (label: string, cageId: string): Undo => ({ label, request: { action: "quarantine_restore", params: { quarantineId: cageId } }, until: null, admin: true });
 
 /** Whether everything left its place and is in the cage. Looks without admin rights. */
 const notMoved = (items: CageItem[]): string[] =>
@@ -123,11 +123,11 @@ const daemonCommands = ({ label, manifest }: Pick<DaemonWas, "label" | "manifest
   ...manifest.items.map((item) => commands.move(item.from, item.at)),
 ];
 
-export const daemonRemove: Kind<{ label: string }, DaemonWas> = {
+export const daemonRemove: Kind<ActionParams["daemon_remove"], DaemonWas> = {
   admin: true,
-  params: z.strictObject({ label: z.string().refine(commands.isServiceLabel, "That isn't the label of a service that may be removed.") }),
 
   async prepare(mac, { label }) {
+    if (!commands.isServiceLabel(label)) throw forbidden("That isn't the label of a service that may be removed.");
     const plist = rootFile(mac, join(mac.library, "LaunchDaemons", `${label}.plist`), "Its file in LaunchDaemons");
     const state = await identify(mac, label, plist.path);
     if (typeof state === "string") throw new Refusal(state);
@@ -158,7 +158,7 @@ export const daemonRemove: Kind<{ label: string }, DaemonWas> = {
       undo: "It can be put back, with the admin password again.",
       frees: plist.bytes + program.bytes,
       targets: [
-        { kind: "startup", label, domain: "system", path: plist.path, program: program.path, pid: state.pid },
+        { kind: "startup", name: label, label, domain: "system", path: plist.path, program: program.path, pid: state.pid },
         { kind: "path", path: plist.path },
         { kind: "path", path: program.path },
       ],
@@ -214,9 +214,8 @@ async function ownerBack(mac: Mac, owners: string[]): Promise<string | null> {
   return null;
 }
 
-export const leftoversQuarantine: Kind<{ paths: string[] }, LeftoversWas> = {
+export const leftoversQuarantine: Kind<ActionParams["leftovers_quarantine"], LeftoversWas> = {
   admin: true,
-  params: z.strictObject({ paths: z.array(z.string().min(1).max(1024)).min(1).max(20) }),
 
   async prepare(mac, params) {
     const found: Seen[] = [];
@@ -247,7 +246,7 @@ export const leftoversQuarantine: Kind<{ paths: string[] }, LeftoversWas> = {
       undo: "It can be put back, with the admin password again.",
       frees: null,
       targets: found.map(({ path }) => ({ kind: "path", path })),
-      facts: { orphan: true, root: found.every(({ uid }) => uid === mac.root) },
+      facts: { orphan: true, root: found.every(({ uid }) => uid === mac.root), bytes },
       commands: leftoverCommands(manifest),
       was: { paths: found, owners: [...owners.keys()], manifest },
     };
@@ -300,11 +299,10 @@ const restoreCommands = (mac: Mac, items: RestoreWas["items"]): string[][] => [
   ...items.filter(({ item }) => item.launchd?.domain === "system" && commands.isDaemonPlist(item.from, mac.library)).map(({ item }) => commands.startService(item.from)),
 ];
 
-export const quarantineRestore: Kind<{ cageId: string; item?: number }, RestoreWas> = {
+const rootRestore: Kind<ActionParams["quarantine_restore"], RestoreWas> = {
   admin: true,
-  params: z.strictObject({ cageId: z.string().refine(isCageId, "That isn't an id from the cage."), item: z.number().int().min(0).optional() }),
 
-  async prepare(mac, { cageId, item: only }) {
+  async prepare(mac, { quarantineId: cageId, item: only }) {
     const held = mac.cage.held({ root: true, id: cageId }).filter(({ index }) => only === undefined || index === only);
     if (held.length === 0) throw new Refusal("That isn't in root's cage any more.", 404);
     for (const { item } of held) {
@@ -321,7 +319,7 @@ export const quarantineRestore: Kind<{ cageId: string; item?: number }, RestoreW
       frees: null,
       targets: items.flatMap(({ item }) => [
         { kind: "path" as const, path: item.from },
-        ...(item.launchd ? [{ kind: "startup" as const, label: item.launchd.label, domain: item.launchd.domain, path: item.from, program: null, pid: null }] : []),
+        ...(item.launchd ? [{ kind: "startup" as const, name: item.launchd.label, label: item.launchd.label, domain: item.launchd.domain, path: item.from, program: null, pid: null }] : []),
       ]),
       facts: { root: true, ours: true },
       commands: restoreCommands(mac, items),
@@ -363,6 +361,23 @@ export const quarantineRestore: Kind<{ cageId: string; item?: number }, RestoreW
   },
 };
 
+/** Out of either cage. The owner's holds only what was turned off at login, so there it means turning it on again. */
+export const quarantineRestore: Kind<ActionParams["quarantine_restore"], RestoreWas | EnableWas> = {
+  admin: true,
+
+  async prepare(mac, params) {
+    const [own] = mac.cage.held({ root: false, id: params.quarantineId });
+    if (!own?.item.launchd) return rootRestore.prepare(mac, params);
+    const draft = await startupEnable.prepare(mac, { label: own.item.launchd.label, quarantineId: params.quarantineId });
+    return { ...draft, admin: false, facts: { ...draft.facts, root: false } };
+  },
+
+  check: (mac, prepared) => (isOwn(prepared) ? startupEnable.check(mac, prepared) : rootRestore.check(mac, prepared as Prepared<RestoreWas>)),
+  run: (mac, prepared, options) => (isOwn(prepared) ? startupEnable.run(mac, prepared, options) : rootRestore.run(mac, prepared as Prepared<RestoreWas>, options)),
+  settled: (mac, prepared) => (isOwn(prepared) ? startupEnable.settled(mac, prepared) : rootRestore.settled(mac, prepared as Prepared<RestoreWas>)),
+};
+const isOwn = (prepared: Prepared<RestoreWas | EnableWas>): prepared is Prepared<EnableWas> => "caged" in prepared.was;
+
 // ---- The rest ---------------------------------------------------------------------------------------
 
 async function snapshots(mac: Mac): Promise<string[] | null> {
@@ -370,11 +385,11 @@ async function snapshots(mac: Mac): Promise<string[] | null> {
   return exitCode === 0 ? stdout.split("\n").map((line) => line.trim()).filter((name) => commands.snapshotDate(name)) : null;
 }
 
-export const snapshotDelete: Kind<{ name: string }, { name: string }> = {
+export const snapshotDelete: Kind<ActionParams["snapshot_delete"], { name: string }> = {
   admin: true,
-  params: z.strictObject({ name: z.string().refine((name) => commands.snapshotDate(name) !== null, "That isn't the name of a local Time Machine snapshot.") }),
 
   async prepare(mac, { name }) {
+    if (!commands.snapshotDate(name)) throw forbidden("That isn't the name of a local Time Machine snapshot.");
     const list = await snapshots(mac);
     if (!list) throw new Refusal("The snapshots can't be listed right now.");
     if (!list.includes(name)) throw new Refusal("No local snapshot has that name.", 404);
@@ -409,9 +424,8 @@ export const snapshotDelete: Kind<{ name: string }, { name: string }> = {
   },
 };
 
-export const killRootProcess: Kind<SignalParams, ProcessInfo> = {
+export const killRootProcess: Kind<ActionParams["kill_root_process"], ProcessInfo> = {
   admin: true,
-  params: signalParams,
 
   async prepare(mac, params) {
     const { info, targets, facts, detail } = await lookAtProcess(mac, params);
@@ -419,14 +433,14 @@ export const killRootProcess: Kind<SignalParams, ProcessInfo> = {
     if (facts.platform) throw forbidden("That is part of macOS. The basement leaves it alone.");
     const name = clean(info.name, 40);
     return {
-      text: params.signal === "KILL" ? `Kill ${name}, which runs as root` : `Stop ${name}, which runs as root`,
-      detail: `${detail} · ${params.signal}`,
-      impact: signalImpact(params.signal),
+      text: params.sig === "KILL" ? `Kill ${name}, which runs as root` : `Stop ${name}, which runs as root`,
+      detail: `${detail} · ${params.sig}`,
+      impact: signalImpact(params.sig),
       undo: "It can't be undone.",
       frees: mac.footprint(info.pid),
       targets,
       facts,
-      commands: [commands.signalProcess(params.pid, params.signal)],
+      commands: [commands.signalProcess(params.pid, params.sig)],
       was: info,
     };
   },
@@ -435,7 +449,7 @@ export const killRootProcess: Kind<SignalParams, ProcessInfo> = {
 
   async run(mac, prepared, options) {
     const { was, params } = prepared;
-    const signal = params.signal as string;
+    const signal = params.sig as string;
     const { failure, ran } = await steps(mac, prepared, [commands.signalProcess(was.pid, signal)], options);
     return failure ?? { ...signalOutcome(was, signal, await gone(mac, was, 10_000)), commands: ran };
   },
@@ -447,7 +461,6 @@ export const killRootProcess: Kind<SignalParams, ProcessInfo> = {
 function fixed(what: { text: string; detail: string; impact: string; commands: string[][]; finish: (output: string) => Outcome }): Kind<Record<string, never>, null> {
   return {
     admin: true,
-    params: z.strictObject({}),
     prepare: async () => ({ text: what.text, detail: what.detail, impact: what.impact, undo: "There is nothing to undo.", frees: null, targets: [], facts: {}, commands: what.commands, was: null }),
     check: async () => null,
     async run(mac, prepared, options) {

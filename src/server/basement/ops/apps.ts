@@ -1,12 +1,11 @@
 // Quitting and opening apps, and stopping single processes.
-import { z } from "zod";
 import { Refusal, messageOf } from "../../errors.ts";
+import type { ActionParams } from "../policy/index.ts";
 import type { AppInstance } from "../helper/index.ts";
 import type { ProcessInfo } from "./system.ts";
 import type { Facts, Kind, Mac, Outcome, Prepared, Target, Undo } from "./types.ts";
 import { clean, clock, count, DAY, done, failed, tilde } from "./words.ts";
 
-const bundleId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, "That isn't an app's id, such as com.spotify.client.");
 const FORCE_MS = 5_000;
 
 export const ms = (us: number): number => Math.floor(us / 1000);
@@ -36,8 +35,9 @@ async function instances(mac: Mac, id: string): Promise<AppWas> {
   };
 }
 
-const target = (instance: AppInstance & { path: string }, team: string | null): Target => ({
+const target = (name: string, instance: AppInstance & { path: string }, team: string | null): Target => ({
   kind: "app",
+  name,
   bundleId: instance.bundleId,
   path: instance.path || null,
   team,
@@ -52,10 +52,9 @@ export const openAgain = (mac: Mac, name: string, id: string): Undo => ({
   admin: false,
 });
 
-function quitting(force: boolean): Kind<{ bundleId: string; timeoutS: number }, AppWas> {
+function quitting(force: boolean): Kind<ActionParams["app_quit" | "app_force_quit"], AppWas> {
   return {
     admin: false,
-    params: z.strictObject({ bundleId, timeoutS: z.number().int().min(1).max(30).default(10) }),
 
     async prepare(mac, params) {
       const was = await instances(mac, params.bundleId);
@@ -68,7 +67,7 @@ function quitting(force: boolean): Kind<{ bundleId: string; timeoutS: number }, 
         impact: force ? "Whatever isn't saved in it is lost." : "It quits as if you chose Quit. If it asks about unsaved work, it stays open and the question is yours.",
         undo: force ? "It can be opened again, but what wasn't saved is lost." : "It can be opened again.",
         frees: memory || null,
-        targets: was.instances.map((instance) => target(instance, team)),
+        targets: was.instances.map((instance) => target(was.name, instance, team)),
         facts: { running: true },
         was,
       };
@@ -110,9 +109,8 @@ function quitting(force: boolean): Kind<{ bundleId: string; timeoutS: number }, 
 export const appQuit = quitting(false);
 export const appForceQuit = quitting(true);
 
-export const appLaunch: Kind<{ bundleId: string; background: boolean }, AppWas & { path: string | null }> = {
+export const appLaunch: Kind<ActionParams["app_launch"], AppWas & { path: string | null }> = {
   admin: false,
-  params: z.strictObject({ bundleId, background: z.boolean().default(false) }),
 
   async prepare(mac, params) {
     const running = await instances(mac, params.bundleId);
@@ -126,7 +124,7 @@ export const appLaunch: Kind<{ bundleId: string; background: boolean }, AppWas &
       impact: "It opens as if you clicked it.",
       undo: "It can be quit again.",
       frees: null,
-      targets: [{ kind: "app", bundleId: params.bundleId, path, team, pid: null, startedAt: null }],
+      targets: [{ kind: "app", name, bundleId: params.bundleId, path, team, pid: null, startedAt: null }],
       facts: { running: running.instances.length > 0 },
       was: { ...running, name, path },
     };
@@ -152,13 +150,7 @@ export const appLaunch: Kind<{ bundleId: string; background: boolean }, AppWas &
 
 // ---- One process ------------------------------------------------------------------------------
 
-export const signalParams = z.strictObject({
-  pid: z.number().int().min(2).max(999_999),
-  /** Milliseconds since 1970, as the room shows it. A pid alone could be another process by now. */
-  startedAt: z.number().positive(),
-  signal: z.enum(["TERM", "KILL"]).default("TERM"),
-});
-export type SignalParams = z.infer<typeof signalParams>;
+type SignalParams = ActionParams["process_signal"];
 
 /** What both kinds of signal need to know about a process. */
 export async function lookAtProcess(mac: Mac, params: SignalParams): Promise<{ info: ProcessInfo; targets: Target[]; facts: Facts; detail: string }> {
@@ -169,7 +161,7 @@ export async function lookAtProcess(mac: Mac, params: SignalParams): Promise<{ i
   const root = info.uid === mac.root;
   return {
     info,
-    targets: [{ kind: "process", pid: info.pid, startedAt: ms(info.startedUs), path: info.path, team: signer?.team ?? null }],
+    targets: [{ kind: "process", name: clean(info.name, 40), pid: info.pid, startedAt: ms(info.startedUs), path: info.path, team: signer?.team ?? null }],
     // One of root's that doesn't even say what it is counts as macOS's.
     facts: { running: true, root, platform: isSystemPath(info.path) || signer?.platform === true || (root && (!info.path || signer?.apple === true)) },
     detail: `${tilde(info.path || info.name, mac.home)} · pid ${info.pid}, started ${clock(ms(info.startedUs))}`,
@@ -202,16 +194,15 @@ export function signalOutcome(was: ProcessInfo, signal: string, ended: boolean):
 
 export const processSignal: Kind<SignalParams, ProcessInfo> = {
   admin: false,
-  params: signalParams,
 
   async prepare(mac, params) {
     const { info, targets, facts, detail } = await lookAtProcess(mac, params);
     if (info.uid !== mac.uid) throw new Refusal(info.uid === mac.root ? "That process belongs to root, so it needs kill_root_process and the admin password." : "That process belongs to another user.");
     const name = clean(info.name, 40);
     return {
-      text: params.signal === "KILL" ? `Kill ${name}` : `Stop ${name}`,
-      detail: `${detail} · ${params.signal}`,
-      impact: signalImpact(params.signal),
+      text: params.sig === "KILL" ? `Kill ${name}` : `Stop ${name}`,
+      detail: `${detail} · ${params.sig}`,
+      impact: signalImpact(params.sig),
       undo: "It can't be undone.",
       frees: mac.footprint(info.pid),
       targets,
@@ -223,7 +214,7 @@ export const processSignal: Kind<SignalParams, ProcessInfo> = {
   check: async (mac, { was }) => processChanged(mac, was),
 
   async run(mac, { was, params }: Prepared<ProcessInfo>) {
-    const signal = params.signal as "TERM" | "KILL";
+    const signal = params.sig as "TERM" | "KILL";
     try {
       mac.signal(was.pid, signal);
     } catch (error) {

@@ -29,7 +29,7 @@ test("an app that asks about unsaved work stays open, and nothing is forced", as
 test("a number that belongs to another process by now is left alone", async () => {
   mac.app("x.y.z", 100);
   const startedAt = NOW;
-  const request = { action: "process_signal" as const, params: { pid: 100, startedAt } };
+  const request = { action: "process_signal" as const, params: { pid: 100, startedAt, sig: "TERM" } };
   const prepared = await mac.hands.prepare(request);
   mac.state.processes.set(100, { ...mac.state.processes.get(100)!, startedUs: NOW * 1000 + 9e6 });
   expect(await mac.hands.run(prepared)).toMatchObject({ ok: false, why: "stale" });
@@ -39,13 +39,13 @@ test("a number that belongs to another process by now is left alone", async () =
 
 test("a signal goes to exactly the process it was meant for", async () => {
   mac.app("x.y.z", 100);
-  const prepared = await mac.hands.prepare({ action: "process_signal", params: { pid: 100, startedAt: NOW, signal: "KILL" } });
+  const prepared = await mac.hands.prepare({ action: "process_signal", params: { pid: 100, startedAt: NOW, sig: "KILL" } });
   expect(await mac.hands.run(prepared)).toMatchObject({ ok: true, undo: null });
   expect(mac.state.signals).toEqual([[100, "KILL"]]);
 });
 
 test("nonsense is refused before anything is looked at", async () => {
-  for (const params of [{}, { pid: 1, startedAt: 5 }, { pid: 0, startedAt: 5 }, { pid: -1, startedAt: 5 }, { pid: 100, startedAt: NOW, signal: "STOP" }, { pid: 100, startedAt: NOW, more: 1 }]) {
+  for (const params of [{}, { pid: 1, startedAt: 5 }, { pid: 0, startedAt: 5 }, { pid: -1, startedAt: 5 }, { pid: 100, startedAt: NOW, sig: "STOP" }, { pid: 100, startedAt: NOW, more: 1 }]) {
     await expect(mac.hands.prepare({ action: "process_signal", params })).rejects.toMatchObject({ status: 400 });
   }
   await expect(mac.hands.prepare({ action: "toString" as never, params: {} })).rejects.toMatchObject({ status: 400 });

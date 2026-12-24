@@ -24,6 +24,8 @@ interface Entry<P> {
   localOnly?(found: Found): boolean;
   /** Runs with sudo. These are the only ones that do. */
   admin?: true;
+  /** The one exception: not every one of them needs it. Said only when it was looked at. */
+  withoutAdmin?(found: Found): boolean;
   /** Removes something, even if it can come back: counts towards the 20 GB a day. */
   removes?: true;
   /** Never for the tech or a rule. */
@@ -38,12 +40,11 @@ interface Entry<P> {
 
 // ---- The shapes ----------------------------------------------------------------------------------
 
-const ULID = "[0-9A-HJKMNP-TV-Z]{26}";
 const text = (pattern: RegExp, error: string) => z.string({ error }).regex(pattern, { error });
 const bundleId = text(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, "that isn't a bundle id, such as com.apple.Safari.");
 const label = text(/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/, "that isn't a launchd label.");
-// mac-commander's ids are qtn_<ULID>; compAIny's own are UUIDs.
-const quarantineId = text(new RegExp(`^(qtn_${ULID}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$`), "that isn't the id of something in the cage.");
+// As the cage makes them: when, and a few letters.
+const quarantineId = text(/^q_\d{8}T\d{6}Z_[0-9a-f]{8}$/, "that isn't the id of something in the cage.");
 const pid = z.int().min(2, "pid 0 and 1 are the system's own.").max(99_999);
 const startedAt = z.int("the start time is in whole milliseconds.").min(1).max(8.64e15);
 const sig = z.enum(["TERM", "KILL"]);
@@ -161,7 +162,7 @@ const CATALOG: { [A in Action]: Entry<ActionParams[A]> } = {
     // No items and an empty list mean the same: the whole category.
     complete: ({ categoryIds, itemIds }) => (itemIds?.length ? { categoryIds, itemIds } : { categoryIds }),
     problem: storageProblem,
-    tier: ({ categoryIds }, _, env) => (categoryIds.every((id) => categoryOf(env, id)?.tier === "T1") ? "T1" : "T2"),
+    tier: ({ categoryIds }, found, env) => (!found.careful && categoryIds.every((id) => categoryOf(env, id)?.tier === "T1") ? "T1" : "T2"),
     removes: true,
     paths: "home",
     rules: ({ categoryIds }) => (categoryIds.includes(LEFTOVERS) ? "ask" : "auto"),
@@ -262,6 +263,10 @@ const CATALOG: { [A in Action]: Entry<ActionParams[A]> } = {
   quarantine_restore: {
     ...admin,
     schema: z.strictObject({ quarantineId, item: z.int().min(0).optional() }),
+    // Only root's cage needs the password. In the owner's are their own startup items, and
+    // turning one of those on again is as safe as startup_enable.
+    withoutAdmin: (found) => found.rootOwned === false,
+    tier: (_, found) => (found.rootOwned === false && found.byBasement ? "T1" : "T2"),
     targets: () => [],
   },
   dns_flush: { ...admin, schema: nothing, targets: () => [] },
@@ -274,8 +279,14 @@ export const ACTIONS = Object.keys(CATALOG) as Action[];
 export const entryOf = (action: Action): Entry<any> => CATALOG[action];
 export const isAction = (name: unknown): name is Action => typeof name === "string" && Object.hasOwn(CATALOG, name);
 
-/** Runs with the admin password. */
-export const needsAdmin = (action: Action) => !!entryOf(action).admin;
+/** The shape of an action's parameters. The hands read them with it too, so there is only one. */
+export const schemaOf = (action: Action): z.ZodType<Record<string, unknown>> => entryOf(action).schema;
+
+/** Runs with the admin password. Without what was found, the answer is the careful one. */
+export const needsAdmin = (action: Action, found?: Found) => {
+  const entry = entryOf(action);
+  return !!entry.admin && !(found && entry.withoutAdmin?.(found));
+};
 /** Removes something, so its bytes count towards the 20 GB a day. */
 export const removes = (action: Action) => !!entryOf(action).removes;
 

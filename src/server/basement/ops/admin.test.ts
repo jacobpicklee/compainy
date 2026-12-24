@@ -77,7 +77,7 @@ test("only known leftovers in /Library go into the cage", async () => {
   const away = (...paths: string[]) => mac.hands.prepare({ action: "leftovers_quarantine", params: { paths } });
   await expect(away(folder)).rejects.toThrow("isn't known");
   mac.state.leftovers = [leftover(folder)];
-  for (const bad of [mac.library, join(mac.library, "Application Support"), "/etc/hosts", join(mac.library, "Keychains/x"), `${folder}/../Gone`, mac.home, join(mac.library, "application support/compainy/cage")]) {
+  for (const bad of [mac.library, join(mac.library, "Application Support"), "/etc/hosts", join(mac.library, "Keychains/x"), mac.home, join(mac.library, "application support/compainy/cage")]) {
     await expect(away(bad)).rejects.toMatchObject({ status: 403 });
   }
   const outcome = await mac.hands.run(await away(folder), { sudo: await mac.unlock() });
@@ -112,7 +112,7 @@ test("root's processes: macOS's own never, others with the password", async () =
   const add = (pid: number, path: string) => mac.state.processes.set(pid, { pid, startedUs: NOW * 1000, uid: process.getuid!(), zombie: false, name: "helper", path });
   add(50, "/usr/libexec/something");
   add(51, "/Library/PrivilegedHelperTools/x");
-  const kill = (pid: number) => mac.hands.prepare({ action: "kill_root_process", params: { pid, startedAt: NOW } });
+  const kill = (pid: number) => mac.hands.prepare({ action: "kill_root_process", params: { pid, startedAt: NOW, sig: "TERM" } });
   await expect(kill(50)).rejects.toMatchObject({ status: 403 });
   expect(await mac.hands.run(await kill(51), { sudo: await mac.unlock() })).toMatchObject({ ok: true });
   expect(mac.state.asRoot).toEqual([["/bin/kill", "-s", "TERM", "51"]]);

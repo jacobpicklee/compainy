@@ -9,7 +9,7 @@
 // 5. `recheck` right before it runs, with a fresh `Found` and `State`. Its hash must be the approved one,
 //    and if it says `localOnly` or a higher tier than the order did, the yes was for something else.
 // 6. `undoRequest` for the logbook.
-export { ACTIONS, isAction, needsAdmin, prepare, removes } from "./catalog.ts";
+export { ACTIONS, isAction, needsAdmin, prepare, removes, schemaOf } from "./catalog.ts";
 export { checkMode, decide, decideAll, decideRead, grantOverride, isAutomatic, recheck } from "./decide.ts";
 export { checkAnswer, type Answer, type AnswerCheck, type ItemToAnswer, type OrderToAnswer } from "./answer.ts";
 export { acceptRule, checkRule, exactRule, makeRule, ruleView, switchRule, type RuleContext, type RuleDraft } from "./rules.ts";

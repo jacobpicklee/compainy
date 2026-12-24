@@ -38,7 +38,7 @@ export function drawersOf(inventory: Inventory, store: BasementStore): Drawer[] 
 export const startupRows = (items: Startup[], guard: Guard): StartupItem[] =>
   items.map(({ key: id, name, kind, program, on, from, orphan, root, plist }) => ({
     id, name, kind, program, on, from, orphan, root,
-    protected: shown(guard.find(kind === "login_item" ? { kind: "path", path: id } : { kind: "startup", label: id, ...(plist && { plist }), ...(program && { program }) })),
+    protected: shown(guard.find(kind === "login_item" ? { kind: "path", path: program ?? "" } : { kind: "startup", label: id, ...(plist && { plist }), ...(program && { program }) })),
     // Turning things off comes with a later stage.
     disabledHere: false,
   }));

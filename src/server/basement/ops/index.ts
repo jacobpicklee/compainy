@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Action, ActionRequest, Stowed } from "../../../shared/basement.ts";
 import { Refusal, messageOf } from "../../errors.ts";
+import { schemaOf } from "../policy/index.ts";
 import { Helper } from "../helper/index.ts";
 import { storageClean } from "../storage/clean.ts";
 import { AppFinder, FolderWalker, Storage, surroundings } from "../storage/index.ts";
@@ -20,7 +21,7 @@ import { appForceQuit, appLaunch, appQuit, processSignal } from "./apps.ts";
 import { Cage } from "./cage.ts";
 import { isAdminCommand } from "./commands.ts";
 import { lockFile, realMac, runCommand } from "./mac.ts";
-import { startupDisable, startupEnable } from "./startup.ts";
+import { startupDisable, startupEnable, turnedOff } from "./startup.ts";
 import { Sudo, sudoRunner, type LockState, type LockStore, type SudoRunner, type SudoSession, type Unlocked } from "./sudo.ts";
 import { runningPaths } from "./system.ts";
 import { filesPutBack, filesTrash } from "./trash.ts";
@@ -49,9 +50,6 @@ const KINDS: Record<Action, AnyKind> = {
   dns_flush: dnsFlush,
   btm_dump: btmDump,
 };
-
-/** Every action with the schema of its parameters, such as for the tech's tools, and whether it needs the admin password. */
-export const ACTIONS = Object.fromEntries(Object.entries(KINDS).map(([action, { params, admin }]) => [action, { params, admin }])) as Record<Action, Pick<AnyKind, "params" | "admin">>;
 
 export interface HandsOptions {
   /** compAIny's data folder. */
@@ -87,23 +85,25 @@ export class Hands {
     this.sudo = new Sudo({ run: parts.sudo, store: options.locks, allowed: (command) => isAdminCommand(command, paths), now: parts.mac.now });
   }
 
-  /** What could be freed: `storage.scan()` looks, `storage.reclaimable()` tells. */
-  get storage(): Storage {
-    if (!this.parts.storage) throw new Error("There is no storage here.");
-    return this.parts.storage;
+  /** What could be freed: `storage.scan()` looks, `storage.reclaimable()` tells. Null in tests that need none. */
+  get storage(): Storage | null {
+    return this.parts.storage ?? null;
   }
+
+  /** The apps that run, and what the owner does: see `MacHelper`. */
+  apps = () => this.parts.mac.helper.apps();
 
   /** Looks at what a request would do, and changes nothing. */
   async prepare({ action, params }: ActionRequest): Promise<Prepared> {
     if (!Object.hasOwn(KINDS, action)) throw new Refusal("There is no such action.", 400);
     const kind = KINDS[action];
-    const parsed = kind.params.safeParse(params);
+    const parsed = schemaOf(action).safeParse(params);
     if (!parsed.success) {
       const issue = parsed.error.issues[0]!;
       throw new Refusal(`${issue.path.length > 0 ? `${issue.path.join(".")}: ` : ""}${issue.message}`, 400);
     }
     const draft = await kind.prepare(this.parts.mac, parsed.data);
-    return { commands: [], ...draft, action, params: parsed.data as Record<string, unknown>, admin: kind.admin };
+    return { commands: [], ...draft, action, params: parsed.data, admin: draft.admin ?? kind.admin };
   }
 
   /** Why it isn't what it was when it was prepared, or null. `run` asks this too. */
@@ -160,13 +160,15 @@ export class Hands {
   /** What is in the cage, newest first. */
   cage = (): Stowed[] => this.parts.mac.cage.stowed();
 
+  /** Startup items that the basement turned off. They are in the owner's cage. */
+  turnedOff = () => turnedOff(this.parts.mac.cage.held({ root: false }));
+
   /** The request that puts something from the cage back. */
   release(id: string): ActionRequest {
     const { cage } = this.parts.mac;
     const held = [...cage.held({ root: false, id }), ...cage.held({ root: true, id })][0];
     if (!held) throw new Refusal("That isn't in the cage any more.", 404);
-    if (held.manifest.root) return { action: "quarantine_restore", params: { cageId: id } };
-    return { action: "startup_enable", params: { label: held.item.launchd!.label, cageId: id } };
+    return { action: "quarantine_restore", params: { quarantineId: id } };
   }
 
   /** Whether the screen is locked, and for how long nobody touched anything. Null where macOS doesn't tell. */

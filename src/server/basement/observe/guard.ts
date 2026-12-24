@@ -81,7 +81,8 @@ export class Guard {
   /** The installed programs and launch agents' files among them, by path. */
   private installed = new Map<string, Mark>();
   private ports: number[] = [];
-  private ready = false;
+  /** Whether everything was looked at once, so that a null from `protects` can be trusted. */
+  ready = false;
 
   private where = new Map<number, Whereabouts>();
   private cwdsAt = -Infinity;
@@ -399,6 +400,9 @@ export class Guard {
     const kept = this.kept.map(({ id, name, why }): Guarded => ({ id, name, to: "process", why, manual: true }));
     return [...this.links.entries, ...this.running.entries, ...kept, MAC];
   }
+
+  /** The protected folders. */
+  folders = (): string[] => [...this.links.trees.map(({ path }) => path), ...this.kept.flatMap(({ kind, key }) => (kind === "path" ? [key] : []))];
 
   suggested(): Suggested[] {
     return this.open().map(({ id, name, why }) => ({ id, name, why }));

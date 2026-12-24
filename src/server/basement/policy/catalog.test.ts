@@ -19,7 +19,7 @@ test("every action takes its example and knows its own parameters", () => {
 });
 
 test("only these need the admin password, and only these remove something", () => {
-  expect(ACTIONS.filter(needsAdmin)).toEqual(["daemon_remove", "leftovers_quarantine", "snapshot_delete", "kill_root_process", "quarantine_restore", "dns_flush", "btm_dump"]);
+  expect(ACTIONS.filter((action) => needsAdmin(action))).toEqual(["daemon_remove", "leftovers_quarantine", "snapshot_delete", "kill_root_process", "quarantine_restore", "dns_flush", "btm_dump"]);
   expect(ACTIONS.filter(removes)).toEqual(["storage_clean", "files_trash", "leftovers_quarantine"]);
 });
 
@@ -102,7 +102,7 @@ test.each<[string, unknown, string]>([
   ["snapshot_delete", { name: "/" }, "A disk is never accepted"],
   ["snapshot_delete", { name: "com.apple.TimeMachine.latest" }, "one snapshot"],
   ["kill_root_process", { pid: 812, startedAt: 0, sig: "TERM" }, "startedAt"],
-  ["quarantine_restore", { quarantineId: "qtn_01KD4SK9C2H7WQ5RN8XF3AZ6TE", item: -1 }, "item"],
+  ["quarantine_restore", { quarantineId: "q_20261220T120000Z_0a1b2c3d", item: -1 }, "item"],
   ["dns_flush", { anything: 1 }, "Unrecognized"],
   ["rm", {}, "no action called “rm”"],
   ["constructor", {}, "no action called"],
@@ -112,7 +112,7 @@ test.each<[string, unknown, string]>([
 
 test("other good parameters", () => {
   expect(why("files_put_back", put({ trashPath: "/Volumes/X/.Trashes/501/a" }))).toBeNull();
-  expect(why("startup_enable", { label: "a.b", quarantineId: "0b1f8a52-6a3c-4a57-9f0e-3c1f1a2b3c4d" })).toBeNull();
+  expect(why("startup_enable", { label: "a.b", quarantineId: "q_20261220T120000Z_0a1b2c3d" })).toBeNull();
   expect(isAction("toString")).toBe(false);
   expect(isAction(3)).toBe(false);
 });

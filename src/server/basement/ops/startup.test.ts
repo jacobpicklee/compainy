@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { loginLabel } from "./login.ts";
 import { job, pretendMac, type PretendMac } from "./pretend.ts";
 
 let mac: PretendMac;
@@ -26,7 +27,7 @@ test("turning off stops it and cages its file, and turning on brings both back",
   expect(mac.state.services.size).toBe(0);
   const [stowed] = mac.hands.cage();
   expect(stowed).toMatchObject({ name: LABEL, from: path, root: false, id: outcome.changed.cageId });
-  expect(mac.hands.release(stowed!.id)).toEqual(outcome.undo!.request);
+  expect(mac.hands.turnedOff()).toEqual([{ label: LABEL, name: LABEL, login: false, program: join(mac.home, "bin/agent") }]);
 
   expect((await mac.hands.undo(outcome.undo!)).ok).toBe(true);
   expect(readFileSync(path, "utf8")).toBe(content);
@@ -70,4 +71,30 @@ test("macOS's own and what isn't the owner's is refused", async () => {
   mac.file(join(mac.library, "LaunchDaemons/com.example.daemon.plist"), job("com.example.daemon", "/x"));
   await expect(mac.hands.prepare({ action: "startup_disable", params: { label: "com.example.daemon" } })).rejects.toThrow("whole Mac");
   await expect(mac.hands.prepare({ action: "startup_disable", params: { label: "../evil" } })).rejects.toMatchObject({ status: 400 });
+});
+
+test("out of the owner's cage nothing needs the password", async () => {
+  const path = agent();
+  await mac.hands.run(await off());
+  const prepared = await mac.hands.prepare(mac.hands.release(mac.hands.cage()[0]!.id));
+  expect(prepared).toMatchObject({ action: "quarantine_restore", admin: false, facts: { root: false, ours: true } });
+  expect(await mac.hands.run(JSON.parse(JSON.stringify(prepared)))).toMatchObject({ ok: true });
+  expect(existsSync(path)).toBe(true);
+});
+
+test("a login item is taken off macOS's list, and put on it again from the cage", async () => {
+  const app = mac.file("~/Applications/My Notes.app");
+  mac.state.login = ["/Applications/Other.app", app];
+  const label = loginLabel(app);
+  expect(label).toMatch(/^login-item\.My-Notes\.[0-9a-f]{8}$/);
+  const outcome = await mac.hands.run(await mac.hands.prepare({ action: "startup_disable", params: { label, scope: "login_item" } }));
+  expect(outcome).toMatchObject({ ok: true, undo: { request: { action: "startup_enable", params: { label } } } });
+  expect(mac.state.login).toEqual(["/Applications/Other.app"]);
+  expect(mac.hands.cage()).toMatchObject([{ name: "My Notes", from: app, root: false }]);
+  expect(mac.hands.turnedOff()).toEqual([{ label, name: "My Notes", login: true, program: app }]);
+  expect(await mac.hands.undo(outcome.undo!)).toMatchObject({ ok: true });
+  expect(mac.state.login).toEqual(["/Applications/Other.app", app]);
+  expect(mac.hands.cage()).toEqual([]);
+  // Without its scope it's a launch agent that is meant, and there is none.
+  await expect(mac.hands.prepare({ action: "startup_disable", params: { label } })).rejects.toMatchObject({ status: 404 });
 });
