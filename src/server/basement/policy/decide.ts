@@ -47,7 +47,7 @@ function judge(request: ActionRequest, found: Found, asker: Asker, state: State,
   if ("code" in prepared) return { ...base, ...prepared };
   const { action, params } = prepared;
   const entry = entryOf(action);
-  const admin = needsAdmin(action);
+  const admin = needsAdmin(action, found);
   base.prepared = prepared;
   base.admin = admin;
   const tooMuch = removes(action) && counts.dayBytes + found.bytes > MAX_DAY_BYTES;
@@ -145,7 +145,7 @@ export function decideAll(items: { request: ActionRequest; found: Found }[], ask
   if (!items.length) return whole("E_EMPTY");
   if (items.length > MAX_ITEMS) return whole("E_TOO_MANY", { n: MAX_ITEMS });
   const prepared = items.map(({ request }) => prepare(request, state.env));
-  const kinds = new Set(prepared.flatMap((one) => ("code" in one ? [] : [needsAdmin(one.action)])));
+  const kinds = new Set(prepared.flatMap((one, i) => ("code" in one ? [] : [needsAdmin(one.action, items[i]!.found)])));
   // The password is typed once for a whole work order, so nothing else may hide in it.
   if (kinds.size > 1) return whole("E_MIXED");
 

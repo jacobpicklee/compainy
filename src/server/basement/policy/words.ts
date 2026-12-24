@@ -94,7 +94,7 @@ export function describe(prepared: Prepared, found: Found, env: Env): ActionWord
       const { label, scope } = prepared.params;
       return {
         text: `Turn off ${nameOf(found, label)} at login`,
-        detail: `${label}, ${scope === "login_item" ? "a login item" : "a launch agent"}: stops it now, and its file goes into the cage`,
+        detail: scope === "login_item" ? `${label}, a login item: it isn't opened at login any more. It goes on running now` : `${label}, a launch agent: stops it now, and its file goes into the cage`,
         undo: "Can be turned on again from the logbook for 90 days, and from the cage after that",
       };
     }
@@ -124,7 +124,7 @@ export function describe(prepared: Prepared, found: Found, env: Env): ActionWord
       return {
         text: item === undefined ? "Take something out of the cage" : "Take one thing out of the cage",
         detail: [`${quarantineId}${item === undefined ? ", all of it" : `, number ${item + 1}`}`, ...real.map(show)].join("\n"),
-        undo: cannot(" from the logbook"),
+        undo: found.rootOwned === false ? "Can be turned off again from the logbook for 90 days" : cannot(" from the logbook"),
       };
     }
     case "dns_flush":

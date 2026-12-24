@@ -1,6 +1,5 @@
 // What starts by itself: launch agents and daemons, login items, and what apps start in the
 // background. For each, whether its program and the app it belongs to are still there.
-import { dlopen, FFIType as T, type Pointer, ptr } from "bun:ffi";
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -11,10 +10,11 @@ import { every, type Look, type Source } from "../inventory.ts";
 import { appOf } from "../processes.ts";
 import { type Dict, readPlist, string, strings } from "../plist.ts";
 import type { Run } from "../run.ts";
+import { loginItems, loginLabel } from "../../ops/login.ts";
 import type { App } from "./apps.ts";
 
 export type Startup = Item & Omit<StartupItem, "protected" | "disabledHere" | "id"> & {
-  /** The launchd label, or the login item's path. */
+  /** The launchd label, or for a login item the one that ops/login.ts makes. */
   key: string;
   /** Its property list, if it has one. */
   plist: string | null;
@@ -92,45 +92,6 @@ async function jobIn({ run }: Look, apps: App[], { folder, kind }: Place, file: 
 
 const list = async (folder: string, ending: string) => (await readdir(folder).catch(() => [])).filter((name) => name.endsWith(ending)).sort();
 
-/**
- * The login items the owner chose, asked from macOS's own list. The call is old, but the newer ways
- * need an admin password or raise a question on the screen.
- */
-export function loginItems(): { name: string; path: string }[] {
-  const { symbols: c } = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", {
-    LSSharedFileListCreate: { args: [T.ptr, T.ptr, T.ptr], returns: T.ptr },
-    LSSharedFileListCopySnapshot: { args: [T.ptr, T.ptr], returns: T.ptr },
-    LSSharedFileListItemCopyResolvedURL: { args: [T.ptr, T.u32, T.ptr], returns: T.ptr },
-  });
-  const { symbols: cf } = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", {
-    CFStringCreateWithCString: { args: [T.ptr, T.ptr, T.u32], returns: T.ptr },
-    CFArrayGetCount: { args: [T.ptr], returns: T.i64_fast },
-    CFArrayGetValueAtIndex: { args: [T.ptr, T.i64_fast], returns: T.ptr },
-    CFURLGetFileSystemRepresentation: { args: [T.ptr, T.bool, T.ptr, T.i64_fast], returns: T.bool },
-    CFRelease: { args: [T.ptr], returns: T.void },
-  });
-  const which = cf.CFStringCreateWithCString(null, ptr(Buffer.from("com.apple.LSSharedFileList.SessionLoginItems\0")), 0x08000100) as Pointer;
-  const items = c.LSSharedFileListCreate(null, which, null);
-  cf.CFRelease(which);
-  if (!items) return [];
-  const all = c.LSSharedFileListCopySnapshot(items, ptr(new Uint32Array(1)));
-  const found: { name: string; path: string }[] = [];
-  const path = Buffer.alloc(1024);
-  for (let i = 0; all && i < Number(cf.CFArrayGetCount(all)); i++) {
-    // Without asking the owner anything, and without connecting to a disk that isn't there.
-    const url = c.LSSharedFileListItemCopyResolvedURL(cf.CFArrayGetValueAtIndex(all, i), 3, null);
-    if (!url) continue;
-    if (cf.CFURLGetFileSystemRepresentation(url, true, ptr(path), path.length)) {
-      const text = path.toString("utf8", 0, path.indexOf(0));
-      found.push({ name: basename(text, ".app"), path: text });
-    }
-    cf.CFRelease(url);
-  }
-  if (all) cf.CFRelease(all);
-  cf.CFRelease(items);
-  return found;
-}
-
 export interface StartupOptions {
   home?: string;
   /** Where the shared launch agents and daemons are. */
@@ -138,7 +99,7 @@ export interface StartupOptions {
   login?: () => { name: string; path: string }[];
 }
 
-export const startup = ({ home = homedir(), library = "/Library", login = loginItems }: StartupOptions = {}): Source<Startup> => {
+export const startup = ({ home = homedir(), library = "/Library", login = loginItems.list }: StartupOptions = {}): Source<Startup> => {
   const places: Place[] = [
     { folder: join(home, "Library", "LaunchAgents"), kind: "launch_agent" },
     { folder: join(library, "LaunchAgents"), kind: "launch_agent" },
@@ -180,7 +141,8 @@ export const startup = ({ home = homedir(), library = "/Library", login = loginI
       }
       for (const { name, path } of login()) {
         const orphan = !existsSync(path);
-        found.set(path, { key: path, name, kind: "login_item", program: path, plist: null, script: null, pid: null, root: false, orphan, on: true, from: orphan ? "gone_app" : "app" });
+        const label = loginLabel(path);
+        found.set(label, { key: label, name, kind: "login_item", program: path, plist: null, script: null, pid: null, root: false, orphan, on: true, from: orphan ? "gone_app" : "app" });
       }
       return [...found.values()];
     },

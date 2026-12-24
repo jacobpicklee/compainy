@@ -1,7 +1,7 @@
 // What one answer to a work order may do. It looks at where the answer came from and at the
 // order as it is now. Two answers at once are the caller's matter: check and store in one go.
 import type { Action, OrderState, Via } from "../../../shared/basement.ts";
-import { needsAdmin, removes } from "./catalog.ts";
+import { removes } from "./catalog.ts";
 import { MAX_DAY_BYTES } from "./limits.ts";
 import { say, type Reason } from "./reasons.ts";
 import type { Refused, State } from "./types.ts";
@@ -21,6 +21,8 @@ export interface ItemToAnswer {
   open: boolean;
   /** From its `Decision`. True for an override, too. */
   localOnly: boolean;
+  /** From its `Decision`: needs the password. */
+  admin: boolean;
   /** From its `Decision`. */
   canAlways: boolean;
   /** What it removes: `Found.bytes`. */
@@ -87,11 +89,11 @@ export function checkAnswer(order: OrderToAnswer, answer: Answer, state: Pick<St
 
   function whyNot(item: ItemToAnswer, removed: number): Reason | null {
     const inRoom = answer.via === "basement";
-    if (item.localOnly || needsAdmin(item.action)) {
+    if (item.localOnly || item.admin) {
       if (!inRoom) return "WRONG_PLACE";
       if (state.localOnlyLoopback && !answer.loopback) return "WRONG_BROWSER";
     }
-    if (needsAdmin(item.action) && !answer.passwordOk) return "PASSWORD_NEEDED";
+    if (item.admin && !answer.passwordOk) return "PASSWORD_NEEDED";
     // Counted again now: orders made one after another can each be small enough, but not together.
     if (!inRoom && removes(item.action) && removed + item.bytes > MAX_DAY_BYTES) return "ASK_BYTES";
     return null;

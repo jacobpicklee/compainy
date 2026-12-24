@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempFolder } from "../../../engine/testing.ts";
 import type { Run } from "../run.ts";
+import { loginLabel } from "../../ops/login.ts";
 import { hasApp, jobOf, type Startup, startup, switches } from "./startup.ts";
 
 let root: string, home: string, library: string;
@@ -55,8 +56,8 @@ test("daemons run as root, and one that only root may read is asked from launchd
 
 test("login items", async () => {
   const items = await look({}, [], [{ name: "Here", path: home }, { name: "Gone", path: join(root, "Gone.app") }]);
-  expect(items[home]).toMatchObject({ kind: "login_item", orphan: false, from: "app" });
-  expect(items[join(root, "Gone.app")]).toMatchObject({ orphan: true, from: "gone_app" });
+  expect(items[loginLabel(home)]).toMatchObject({ kind: "login_item", orphan: false, from: "app" });
+  expect(items[loginLabel(join(root, "Gone.app"))]).toMatchObject({ orphan: true, from: "gone_app" });
 });
 
 test("what launchctl says", () => {

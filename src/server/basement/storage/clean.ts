@@ -2,11 +2,11 @@
 // what could be missed goes to the Trash. Only inside the folders categories.ts names.
 import { unlinkSync } from "node:fs";
 import { basename } from "node:path";
-import { z } from "zod";
 import { Refusal, messageOf } from "../../errors.ts";
+import type { ActionParams, PutBack } from "../policy/index.ts";
 import { canonical, changed, exists, grew, look, measured, realFolder, sameThing, sensitive, within, type Seen } from "../ops/files.ts";
 import { realPath } from "../ops/system.ts";
-import { forbidden, isOwnData, moveToTrash, putBack, trashable, type Trashed } from "../ops/trash.ts";
+import { forbidden, isOwnData, moveToTrash, putBack, trashable } from "../ops/trash.ts";
 import type { Kind, Mac } from "../ops/types.ts";
 import { clean, count, done, failed, size, tilde } from "../ops/words.ts";
 import { categoryOf, isOffLimits, rootsOf, type Category } from "./categories.ts";
@@ -118,26 +118,22 @@ async function examine(mac: Mac, category: Category, item: StorageItem, until: n
   return { id: item.id, category: category.id, gated: item.gated, method, seen: { ...seen, bytes } };
 }
 
-export const storageClean: Kind<{ categories: string[]; items?: string[] }, CleanItem[]> = {
+export const storageClean: Kind<ActionParams["storage_clean"], CleanItem[]> = {
   admin: false,
-  params: z.strictObject({
-    categories: z.array(z.string().max(60)).min(1).max(10),
-    items: z.array(z.string().regex(/^it_[0-9a-f]{8}$/, "That isn't an item's id.")).min(1).max(200).optional(),
-  }),
 
   async prepare(mac, params) {
-    const wanted = params.items && new Set(params.items);
+    const wanted = params.itemIds && new Set(params.itemIds);
     const was: CleanItem[] = [];
     const left: string[] = [];
     let tier: "T1" | "T2" = "T1";
     const names: string[] = [];
     const building = mac.building();
     const until = Date.now() + MEASURING_MS;
-    for (const id of new Set(params.categories)) {
+    for (const id of new Set(params.categoryIds)) {
       const category = categoryOf(id);
       if (!category) throw new Refusal(`There is no kind of space called ${clean(id, 60)}.`, 404);
       if (category.method === null) throw new Refusal(`${category.name} can't be cleaned from here. ${category.reportOnly}`, 403);
-      if (category.method === "trash" && !wanted) throw new Refusal(`${category.name}: each thing has to be chosen, in items.`);
+      if (category.method === "trash" && !wanted) throw new Refusal(`${category.name}: each thing has to be chosen, in itemIds.`);
       const found = mac.scanned(id);
       if (!found) throw new Refusal(`${category.name} wasn't scanned yet.`, 404);
       names.push(category.name);
@@ -173,7 +169,7 @@ export const storageClean: Kind<{ categories: string[]; items?: string[] }, Clea
       impact: trash === was.length ? "It goes to the Trash. The space is free once you empty it." : trash === 0 ? "It's deleted, and comes back when it's needed." : "Caches are deleted and come back when they're needed. The rest goes to the Trash.",
       undo: trash === was.length ? "It can be put back until the Trash is emptied." : trash === 0 ? "It can't be undone, but caches fill up again by themselves." : "Only what goes to the Trash can be put back.",
       frees: bytes,
-      targets: [...params.categories.map((id) => ({ kind: "category" as const, id })), ...was.map(({ seen }) => ({ kind: "path" as const, path: seen.path }))],
+      targets: [...params.categoryIds.map((id) => ({ kind: "category" as const, id })), ...was.map(({ seen }) => ({ kind: "path" as const, path: seen.path }))],
       facts: { tier, gated: was.some(({ gated }) => gated) },
       was,
     };
@@ -209,7 +205,7 @@ export const storageClean: Kind<{ categories: string[]; items?: string[] }, Clea
 
   async run(mac, { was }, { beforeStep }) {
     const before = mac.freeBytes();
-    const moved: Trashed[] = [];
+    const moved: PutBack[] = [];
     const paths: string[] = [];
     const errors: string[] = [];
     const ran = new Map<string, string | null>();

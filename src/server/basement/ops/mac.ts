@@ -5,6 +5,7 @@ import { measure } from "../../runner/processes.ts";
 import type { MacHelper } from "../helper/index.ts";
 import type { AppFinder, Storage, Walker } from "../storage/index.ts";
 import type { Cage } from "./cage.ts";
+import { loginItems } from "./login.ts";
 import { first, type LockState, type LockStore } from "./sudo.ts";
 import { processInfo, runningPaths } from "./system.ts";
 import type { Mac, Ran } from "./types.ts";
@@ -84,6 +85,7 @@ export const realMac = (parts: {
   helper: parts.helper,
   walker: parts.walker,
   cage: parts.cage,
+  login: loginItems,
   guarded: parts.guarded,
   building: parts.building,
   uid: process.getuid!(),

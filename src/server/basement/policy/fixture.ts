@@ -73,7 +73,7 @@ export const EXAMPLES: Record<Action, { params: Record<string, unknown>; found?:
   leftovers_quarantine: { params: { paths: ["/Library/Application Support/Origin"] }, found: { orphan: true } },
   snapshot_delete: { params: { name: "com.apple.TimeMachine.2026-12-20-031502.local" } },
   kill_root_process: { params: { pid: 813, startedAt: NOW - 1000, sig: "TERM" }, found: { rootOwned: true } },
-  quarantine_restore: { params: { quarantineId: "qtn_01KD4SK9C2H7WQ5RN8XF3AZ6TE", item: 0 } },
+  quarantine_restore: { params: { quarantineId: "q_20261220T120000Z_0a1b2c3d", item: 0 } },
   dns_flush: { params: {} },
   btm_dump: { params: {} },
 };

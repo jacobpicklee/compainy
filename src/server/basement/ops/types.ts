@@ -1,4 +1,3 @@
-import type { z } from "zod";
 import type { Action, ActionRequest } from "../../../shared/basement.ts";
 import type { MacHelper } from "../helper/index.ts";
 import type { InstalledApp } from "../storage/apps.ts";
@@ -11,10 +10,10 @@ import type { ProcessInfo } from "./system.ts";
 
 /** What an action touches, for the policy to compare with the protected set. */
 export type Target =
-  | { kind: "app"; bundleId: string; path: string | null; team: string | null; pid: number | null; startedAt: number | null }
-  | { kind: "process"; pid: number; startedAt: number; path: string; team: string | null }
+  | { kind: "app"; name: string; bundleId: string; path: string | null; team: string | null; pid: number | null; startedAt: number | null }
+  | { kind: "process"; name: string; pid: number; startedAt: number; path: string; team: string | null }
   | { kind: "path"; path: string }
-  | { kind: "startup"; label: string; domain: string; path: string; program: string | null; pid: number | null }
+  | { kind: "startup"; name: string; label: string; domain: string; path: string; program: string | null; pid: number | null }
   | { kind: "snapshot"; name: string }
   | { kind: "category"; id: string };
 
@@ -29,6 +28,8 @@ export interface Facts {
   orphan?: boolean;
   /** The basement turned this startup item off (or put it back before), so changing it is safe. */
   ours?: boolean;
+  /** What it moves away, where that isn't what it `frees`. */
+  bytes?: number;
   /** storage_clean: the highest tier of what it cleans. */
   tier?: "T1" | "T2";
   /** storage_clean: it cleans build caches, which may not go while a protected build runs. */
@@ -60,7 +61,7 @@ export interface Prepared<Was = unknown> {
   was: Was;
 }
 
-export type Draft<Was> = Omit<Prepared<Was>, "action" | "params" | "admin" | "commands"> & { commands?: string[][] };
+export type Draft<Was> = Omit<Prepared<Was>, "action" | "params" | "admin" | "commands"> & { commands?: string[][]; /** Where it isn't what its kind says. */ admin?: boolean };
 
 /** How to take it back: an ordinary request, so it can go through the policy like any other. */
 export interface Undo {
@@ -146,6 +147,7 @@ export interface Mac {
   leftovers(): Leftover[];
   /** What the last scan found of a kind of space, or null when it was never scanned. */
   scanned(category: string): StorageItem[] | null;
+  login: LoginItems;
   /** Why a file or folder may not be cleaned, or null. Cleaning leaves such things out instead of refusing everything. */
   guarded(path: string): string | null;
   /** Whether something protected is building now, so build caches have to stay. */
@@ -155,8 +157,15 @@ export interface Mac {
   pollMs: number;
 }
 
+/** What the owner has macOS open at login, by path. */
+export interface LoginItems {
+  list(): { name: string; path: string }[];
+  /** False when macOS didn't do it. */
+  add(path: string): boolean;
+  remove(path: string): boolean;
+}
+
 export interface Kind<Params, Was> {
-  params: z.ZodType<Params>;
   admin: boolean;
   /** Looks, and changes nothing. Throws a Refusal: 403 for what is forbidden whoever asks. */
   prepare(mac: Mac, params: Params): Promise<Draft<Was>>;

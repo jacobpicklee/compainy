@@ -35,6 +35,8 @@ export function pretendMac({ dryRun = false } = {}) {
     /** Services launchd has, by `domain/label`. */
     services: new Map<string, { path: string; program: string; pid?: number }>(),
     snapshots: [] as string[],
+    /** Paths of login items. */
+    login: [] as string[],
     /** What was run, without sudo and with it. */
     ran: [] as string[][],
     asRoot: [] as string[][],
@@ -126,6 +128,14 @@ export function pretendMac({ dryRun = false } = {}) {
     apps: async () => state.installed,
     leftovers: () => state.leftovers,
     scanned: (category) => state.scanned.get(category) ?? null,
+    login: {
+      list: () => state.login.map((path) => ({ name: basename(path, ".app"), path })),
+      add: (path) => state.login.push(path) > 0,
+      remove(path) {
+        state.login = state.login.filter((one) => one !== path);
+        return true;
+      },
+    },
     guarded: (path) => state.guarded.get(path) ?? null,
     building: () => state.building,
     now: () => state.now,

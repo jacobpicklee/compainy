@@ -20,7 +20,7 @@ const cache = (name: string) => {
   mac.file(`~/Library/Caches/${name}/deep/file`);
   return join(mac.home, "Library/Caches", name);
 };
-const clean = (categories: string[], items?: string[]) => mac.hands.prepare({ action: "storage_clean", params: { categories, ...(items ? { items } : {}) } });
+const clean = (categoryIds: string[], itemIds?: string[]) => mac.hands.prepare({ action: "storage_clean", params: { categoryIds, ...(itemIds ? { itemIds } : {}) } });
 
 test("empties caches, leaves their folders, and measures what it freed", async () => {
   const path = cache("com.thing.app");

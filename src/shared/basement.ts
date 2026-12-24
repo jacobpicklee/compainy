@@ -159,7 +159,7 @@ export interface Drawer {
 }
 
 export interface StartupItem {
-  /** The launchd label, or the login item's path. */
+  /** The launchd label. Login items have none, so the server makes one from the path, which is in `program`. */
   id: string;
   name: string;
   kind: "launch_agent" | "launch_daemon" | "login_item" | "background_item";

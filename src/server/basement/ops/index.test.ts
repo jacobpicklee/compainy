@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIONS } from "./index.ts";
 import { job, pretendMac, typed, type PretendMac } from "./pretend.ts";
 
 let mac: PretendMac;
@@ -30,13 +29,6 @@ test("a dry run says what it would do and touches nothing", async () => {
   expect(mac.state.asRoot).toEqual([]);
   expect(mac.state.ran.every((command) => command[1] === "print")).toBe(true);
   expect(readdirSync(mac.data)).toEqual([]);
-});
-
-test("exactly these need the admin password", () => {
-  mac = pretendMac();
-  expect(Object.entries(ACTIONS).filter(([, { admin }]) => admin).map(([action]) => action).sort()).toEqual(
-    ["btm_dump", "daemon_remove", "dns_flush", "kill_root_process", "leftovers_quarantine", "quarantine_restore", "snapshot_delete"],
-  );
 });
 
 test("what can't be checked isn't done", async () => {

@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { checkAnswer, type Answer, type ItemToAnswer, type OrderToAnswer } from "./answer.ts";
 import { counts, NOW, state } from "./fixture.ts";
 
-const item = (id: string, more: Partial<ItemToAnswer> = {}): ItemToAnswer => ({ id, action: "app_quit", open: true, localOnly: false, canAlways: true, bytes: 0, ...more });
+const item = (id: string, more: Partial<ItemToAnswer> = {}): ItemToAnswer => ({ id, action: "app_quit", open: true, localOnly: false, admin: false, canAlways: true, bytes: 0, ...more });
 const local = item("local", { action: "startup_disable", localOnly: true, canAlways: false });
-const admin = item("admin", { action: "dns_flush", localOnly: true, canAlways: false });
+const admin = item("admin", { action: "dns_flush", localOnly: true, admin: true, canAlways: false });
 const order = (...items: ItemToAnswer[]): OrderToAnswer => ({ state: "pending", rev: 3, expiresAt: NOW + 1, items });
 const room: Answer = { answer: "approve", rev: 3, via: "basement", loopback: false };
 const discord: Answer = { ...room, via: "discord" };

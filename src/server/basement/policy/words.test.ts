@@ -60,10 +60,10 @@ test("storage: what goes, and whether it comes back", () => {
 
 test("startup items and the cage", () => {
   expect(of("startup_disable", { label: "a.b", scope: "login_item" }).detail).toContain("a login item");
-  expect(of("startup_enable", { label: "a.b", quarantineId: "qtn_01KD4SK9C2H7WQ5RN8XF3AZ6TE" }, { byBasement: false }).detail).toBe("a.b, from the cage (qtn_01KD4SK9C2H7WQ5RN8XF3AZ6TE). The basement didn't turn it off");
+  expect(of("startup_enable", { label: "a.b", quarantineId: "q_20261220T120000Z_0a1b2c3d" }, { byBasement: false }).detail).toBe("a.b, from the cage (q_20261220T120000Z_0a1b2c3d). The basement didn't turn it off");
   expect(of("daemon_remove", undefined, { targets: [at("/Library/LaunchDaemons/n.plist")] }).detail).toContain("\n/Library/LaunchDaemons/n.plist");
   expect(of("quarantine_restore").detail).toContain("number 1");
-  expect(of("quarantine_restore", { quarantineId: "qtn_01KD4SK9C2H7WQ5RN8XF3AZ6TE" }).detail).toContain("all of it");
+  expect(of("quarantine_restore", { quarantineId: "q_20261220T120000Z_0a1b2c3d" }).detail).toContain("all of it");
   expect(of("snapshot_delete").text).toBe("Delete the local snapshots of 2026-12-20");
 });
 
@@ -84,7 +84,7 @@ test("a whole work order", () => {
 });
 
 test("the undo of an action is an action that the policy takes", () => {
-  const quarantineId = "qtn_01KD4SK9C2H7WQ5RN8XF3AZ6TE";
+  const quarantineId = "q_20261220T120000Z_0a1b2c3d";
   const moved = [{ original: `${HOME}/a`, trashPath: `${HOME}/.Trash/a`, dev: 1, ino: 2 }];
   const undone = Object.fromEntries(ACTIONS.map((action) => {
     const undo = undoRequest(ready(action), { quarantineId, moved });
