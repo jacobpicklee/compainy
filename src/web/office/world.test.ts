@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { Role } from "../../shared/types.ts";
-import { arrange } from "./layout.ts";
+import { arrange, type PlaceId } from "./layout.ts";
 import { World } from "./world.ts";
 
-const ROLES: Role[] = ["pm", "senior_dev", "uiux", "qa", "reviewer", "janitor"];
+/** Everybody is called after their place here. */
+const TEAM: PlaceId[] = ["pm", "senior_dev", "second_dev", "uiux", "qa", "reviewer", "closet"];
 const SIZES = { wide: arrange(480, 300), tall: arrange(250, 520) };
 let now: number;
 let world: World;
@@ -13,7 +13,7 @@ const dice = (seed = 7) => () => (seed = (seed * 16807) % 2147483647) / 21474836
 function open(layout = SIZES.wide, still = false) {
   now = 1000;
   world = new World(layout, now, still, dice());
-  for (const role of ROLES) world.add(role, role, "waiting");
+  for (const place of TEAM) world.add(place, place, "waiting");
 }
 function pass(seconds: number) {
   for (let i = 0; i < seconds * 20; i++) world.tick((now += 50));
@@ -26,28 +26,30 @@ describe.each(Object.entries(SIZES))("in the %s office", (_, layout) => {
   beforeEach(() => open(layout));
 
   test("people with work sit at their own desk, and the Janitor stands by the broom closet", () => {
-    for (const role of ROLES) world.set(role, "typing");
+    for (const place of TEAM) world.set(place, "typing");
     pass(1);
     expect(world.people.map(({ spot, pose }) => [spot.id, pose])).toEqual([
-      ["pm-seat", "typing"], ["senior_dev-seat", "typing_back"], ["uiux-seat", "typing_back"], ["qa-seat", "typing"],
+      ["pm-seat", "typing"], ["senior_dev-seat", "typing_back"], ["second_dev-seat", "typing_back"], ["uiux-seat", "typing_back"], ["qa-seat", "typing"],
       ["reviewer-seat", "typing"], ["closet", "standing"],
     ]);
+    const seats = world.people.map(({ spot: { at } }) => `${at.x} ${at.y}`);
+    expect(new Set(seats).size).toBe(TEAM.length);
   });
 
   test("everybody can get to the owner and back", () => {
-    for (const role of ROLES) {
-      world.set(role, "waiting", true);
+    for (const place of TEAM) {
+      world.set(place, "waiting", true);
       pass(20);
-      expect([where(role), isThere(role)]).toEqual(["owner-1", true]);
-      world.set(role, "typing", false);
+      expect([where(place), isThere(place)]).toEqual(["owner-1", true]);
+      world.set(place, "typing", false);
       pass(20);
-      expect([where(role), isThere(role)]).toEqual([role === "janitor" ? "closet" : `${role}-seat`, true]);
+      expect([where(place), isThere(place)]).toEqual([place === "closet" ? "closet" : `${place}-seat`, true]);
     }
   });
 });
 
 test("three can wait at the owner's desk, and the next one moves up", () => {
-  for (const role of ["pm", "senior_dev", "uiux", "qa"]) world.set(role, "waiting", true);
+  for (const id of ["pm", "senior_dev", "uiux", "qa"]) world.set(id, "waiting", true);
   pass(20);
   expect(["pm", "senior_dev", "uiux"].map(where)).toEqual(["owner-1", "owner-2", "owner-3"]);
   expect(where("qa")).toBe("qa-seat");
@@ -85,18 +87,18 @@ describe("an errand", () => {
   });
 
   test("goes to the broom closet, and is forgotten when they leave on the way", () => {
-    const team = world.people.map(({ id, role }) => ({ id, role, state: "waiting" as const, asking: false }));
-    world.send("pm", "janitor", "For you!");
+    const team = world.people.map(({ id, place }) => ({ id, place, state: "waiting" as const, asking: false }));
+    world.send("pm", "closet", "For you!");
     pass(20);
     expect([where("pm"), world.find("pm")!.line]).toEqual(["pm-seat", null]);
-    world.send("pm", "janitor", "One more!");
+    world.send("pm", "closet", "One more!");
     pass(0.2);
     expect(where("pm")).toBe("closet-visit");
-    world.setTeam(team.filter(({ id }) => id !== "janitor"));
+    world.setTeam(team.filter(({ id }) => id !== "closet"));
     pass(20);
-    expect([where("pm"), world.find("janitor")]).toEqual(["pm-seat", undefined]);
+    expect([where("pm"), world.find("closet")]).toEqual(["pm-seat", undefined]);
     world.setTeam(team);
-    expect(where("janitor")).toBe("closet");
+    expect(where("closet")).toBe("closet");
   });
 
   test("to or from somebody who isn't here is nothing", () => {
@@ -109,7 +111,7 @@ describe("an errand", () => {
 
 describe("with nothing to do", () => {
   test("people take a break, each in a place of their own, and come back for work", () => {
-    for (const role of ROLES) world.set(role, "idle");
+    for (const place of TEAM) world.set(place, "idle");
     const places = new Set<string>();
     for (let i = 0; i < 40; i++) {
       pass(5);
@@ -125,7 +127,7 @@ describe("with nothing to do", () => {
 
   test("they fall asleep at their desk after a while, and work wakes them up", () => {
     const asleep = () => world.people.filter(({ pose }) => pose === "seated_sleeping").length;
-    for (const role of ROLES) world.set(role, "idle");
+    for (const place of TEAM) world.set(place, "idle");
     pass(60);
     expect(asleep()).toBe(0);
     let seen = 0;
@@ -134,7 +136,7 @@ describe("with nothing to do", () => {
       seen = asleep();
     }
     expect(seen).toBeGreaterThan(0);
-    for (const role of ROLES) world.set(role, "reading");
+    for (const place of TEAM) world.set(place, "reading");
     pass(0.1);
     expect(asleep()).toBe(0);
   });

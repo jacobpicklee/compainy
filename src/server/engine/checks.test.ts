@@ -101,7 +101,7 @@ test("the next round is only about what was done since the last one, and a chang
   expect(first!.prompt).toContain("## All changes on this card");
   for (const request of [second!, third!]) expect(request.prompt).toContain("## What was done since it was checked");
 
-  world.engine.requestChanges(id, "Make it blue.");
+  await world.engine.requestChanges(id, "Make it blue.");
   await world.needs(id, "approval");
   const last = turnsOf("reviewer").at(-1)!;
   expect(last.prompt).toContain("## All changes on this card");
@@ -291,7 +291,7 @@ test("a checker who can't finish holds the card until the owner tries again, and
 test("people are hired and let go, and it's the same person who comes back", async () => {
   await create();
   const roles = world.store.agents(world.company.id).map(({ role }) => role);
-  expect(roles.toSorted()).toEqual(["janitor", "pm", "qa", "reviewer", "senior_dev", "uiux"]);
+  expect(roles.toSorted()).toEqual(["janitor", "pm", "qa", "reviewer", "senior_dev", "senior_dev", "uiux"]);
   for (const role of ["senior_dev", "reviewer"] as const) expect(world.agent(role)).toMatchObject({ model: "claude-opus-5-6", effort: "high" });
   expect(world.agent("qa")).toMatchObject({ model: "claude-sonnet-5-6", effort: "high" });
   expect(world.agent("uiux")).toMatchObject({ model: "claude-opus-5-6", effort: "medium" });
@@ -302,7 +302,7 @@ test("people are hired and let go, and it's the same person who comes back", asy
   expect(world.store.lastSeq()).toBe(seq);
   expect(staff("reviewer", false)).toMatchObject({ id: reviewer.id, away: true });
   expect(staff("reviewer", false)).toMatchObject({ id: reviewer.id, away: true });
-  expect(world.engine.snapshot(world.company.id).agents).toHaveLength(6);
+  expect(world.engine.snapshot(world.company.id).agents).toHaveLength(7);
   expect(staff("reviewer", true)).toMatchObject({ id: reviewer.id, name: reviewer.name, away: false });
 });
 
@@ -408,7 +408,7 @@ test("an old card that waits for approval can be approved or changed, and keeps 
   expect(world.store.tasks(id)).toMatchObject([{ title: "Part 1", qaReport: "Works.", review: "**Approved.**" }, { title: "Part 2" }]);
   expect((await world.engine.diff(id)).patch).toContain("old.txt");
 
-  world.engine.requestChanges(id, "Make it blue");
+  await world.engine.requestChanges(id, "Make it blue");
   await until("somebody is at it", () => world.card(id).needsYou === null);
   const { report } = await world.needs(id, "approval");
   expect(world.requests[0]).toMatchObject({ role: "senior_dev" });
@@ -445,5 +445,5 @@ test("a company from before there were optional roles works as it is", async () 
 
   expect(staff("reviewer", true)).toMatchObject({ model: "claude-opus-5-6", effort: "high", away: false });
   staff("uiux", true);
-  expect(new Set(world.store.agents(company.id).map(({ name }) => name)).size).toBe(5);
+  expect(new Set(world.store.agents(company.id).map(({ name }) => name)).size).toBe(6);
 });

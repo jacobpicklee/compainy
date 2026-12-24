@@ -3,8 +3,8 @@
 # compAIny
 
 Run small companies of Claude agents from a local website. You put cards on a
-board; a Project Manager passes each to a developer, who builds all of it, and a Code Reviewer
-and a QA tester check the result before you approve it. A UI/UX Engineer shows you a mock-up before a
+board; a Project Manager passes each to one of two developers, who builds all of it, and a Code Reviewer
+and a QA tester check the result before you approve it. The two build different cards at the same time. A UI/UX Engineer shows you a mock-up before a
 new screen is built, and builds what people see. The Janitor throws away old build leftovers.
 A company can do without these two and the Code Reviewer.
 
@@ -60,6 +60,19 @@ is on the card under "Checks". But agents decide how they check. To be sure, giv
 a card is handed in, and the card reaches you only if it exits with 0. If it fails, the developer gets the end of
 its output and fixes it. It runs in the sandbox and uses nothing of your plan.
 
+When you approve a card and something else has been merged since it was checked, the command runs once more
+with both together. If it passes, the card is merged by itself. If not, the developer gets it back, and you
+approve it again.
+
+## Two cards at once
+
+The two developers only build side by side if there are places for them: at most two agents work at
+the same time, in all companies together, and checking a card takes places too. To change
+the number, click the entrance of the building. More agents need more memory and use up your plan sooner: on a Mac
+with 16 GB and big builds, stay at two, or three at the most.
+
+If a card needs what another one adds, say so on the card. The Project Manager then has it wait for the other.
+
 ## Putting work live
 
 Approving a card merges it. If the project runs somewhere, give the company a deploy command
@@ -88,7 +101,7 @@ say to you has a channel of their own:
 - `pm`: the Project Manager. Ask for something and they add a card; ask how it's going and they tell
   you. A finished card gets a thread here, with pictures and buttons to approve it.
 - `design`: the mock-ups and questions of the UI/UX Engineer.
-- `developer` appears when they first have a question for you.
+- `developer`, which both developers share, appears when one of them first has a question for you.
 
 A question is asked in a thread about its card, and you answer it there. To talk about anything
 else, write to the Project Manager. The others don't chat, and will tell you so.

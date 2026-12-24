@@ -127,15 +127,22 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
           builder: z.enum(["developer", "uiux"]).default("developer").describe("\"uiux\" if the card is mostly about what people see."),
           mockup: z.boolean().default(false).describe("Whether the owner should agree to a mock-up first. Only for a new screen or a big change to a layout."),
         }),
+        after: z.array(z.number().int().positive()).max(10).default([]).describe("The numbers of open cards that have to be finished before anybody starts on this one. Usually empty."),
         bubble,
       },
       inTx((input) => {
         const isAnswered = store.cardMessages(start.cardId).some(({ from, kind, answeredAt }) => from === me.id && kind === "question" && answeredAt);
         if (input.guessed.length && !isAnswered) throw new Error("The owner can tell you, so don't guess. Ask them with ask_owner: say what you'd do, and what else they may mean.");
         const designer = engine.hired(start.companyId, "uiux");
-        const builder = (input.builder === "uiux" && designer) || engine.byRole(start.companyId, "senior_dev");
+        const builder = (input.builder === "uiux" && designer) || engine.nextDeveloper(start.companyId);
         const mockup = input.mockup === true;
-        store.updateCard(start.cardId, { requirements: input.note ?? null });
+        const waitsFor = input.after.map((number) => {
+          const other = store.cards(start.companyId).find((one) => one.number === number);
+          if (!other || other.id === start.cardId) throw new Error(`There is no other card ${number}.`);
+          if (engine.waitsOn(other, start.cardId)) throw new Error(`Card ${number} waits for this one, so this one can't wait for it. Leave it out.`);
+          return other.id;
+        });
+        store.updateCard(start.cardId, { requirements: input.note ?? null, waitsFor });
         engine.assign(start.cardId, builder, "todo");
         const next = (mockup && designer) || builder;
         say(next.id, "handoff", input.note ?? "This card is yours. It says all there is to know.", input.bubble);

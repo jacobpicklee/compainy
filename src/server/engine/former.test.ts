@@ -6,7 +6,7 @@ import { FORMER_ROLES, type Agent, type Role, type Task, type Verdict } from "..
 import { fromSnapshot } from "../../web/lib/state.ts";
 import { roomOf } from "../../web/lib/room.ts";
 import type { RunRequest, RunResult } from "../runner/types.ts";
-import { ok, until, World } from "./testing.ts";
+import { ok, ownerGit, until, World } from "./testing.ts";
 
 setDefaultTimeout(40_000);
 
@@ -69,7 +69,7 @@ test("whoever has a former role is away, nobody waits for them, and old cards re
   expect(world.store.card(old)).toMatchObject({ ...read, needsYou: null });
   expect(world.store.tasks(old)).toEqual([task]);
   const snapshot = world.engine.snapshot(company.id);
-  expect(roomOf(fromSnapshot(snapshot), world.now).team.map(({ role }) => role)).toEqual(["pm", "senior_dev", "qa", "reviewer", "uiux", "janitor"]);
+  expect(roomOf(fromSnapshot(snapshot), world.now).team.map(({ role }) => role)).toEqual(["pm", "senior_dev", "senior_dev", "qa", "reviewer", "uiux", "janitor"]);
   expect(() => world.engine.sendMessage(old, { to: theirs.architect.id, body: "Hi" })).toThrow("You can write to the Project Manager");
   // Nothing was thrown away, and a second start changes nothing.
   expect(world.store.events(company.id, seq - 1, 1)).toMatchObject([{ body: { type: "idea.updated" } }]);
@@ -82,4 +82,31 @@ test("whoever has a former role is away, nobody waits for them, and old cards re
   expect(after.query("SELECT id FROM ideas").all()).toEqual([{ id: "i1" }]);
   after.close();
   await world.boot();
+});
+
+test("an old card that has been approved keeps its work when the server restarts before the merge", async () => {
+  world = await World.create();
+  await world.engine.updateCompany(world.company.id, { settings: { checkCommand: "scripts/check.sh" } });
+  const [one, two] = [world.add("One").id, world.add("Two").id];
+  await Promise.all([one, two].map((id) => world.needs(id, "approval")));
+  // The second is from when a card had several tasks, none of them with the card's id.
+  const task = world.store.task(two)!;
+  world.store.putTask({ ...task, id: crypto.randomUUID(), title: "Part 1" });
+  await world.crash();
+  const db = new Database(join(world.home, "compainy.db"));
+  db.run("DELETE FROM tasks WHERE id = ?", [two]);
+  db.close();
+  await world.boot();
+
+  await world.engine.approve(one);
+  world.command = ({ signal }) => new Promise((resolve) => signal.addEventListener("abort", () => resolve({ outcome: "aborted", output: "" })));
+  world.requests.length = 0;
+  await world.engine.approve(two);
+  const work = await ownerGit(world.repo, "rev-parse", world.card(two).branch!);
+  await until("it's being checked", () => world.card(two).checking);
+  world.command = async () => ({ outcome: "passed", output: "" });
+  await world.restart();
+  await world.inColumn(two, "done");
+  expect(world.requests).toHaveLength(0);
+  expect(await ownerGit(world.repo, "branch", "--contains", work)).toContain("main");
 });

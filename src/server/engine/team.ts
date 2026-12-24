@@ -11,6 +11,9 @@ const DEFAULTS: Record<Role, { model: string; effort: Effort }> = {
   janitor: { model: "claude-sonnet-5-5", effort: "low" },
 };
 
+/** Who works at a new company. Two developers, so that two cards can be built at the same time. */
+const TEAM: Role[] = ["pm", "senior_dev", "senior_dev", "uiux", "reviewer", "qa", "janitor"];
+
 const NAMES = [
   "Ada", "Bruno", "Chidi", "Dara", "Emi", "Farid", "Greta", "Hugo", "Iris", "Jun",
   "Kofi", "Lena", "Mika", "Nadia", "Otto", "Priya", "Quinn", "Rosa", "Sami", "Tove",
@@ -39,6 +42,10 @@ function pick(from: string[], taken: string[]): string {
 
 /** Somebody new, who isn't like the others in the team. */
 export function newAgent(companyId: string, role: Role, team: Agent[]): Worker {
+  const seed = Math.floor(Math.random() * 2 ** 30) * 2;
+  // The lowest bit picks between a role's two hairstyles, so two with the same job don't look the same.
+  const twin = team.find((other) => other.role === role);
+  const bit = twin ? 1 - (Math.abs(twin.spriteSeed) % 2) : Math.round(Math.random());
   return {
     id: crypto.randomUUID(),
     companyId,
@@ -46,13 +53,19 @@ export function newAgent(companyId: string, role: Role, team: Agent[]): Worker {
     name: pick(NAMES, team.map(({ name }) => name)),
     personality: pick(PERSONALITIES, team.map(({ personality }) => personality)),
     ...DEFAULTS[role],
-    spriteSeed: Math.floor(Math.random() * 2 ** 31),
+    spriteSeed: seed + bit,
     activity: { state: "idle", detail: null, cardId: null, taskId: null, since: Date.now() },
   };
 }
 
 export function newTeam(companyId: string): Agent[] {
   const team: Agent[] = [];
-  for (const role of Object.keys(DEFAULTS) as Role[]) team.push(newAgent(companyId, role, team));
+  for (const role of TEAM) team.push(newAgent(companyId, role, team));
   return team;
+}
+
+/** The second developer, for a company from when there was one. They work the way the owner has set up the first. */
+export function missingDeveloper(companyId: string, team: Agent[]): Worker | null {
+  const [first, second] = team.filter(({ role }) => role === "senior_dev");
+  return first && !second ? { ...newAgent(companyId, "senior_dev", team), model: first.model, effort: first.effort } : null;
 }

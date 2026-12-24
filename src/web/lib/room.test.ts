@@ -52,6 +52,17 @@ describe("the room", () => {
     expect(team[0]?.about).toBe("Mabel, Project Manager. Free right now");
   });
 
+  test("gives each developer a desk of their own, with their own paper on it", () => {
+    const now = new Date(2026, 5, 10, 15).getTime();
+    const usage = (estimatedUsd: number) => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedUsd });
+    const turns = [turn({ id: "a", agentId: "senior_dev", startedAt: now, usage: usage(3) }), turn({ id: "b", agentId: "d2", startedAt: now, usage: usage(0.5) })];
+    const { team, paperwork } = roomOf(office({ agents: [...agents, person("senior_dev", "Cornelis", { id: "d2" }), person("janitor", "Osric")], turns }), now);
+    expect(team.map(({ name, place }) => [name, place])).toEqual([
+      ["Mabel", "pm"], ["Petra", "senior_dev"], ["Cornelis", "second_dev"], ["Juno", "qa"], ["Odile", "reviewer"], ["Linnea", "uiux"], ["Osric", "closet"],
+    ]);
+    expect(paperwork).toEqual({ senior_dev: 2, second_dev: 1 });
+  });
+
   test("has nobody in it who left, and nobody who left comes to the owner", () => {
     const left = [person("infosec", "Bram", { away: true }), person("architect", "Anselm", { away: true })];
     const state = office({ agents: [...agents, ...left], cards: [needing(1, { reason: "failed", text: "Anselm couldn't finish." })] });

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { Agent, Card, Finding, Role, Verdict } from "../../shared/types.ts";
+import type { Agent, Card, Finding, Role, Task, Verdict } from "../../shared/types.ts";
 import { lastWords, openFindings } from "../../shared/verdicts.ts";
-import { firstTab, roundsOf, standing } from "./checks.ts";
-import { agent, card, snapshot, task, turn } from "./fixtures.ts";
+import { firstTab, pending, roundsOf, standing } from "./checks.ts";
+import { agent, card, company, snapshot, task, turn } from "./fixtures.ts";
 import { fromSnapshot } from "./state.ts";
 
 const finding = (what: string): Finding => ({ what, where: "Here", how: "Seen", instead: "Fix it" });
@@ -64,6 +64,41 @@ describe("how far the checking is", () => {
   });
 });
 
+test("a finished card that's checked once more keeps what was found, and nobody is asked to look again", () => {
+  const say = (verdicts: Verdict[], more: Partial<Card> = {}) =>
+    standing(card({ column: "qa", merging: true, ...more }), task({ id: "c1", verdicts }), fromSnapshot(snapshot({ turns: [turn({ job: "dev.work", startedAt: 1 })] })));
+  const next = "The project's own check runs once more, and then the card is merged.";
+  expect(say([look(1, "qa")], { checking: true })).toBe(`Nobody found anything wrong. ${next}`);
+  expect(say([look(1, "qa", ["a"])])).toBe(`One thing is still open. ${next}`);
+  expect(say([look(1, "qa")], { needsYou: { reason: "failed", text: "The check can't run.", messageId: null } })).toBe("Nobody found anything wrong.");
+});
+
+describe("what a card waits for", () => {
+  const build = (more: Partial<Card> = {}, status: Task["status"] = "todo") => {
+    const mine = card({ id: "c9", number: 9, column: "in_progress", ...more });
+    const cards = [mine, card({ id: "a", number: 12, title: "Add a thing", column: "qa" }), card({ id: "b", number: 3, title: "Undo", column: "inbox" }), card({ id: "over", number: 4, column: "deploying" })];
+    return pending(mine, fromSnapshot(snapshot({ company: { ...company, defaultBranch: "trunk" }, cards, tasks: [task({ id: "c9", cardId: "c9", status })] })));
+  };
+  const nobody = "Nobody is busy with it right now.";
+
+  test("is every card that still holds it back, a mock-up too, until somebody builds it", () => {
+    expect(build({ waitsFor: ["a", "over"] })).toBe("It waits for card 12, Add a thing, to be finished first.");
+    expect(build({ waitsFor: ["a", "b"] })).toBe("It waits for card 3, Undo, and card 12, Add a thing, to be finished first.");
+    expect(build({ waitsFor: ["over", "unknown"] })).toBe(nobody);
+    expect(build({ waitsFor: ["a"] }, "changes_requested")).toBe(nobody);
+    expect(build({ waitsFor: ["a"], column: "design" })).toBe("It waits for card 12, Add a thing, to be finished first.");
+    expect(build({ waitsFor: ["a"], column: "pm_review" })).toBe(nobody);
+  });
+
+  test("is the check before it's merged, but only in QA and while nothing is wrong", () => {
+    expect(build({ column: "qa", merging: true, checking: true })).toBe("It's ready to be merged. trunk has changed since it was checked, so the project's check runs once more first.");
+    expect(build({ column: "in_progress", merging: true })).toBe(nobody);
+    expect(build({ column: "qa", checking: true })).toBe("The project's check is running on it now.");
+    expect(build({ column: "qa", merging: true, needsYou: { reason: "failed", text: "", messageId: null } })).toBeNull();
+    expect(build({ column: "approval" })).toBeNull();
+  });
+});
+
 describe("a card opens at", () => {
   const first = (column: Card["column"], { verdicts = [] as Verdict[], asks = false, report = true, old = false } = {}) =>
     firstTab(card({ column }), { asks, report, work: old ? undefined : task({ id: "c1", verdicts }) });
@@ -76,6 +111,10 @@ describe("a card opens at", () => {
     expect((["approval", "deploying", "done"] as const).map((column) => first(column))).toEqual(["report", "report", "report"]);
     expect(first("done", { report: false })).toBe("request");
     expect(first("done", { old: true })).toBe("report");
+  });
+
+  test("the report again while it's about to be merged", () => {
+    expect(firstTab(card({ column: "qa", merging: true }), { asks: false, report: true, work: task({ id: "c1" }) })).toBe("report");
   });
 
   test("the checks while it's in QA, and while what they found is being fixed", () => {

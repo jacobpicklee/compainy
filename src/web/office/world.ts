@@ -1,8 +1,8 @@
 // Who is where in the office, and why. It only knows about time and places, so it can
 // be tested without a browser. What people do comes from outside, through `set` and `send`.
-import type { ActivityState, Role } from "../../shared/types.ts";
+import type { ActivityState } from "../../shared/types.ts";
 import type { Pose } from "./art/art.ts";
-import { spotsOf, type Layout, type Point, type Spot, type Workplace } from "./layout.ts";
+import { spotsOf, workplaceOf, type Layout, type PlaceId, type Point, type Spot } from "./layout.ts";
 import { Floor } from "./path.ts";
 
 /** Pixels per second. */
@@ -20,7 +20,8 @@ export interface Line {
 
 export interface Person {
   id: string;
-  role: Role;
+  /** Their own desk, or the broom closet. */
+  place: PlaceId;
   state: ActivityState;
   since: number;
   /** Waiting for the owner, at the owner's desk. */
@@ -78,19 +79,19 @@ export class World {
     for (const pet of this.pets) Object.assign(pet, { at: this.floor.somewhere(this.random()), path: [] });
   }
 
-  private workplace = ({ role }: Pick<Person, "role">): Workplace => (role === "janitor" ? this.layout.closet : this.layout.desks[role]);
+  private workplace = ({ place }: Pick<Person, "place">) => workplaceOf(this.layout, place);
 
   /** Who works here now. Whatever was on its way to somebody who left is forgotten. */
-  setTeam(team: Pick<Person, "id" | "role" | "state" | "asking">[]) {
+  setTeam(team: Pick<Person, "id" | "place" | "state" | "asking">[]) {
     const isHere = (id: string) => team.some((person) => person.id === id);
     this.people.splice(0, Infinity, ...this.people.filter(({ id }) => isHere(id)));
     for (const person of this.people) person.errands = person.errands.filter(({ to }) => isHere(to));
-    for (const { id, role, state, asking } of team) this.find(id) ? this.set(id, state, asking) : this.add(id, role, state, asking);
+    for (const { id, place, state, asking } of team) this.find(id) ? this.set(id, state, asking) : this.add(id, place, state, asking);
   }
 
-  add(id: string, role: Role, state: ActivityState, asking = false) {
+  add(id: string, place: PlaceId, state: ActivityState, asking = false) {
     const person: Person = {
-      id, role, state, asking, since: this.now, at: { x: 0, y: 0 }, path: [], walked: 0, spot: this.workplace({ role }).seat, settled: true,
+      id, place, state, asking, since: this.now, at: { x: 0, y: 0 }, path: [], walked: 0, spot: this.workplace({ place }).seat, settled: true,
       pose: "standing", z: 0, carrying: false, line: null, restless: this.now + 8_000 + this.random() * 30_000, errands: [],
     };
     this.people.push(person);
@@ -208,15 +209,16 @@ export class World {
     }
     person.z = spot.z;
     person.pose = spot.pose;
-    if (spot.id !== `${person.role}-seat`) return;
+    if (person.place === "closet" || spot.id !== this.workplace(person).seat.id) return;
     const busy = state === "typing" || state === "running" || state === "talking";
     if (spot.pose === "seated_back") person.pose = busy ? "typing_back" : "seated_back";
     else if (state === "idle" && this.now - person.since > NAP_AFTER_MS) person.pose = "seated_sleeping";
     else person.pose = busy ? "typing" : "seated";
   }
 
+  /** Two who type side by side don't move as one. */
   frameOf = (person: Person) =>
-    !person.settled ? Math.floor(person.walked / STEP) : person.pose.startsWith("typing") && !this.still ? Math.floor(this.now / 140 + person.id.length) : 0;
+    !person.settled ? Math.floor(person.walked / STEP) : person.pose.startsWith("typing") && !this.still ? Math.floor(this.now / 140) + this.people.indexOf(person) : 0;
 
   private roam(pet: Pet, seconds: number) {
     if (pet.path.length) {

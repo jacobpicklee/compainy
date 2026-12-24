@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import type { Agent, Card, Column, Task } from "../../shared/types.ts";
+import type { Card, Column } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
 import { Link, urls } from "../lib/router.tsx";
 import { cardsIn, colourOf } from "../lib/room.ts";
-import { BOARD, COLUMN_NAMES, needsOwner } from "../lib/state.ts";
+import { BOARD, COLUMN_NAMES, isMerging, needsOwner, waitingFor, type CompanyState } from "../lib/state.ts";
 import { count, teamOf } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { Problem, sendOnEnter, TASK_STATUS, useAction, useDraft } from "../ui.tsx";
@@ -45,7 +45,7 @@ export function Board({ state, close }: Close) {
     >
       <Scroll ref={lanes} className="lanes" label="Task board, scroll sideways for more">
         {columns.map((column) => (
-          <Lane key={column} column={column} cards={cardsIn(state, column)} tasks={Object.values(state.tasks)} agents={Object.values(state.agents)}>
+          <Lane key={column} column={column} cards={cardsIn(state, column)} state={state}>
             {column === "inbox" && <NewCard companyId={company!.id} isFirst={Object.keys(cards).length === 0} />}
           </Lane>
         ))}
@@ -54,25 +54,25 @@ export function Board({ state, close }: Close) {
   );
 }
 
-function Lane({ column, cards, tasks, agents, children }: { column: Column; cards: Card[]; tasks: Task[]; agents: Agent[]; children?: React.ReactNode }) {
+function Lane({ column, cards, state, children }: { column: Column; cards: Card[]; state: CompanyState; children?: React.ReactNode }) {
   const [all, setAll] = useState(false);
   const shown = (column === "done" || column === "cancelled") && !all ? cards.slice(0, DONE_SHOWN) : cards;
   return (
     <section aria-labelledby={`lane-${column}`}>
       <h2 id={`lane-${column}`}>{COLUMN_NAMES[column]}</h2>
       {children}
-      {shown.map((card) => (
-        <CardNote key={card.id} card={card} tasks={tasks.filter(({ cardId }) => cardId === card.id)} agents={agents.filter(({ activity }) => activity.cardId === card.id)} />
-      ))}
+      {shown.map((card) => <CardNote key={card.id} card={card} state={state} />)}
       {cards.length > shown.length && <button type="button" className="quiet" onClick={() => setAll(true)}>Show all {cards.length}</button>}
     </section>
   );
 }
 
-function CardNote({ card, tasks, agents }: { card: Card; tasks: Task[]; agents: Agent[] }) {
+function CardNote({ card, state }: { card: Card; state: CompanyState }) {
   const needs = needsOwner(card);
+  const waits = waitingFor(card, state);
+  const agents = Object.values(state.agents).filter(({ activity }) => activity.cardId === card.id);
   // Only an old card has several. Otherwise the column says it all.
-  const live = tasks.filter(({ id, status }) => id !== card.id && status !== "cancelled").sort((a, b) => a.number - b.number);
+  const live = Object.values(state.tasks).filter(({ id, cardId, status }) => cardId === card.id && id !== card.id && status !== "cancelled").sort((a, b) => a.number - b.number);
   const passed = live.filter(({ status }) => status === "merged").length;
   return (
     <Link
@@ -81,6 +81,8 @@ function CardNote({ card, tasks, agents }: { card: Card; tasks: Task[]; agents: 
     >
       {card.title}
       {needs && <b>Waiting for you</b>}
+      {!needs && waits.length > 0 && <span className="later">Waits for {waits.length > 1 ? "cards" : "card"} {new Intl.ListFormat("en").format(waits.map(({ number }) => `${number}`))}</span>}
+      {!needs && isMerging(card) && <span className="later">Ready to be merged</span>}
       {live.length > 0 && (
         <span className="pips" role="img" aria-label={`${passed} of ${count(live.length, "task")} passed`}>
           {live.map((task) => <i key={task.id} className={task.status} title={`${task.title}: ${TASK_STATUS[task.status]}`} />)}

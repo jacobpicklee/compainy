@@ -29,7 +29,8 @@ function roundDue(engine: Engine, companyId: string): number | null {
 function obstacle(engine: Engine, { id }: Company): string | null {
   const { store } = engine;
   if (!engine.hired(id, "janitor")) return "Nobody has the job of Janitor here.";
-  const card = store.cards(id).find(({ column }) => !["inbox", "approval", "done", "cancelled"].includes(column));
+  // Nobody has begun with a card that waits for others, and that can take days.
+  const card = store.cards(id).find((card) => !["inbox", "approval", "done", "cancelled"].includes(card.column) && !engine.inTheWay(card).length);
   if (card) return card.column === "deploying" ? `Card ${card.number} is merged but not live yet.` : `Card ${card.number} is in progress.`;
   if (engine.isDeploying(id)) return "A deploy is still running.";
   const job = store.jobs("running").find(({ companyId }) => companyId === id);

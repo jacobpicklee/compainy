@@ -61,14 +61,16 @@ function emit(companyId: string | null, body: EventBody, at = Date.now()) {
 const sendStatus = () => emit(null, { type: "engine.status", status });
 
 type Person = [name: string, personality: string, model: string, effort: Agent["effort"]];
-const TEAM: Record<Role, Person> = {
-  pm: ["Mabel", "Warm, tidy, loves a list", "claude-sonnet-5-5", "medium"],
-  senior_dev: ["Petra", "Calm and dry", "claude-opus-5-6", "high"],
-  qa: ["Juno", "Kindly suspicious", "claude-opus-5-6", "high"],
-  reviewer: ["Odile", "Reads everything twice", "claude-opus-5-6", "high"],
-  uiux: ["Linnea", "Moves everything two pixels", "claude-opus-5-6", "medium"],
-  janitor: ["Osric", "Hums while sweeping", "claude-haiku-5-5", "low"],
-};
+const TEAM: [role: Role, person: Person][] = [
+  ["pm", ["Mabel", "Warm, tidy, loves a list", "claude-sonnet-5-5", "medium"]],
+  ["senior_dev", ["Petra", "Calm and dry", "claude-opus-5-6", "high"]],
+  ["qa", ["Juno", "Kindly suspicious", "claude-opus-5-6", "high"]],
+  ["reviewer", ["Odile", "Reads everything twice", "claude-opus-5-6", "high"]],
+  ["uiux", ["Linnea", "Moves everything two pixels", "claude-opus-5-6", "medium"]],
+  ["janitor", ["Osric", "Hums while sweeping", "claude-haiku-5-5", "low"]],
+  // The second developer came later, so they are the last.
+  ["senior_dev", ["Cornelis", "Whistles while it compiles", "claude-opus-5-6", "high"]],
+];
 
 function addCompany(name: string, repoPath: string, defaultBranch = "main"): Company {
   const company: Company = {
@@ -77,16 +79,20 @@ function addCompany(name: string, repoPath: string, defaultBranch = "main"): Com
   };
   companies.set(company.id, company);
   emit(company.id, { type: "company.updated", company });
-  for (const role of Object.keys(TEAM) as Role[]) hire(company.id, role);
+  for (const [role, person] of TEAM) join(newAgent(company.id, role, person));
   return company;
 }
 
 /** Whoever had the job before comes back. */
 function hire(companyId: string, role: Role): Agent {
-  const agent = [...agents.values()].find((a) => a.companyId === companyId && a.role === role) ?? newAgent(companyId, role, TEAM[role]);
+  const agent = [...agents.values()].find((a) => a.companyId === companyId && a.role === role) ?? newAgent(companyId, role, TEAM.find(([other]) => other === role)![1]);
   agent.away = false;
+  return join(agent);
+}
+
+function join(agent: Agent) {
   agents.set(agent.id, agent);
-  emit(companyId, { type: "agent.updated", agent });
+  emit(agent.companyId, { type: "agent.updated", agent });
   return agent;
 }
 
@@ -98,9 +104,7 @@ const newAgent = (companyId: string, role: Role | FormerRole, [name, personality
 /** Somebody whose job doesn't exist any more, for an old card that names them. */
 function addFormer(companyId: string, role: FormerRole, name: string) {
   const agent: Agent = { ...newAgent(companyId, role, [name, "", "claude-opus-5-5", "high"]), away: true };
-  agents.set(agent.id, agent);
-  emit(companyId, { type: "agent.updated", agent });
-  return agent;
+  return join(agent);
 }
 
 function letGo(agent: Agent) {
@@ -126,6 +130,7 @@ async function playDesigner(company: Company, wish = "") {
 }
 
 const team = (companyId: string, role: Role) => [...agents.values()].find((a) => a.companyId === companyId && a.role === role && !a.away)!;
+const developers = (companyId: string) => [...agents.values()].filter((a) => a.companyId === companyId && a.role === "senior_dev");
 
 function addCard(companyId: string, title: string, body: string, more: Partial<Card> = {}): Card {
   const number = [...cards.values()].filter((c) => c.companyId === companyId).length + 1;
@@ -222,11 +227,43 @@ async function wait(card: Card, seconds: number) {
   spent.set(card.companyId, (spent.get(card.companyId) ?? 0) + seconds * 0.013);
 }
 
-async function playCard(card: Card) {
-  const [pm, dev] = [team(card.companyId, "pm"), team(card.companyId, "senior_dev")];
+const taken = new Set<string>();
+/** Gives whoever of them is free first something to do. */
+async function withFree(among: Agent[], card: Card, work: (agent: Agent) => Promise<void>) {
+  let agent: Agent | undefined;
+  while (!(agent = among.find(({ id }) => !taken.has(id)))) await wait(card, 0.5);
+  taken.add(agent.id);
+  try {
+    await work(agent);
+  } finally {
+    taken.delete(agent.id);
+  }
+}
+
+/** The PM's part. They only have a question about some cards. */
+async function passOn(card: Card): Promise<Task> {
+  const pm = team(card.companyId, "pm");
   setCard(card, { column: "pm_review" });
   act(pm, "reading", "Reading README.md", card);
   await wait(card, 5);
+  if (/evening/i.test(card.title)) await ask(card, pm);
+  act(pm, "typing", "Passing the card on", card);
+  await wait(card, 3);
+  const all = developers(card.companyId);
+  const dev = all.find(({ id }) => !taken.has(id)) ?? all[0]!;
+  const task: Task = {
+    id: card.id, companyId: card.companyId, cardId: card.id, number: 1, title: card.title, description: "", assigneeId: dev.id,
+    status: "todo", summary: null, verdicts: [], createdAt: Date.now(), updatedAt: Date.now(),
+  };
+  tasks.set(task.id, task);
+  setCard(card, { requirements: NOTE, branch: `compainy/card-${card.number}`, column: "in_progress" });
+  setTask(task, {});
+  say(card, { from: pm.id, to: dev.id, taskId: task.id, kind: "handoff", body: NOTE, bubble: "All yours! I kept it short." });
+  act(pm, "idle");
+  return task;
+}
+
+async function ask(card: Card, pm: Agent) {
   act(pm, "talking", "Asking you a question", card);
   await wait(card, 2);
   const question = say(card, {
@@ -236,33 +273,30 @@ async function playCard(card: Card) {
   act(pm, "waiting", "Waiting for your answer", card);
   setCard(card, { needsYou: { reason: "question", text: `${pm.name} asks: change it for everyone, or add a switch that's off by default?`, messageId: question.id } });
   await new Promise<void>((done) => answers.set(question.id, done));
+}
 
-  act(pm, "typing", "Passing the card on", card);
-  await wait(card, 3);
-  const task: Task = {
-    id: card.id, companyId: card.companyId, cardId: card.id, number: 1, title: card.title, description: "", assigneeId: dev.id,
-    status: "in_progress", summary: null, verdicts: [], createdAt: Date.now(), updatedAt: Date.now(),
-  };
-  tasks.set(task.id, task);
-  setCard(card, { requirements: NOTE, branch: `compainy/card-${card.number}`, column: "in_progress" });
-  setTask(task, {});
-  say(card, { from: pm.id, to: dev.id, taskId: task.id, kind: "handoff", body: NOTE, bubble: "All yours! I kept it short." });
-  act(pm, "idle");
-
+/** Everything after that. Whoever starts on the card keeps it. */
+async function build(card: Card, task: Task) {
+  const pm = team(card.companyId, "pm");
+  let dev: Agent | undefined;
   let summary = SUMMARY;
   for (let round = 1; ; round++) {
-    act(dev, "reading", "Reading src/settings.ts", card, task);
-    await wait(card, 3);
-    act(dev, "typing", "Editing src/settings.ts", card, task);
-    await wait(card, 6);
-    act(dev, "running", "Running bun test", card, task);
-    await wait(card, 3);
-    act(dev, "idle");
+    await withFree(dev ? [dev] : developers(card.companyId), card, async (someone) => {
+      dev = someone;
+      setTask(task, { assigneeId: dev.id, status: "in_progress" });
+      act(dev, "reading", "Reading src/settings.ts", card, task);
+      await wait(card, 3);
+      act(dev, "typing", "Editing src/settings.ts", card, task);
+      await wait(card, 6);
+      act(dev, "running", "Running bun test", card, task);
+      await wait(card, 3);
+      act(dev, "idle");
+    });
     setTask(task, { status: "qa", summary, pictures: FINISHED });
     setCard(card, { column: "qa" });
-    say(card, { from: dev.id, to: team(card.companyId, "qa").id, taskId: task.id, kind: "handoff", body: summary, bubble: round === 1 ? "Works on my machine!" : "Okay, *now* it works." });
+    say(card, { from: task.assigneeId, to: team(card.companyId, "qa").id, taskId: task.id, kind: "handoff", body: summary, bubble: round === 1 ? "Works on my machine!" : "Okay, *now* it works." });
     const checkers = (["reviewer", "qa"] as const).flatMap((role) => (team(card.companyId, role) as Agent | undefined) ?? []);
-    await Promise.all(checkers.map((checker, i) => check(checker, round, 5 + i * 3)));
+    await Promise.all(checkers.map((checker, i) => withFree([checker], card, () => check(checker, round, 5 + i * 3))));
     if (round === 1) {
       setTask(task, { status: "changes_requested" });
       setCard(card, { column: "in_progress" });
@@ -275,10 +309,9 @@ async function playCard(card: Card) {
     if (choice === "approve") break;
     setCard(card, { column: "in_progress", needsYou: null });
     setTask(task, { status: "changes_requested" });
-    say(card, { from: "user", to: dev.id, kind: "chat", body: choice });
+    say(card, { from: "user", to: task.assigneeId, kind: "chat", body: choice });
     summary = `${SUMMARY}\n\nThe changes you asked for are in it too.`;
   }
-  setCard(card, { column: "done", needsYou: null });
 
   /** In the first round, the Code Reviewer and QA each find something. */
   async function check(checker: Agent, round: number, seconds: number) {
@@ -290,7 +323,7 @@ async function playCard(card: Card) {
     const verdict: Verdict = { round, role, agentId: checker.id, findings, looked: "Every changed file, and the settings page with the keyboard and the mouse.", unchecked: role === "qa" ? "A screen reader: there is none here." : null, at: Date.now() };
     setTask(task, { verdicts: [...(task.verdicts ?? []), verdict] });
     const body = findings.map(({ what, where, how, instead }) => `**${where}**\n\n${what}\n\n**How they know:** ${how}\n\n**Instead:** ${instead}`).join("\n\n") || "**Nothing found.**";
-    say(card, { from: checker.id, to: findings.length ? dev.id : pm.id, taskId: task.id, kind: "report", body, bubble: findings.length ? "Found one! Sorry. Not sorry." : "I tried to break it. It won." });
+    say(card, { from: checker.id, to: findings.length ? task.assigneeId : pm.id, taskId: task.id, kind: "report", body, bubble: findings.length ? "Found one! Sorry. Not sorry." : "I tried to break it. It won." });
     act(checker, "idle");
   }
 }
@@ -302,7 +335,7 @@ async function runInbox(companyId: string) {
   for (;;) {
     const next = [...cards.values()].find((c) => c.companyId === companyId && c.column === "inbox");
     if (!next) break;
-    await wait(next, 2).then(() => playCard(next)).catch(() => {});
+    await wait(next, 2).then(() => passOn(next)).then((task) => void build(next, task).catch(() => {})).catch(() => {});
   }
   busy.delete(companyId);
 }
@@ -504,8 +537,9 @@ if (process.env.MOCK !== "empty") {
   const mockup = say(look, { from: team(garden.id, "uiux").id, to: "user", kind: "question", body: MOCKUP, pictures: AGREED, bubble: "I drew you something!", createdAt: minutesAgo(20) });
   setCard(look, { needsYou: { reason: "question", text: "Linnea shows you a mock-up. Is this what you had in mind?", messageId: mockup.id } });
   answers.set(mockup.id, () => setCard(look, { mockup: { text: MOCKUP, pictures: AGREED } }));
-  addCard(garden.id, "Gentler colours in the evening", "The app is too bright at night. Make it easier on the eyes after sunset.");
   addCard(garden.id, "Let me undo deleting a plant", "I deleted my fern by accident. An undo for a few seconds would have saved it.");
+  addCard(garden.id, "Say which plant is thirsty first", "On the first page, so I see it right away.");
+  addCard(garden.id, "Gentler colours in the evening", "The app is too bright at night. Make it easier on the eyes after sunset.");
   addLeftovers(garden);
   tell(garden.id, { from: team(garden.id, "janitor").id, to: "user", kind: "report", createdAt: minutesAgo(26 * 60), bubble: "All swept! 6.4 GB lighter.", body: "I threw away 6.4 GB:\n\n- `target/debug`\n- `target/content/2026-10-19`\n\nI also found `tools/old-exporter/dist/bundles`, 3.1 GB. It isn't on your list, so I left it alone." });
   const tools = addCompany("Tiny Tools", "~/code/tiny-tools");
@@ -514,8 +548,8 @@ if (process.env.MOCK !== "empty") {
   setTimeout(() => runInbox(garden.id), 1500 / speed);
 }
 
-/** Cards that stand still at each step of the checking. */
-function addChecked(company: Company) {
+/** Cards that stand still at each step, first of all of the checking. */
+function addStanding(company: Company, first: Card) {
   const who = (role: Role) => team(company.id, role).id;
   const looked = (round: number, role: Role, findings: Finding[], unchecked: string | null, more: Partial<Verdict> = {}): Verdict =>
     ({ round, role, agentId: who(role), findings, unchecked, looked: "- Every changed file\n- `bun test`: 212 passed\n- The page at 390 and 1440 pixels, with the mouse and the keyboard", at: minutesAgo(60 - round * 10), ...more });
@@ -529,16 +563,30 @@ function addChecked(company: Company) {
   const approval = (text: string): Partial<Card> => ({ needsYou: { reason: "approval", text, messageId: null } });
   const phone = "A real phone. I used a window of the same size, which can't show whether the keyboard covers the list.";
   const tested = looked(1, "qa", [BUTTON, FOUND.qa, LONG_FINDING], phone);
-  const first = [looked(1, "reviewer", [LONG_FINDING, FOUND.reviewer], null), tested];
+  const before = [looked(1, "reviewer", [LONG_FINDING, FOUND.reviewer], null), tested];
   act(team(company.id, "reviewer"), "reading", "Reading src/import/spreadsheet.ts", add("Import plants from a photo of a list", "qa", [tested], {}, "qa"));
-  add("Sort plants by thirst", "approval", [...first, looked(2, "reviewer", [], null), looked(2, "qa", [LONG_FINDING], phone), looked(3, "qa", [BUTTON], phone)], {
+  add("Sort plants by thirst", "approval", [...before, looked(2, "reviewer", [], null), looked(2, "qa", [LONG_FINDING], phone), looked(3, "qa", [BUTTON], phone)], {
     report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 3 rounds.\n\n**Juno (QA)** couldn't check:\n\n${phone}\n\n## Still open\n\n### 1. **${BUTTON.where}**\n\n${BUTTON.what}`,
     ...approval("One thing that was found is still open. The report says what. Approve the card as it is, or ask for changes."),
   });
   add("Remember which list was open", "approval", [looked(1, "reviewer", [FOUND.reviewer], null), looked(1, "qa", [], null), looked(2, "reviewer", [], null), looked(3, "reviewer", [], null, { onlyMerge: true })], {
-    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 2 rounds. It conflicted with newer work after that, and Odile (Code Reviewer) checked how that was sorted out.`,
+    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 2 rounds. It didn't go together with newer work after that, and Odile (Code Reviewer) checked how that was sorted out.`,
     ...approval("The work is finished. Approve it, or ask for changes."),
   });
+  add("Fit the map to the window", "qa", [looked(1, "reviewer", [], null), looked(1, "qa", [], null)], {
+    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 1 round.`, merging: true, checking: true,
+  });
+  // The second developer is on one of these. The others wait for a card, or for two.
+  const [, second] = developers(company.id) as [Agent, Agent];
+  const waits = (title: string, status: Task["status"], waitsFor: string[]) => {
+    const card = add(title, "in_progress", [], { waitsFor }, status);
+    setTask(tasks.get(card.id)!, { assigneeId: second.id, summary: null, pictures: [] });
+    return card;
+  };
+  const depth = waits("Show the depth next to the pointer", "in_progress", []);
+  act(second, "typing", "Editing crates/lanternfish_ui/src/pointer.rs", depth, tasks.get(depth.id));
+  waits("Open the window on the screen it was on", "todo", [first.id]);
+  waits("Copy the place under the pointer, with its depth", "todo", [first.id, depth.id]);
 }
 
 /** A finished card in a large workspace, and somebody busy enough to send an event every second. */
@@ -589,8 +637,15 @@ function addBigCompany() {
   });
   spent.set(company.id, 21.4);
   const next = addCard(company.id, "Remember the window's position", "", { column: "in_progress" });
-  addChecked(company);
+  addStanding(company, next);
   setInterval(() => act(senior, "running", `Running cargo build --workspace, crate ${(Math.floor(Date.now() / 1000) % 13) + 1} of 13`, next), 1000).unref();
+}
+
+/** When a card was last merged in each company. */
+const merged = new Map<string, number>();
+function merge(card: Card) {
+  merged.set(card.companyId, Date.now());
+  return setCard(card, { column: "done", needsYou: null, merging: false, checking: false });
 }
 
 // ---- HTTP and WebSocket ----------------------------------------------------
@@ -722,9 +777,14 @@ async function api(request: Request, url: URL): Promise<unknown> {
         setTimeout(() => setCard(card, { needsYou: { reason: "failed", text: "It's merged, but deploying it didn't work. deploy.sh: Docker isn't running. Start it and try again.", messageId: null } }), 6000 / speed);
         return card;
       }
-      setCard(card, { column: "done", needsYou: null });
       decisions.get(card.id)?.("approve");
-      return card;
+      // The branch has moved if another card was merged while this one waited.
+      const moved = merged.get(card.companyId) ?? 0;
+      if (moved > card.updatedAt) {
+        setTimeout(() => card.column === "qa" && merge(card), 10_000 / speed);
+        return setCard(card, { column: "qa", needsYou: null, merging: true, checking: true });
+      }
+      return merge(card);
     }
     case "POST cards/:id/request-changes": {
       const card = find(cards, id, "card");

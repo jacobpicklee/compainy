@@ -1,7 +1,7 @@
 # compAIny design
 
 A local website for running small companies of Claude agents. The owner puts
-cards on a company's board; a Project Manager passes each to one developer, who builds all of it, and
+cards on a company's board; a Project Manager passes each to one of two developers, who builds all of it, and
 a Code Reviewer and a QA tester check the result side by side. If the company has them, a UI/UX Engineer
 takes care of what people see, and the Janitor throws away old build leftovers. The website is a pixel-art office building where you see them at work.
 
@@ -29,7 +29,7 @@ It runs only on the owner's Mac, for one person, on their Claude plan.
 | Git | `src/server/git.ts` | Branches, worktrees, commits, merges |
 | Engine | `src/server/engine/` | Jobs, rules, prompts, agent tools |
 | Dependencies | `src/server/engine/dependencies.ts` | Finds known vulnerabilities that a card's lockfiles add |
-| Checking | `src/server/engine/check.ts` | What happens between a hand-in and a round of checking: the merge with the default branch, and the company's check command |
+| Checking | `src/server/engine/check.ts` | What happens between a hand-in and a round of checking, and once more before a merge if the default branch has moved: the merge with the default branch, and the company's check command |
 | Report | `src/server/engine/report.ts` | Puts what was found in words, and together for the owner |
 | Open or settled | `src/shared/verdicts.ts` | Which of what was found is still open. The report and the website both use it |
 | Deploying | `src/server/engine/deploy.ts` | Runs a company's deploy command once a card is merged |
@@ -53,13 +53,14 @@ vulnerabilities in `vulnerabilities/`.
 | Role | Model, effort | Access | Tools for changing the company |
 |---|---|---|---|
 | Project Manager | Sonnet 5.6, medium | read | `pass_on`, `ask_owner`, `reply` |
-| Developer (`senior_dev`) | Opus 5.6, high | code | `submit_work`, `ask_owner`, `reply` |
+| Two Developers (`senior_dev`) | Opus 5.6, high | code | `submit_work`, `ask_owner`, `reply` |
 | UI/UX Engineer (optional) | Opus 5.6, medium | code | `submit_mockup`, `finish_mockup`, `submit_work`, `ask_owner`, `reply` |
 | Code Reviewer (optional) | Opus 5.6, high | test | `submit_review` |
 | QA | Sonnet 5.6, high | test | `submit_review` |
 | Janitor (optional) | none | none | none: they are ordinary code |
 
-New companies get one of each, with a name and a small personality. Model and
+New companies get two Developers and one of each other role, with a name and a small personality. A company from when
+there was one Developer gets the second at the next start, with the model and effort of the first. Model and
 effort can be changed per agent. A job gets only the tools that make sense for
 that job. An Architect, a Junior Developer, InfoSec, Muse and a Coach used to work here too: they are `away`
 for good, and only their names are left, for the old cards that have them (`FORMER_ROLES`).
@@ -113,6 +114,12 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 | Deploying | none | The company's deploy command has put it live. Only in companies that have one |
 | Done | none | The card's branch is merged into the default branch, and live if there is a deploy command |
 
+- **Two cards are built at the same time,** one by each Developer. The PM's card goes to the one with
+  fewer unfinished cards. If they are still busy when the other is free, the other takes it, as long as nobody
+  has started it. Fixes stay with whoever built the card, because they know it.
+- **A card can wait for others** (`waitsFor`). Whoever builds a card sees only what is on the default branch, so when the PM
+  passes one on, they name the open cards that it builds on, or that rework the same thing. Nobody starts it, not even with a mock-up,
+  before those are merged or cancelled, and then it begins with their work in it. Two cards can't wait for each other. Small overlaps are no reason to wait: git merges them, or the developer does.
 - **One developer builds the whole card** in one session. The server makes the card's one task, which has
   the card's id. The task remembers who builds it, their summary and pictures, and what the checkers said.
 - **The PM passes on the owner's words** as they are. They choose who builds it, the Developer or, if it's mostly
@@ -151,6 +158,11 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 - **The report** is put together by ordinary code: the developer's summary, who checked, what is still open and
   what nobody could check. So it can't leave out what somebody found.
 - **Changes the owner asks for** are one `dev.fix` with their words and the report they read, in the same session. Then everybody looks at the whole card again.
+- **Once more before the merge.** Cards that each work alone can break together, even if git finds no conflict.
+  So if the default branch has moved since the check passed, approving a card (or `autoMerge`) puts it back into QA as `merging`:
+  the default branch is merged in and the check runs, without another round of checking. Then the card is merged by itself. Of several such cards
+  one is checked at a time, and none while a deploy runs, because each merge makes the others' checks out of date. A pause
+  doesn't hold this back. A card that the owner hasn't approved comes to them after all if they have turned `autoMerge` off, or set a deploy command, by the time it would be merged. If the check fails, it goes on like a conflict, which is next. Without a check command there is nothing to run, so the card is merged at once.
 - **A conflict at approval** goes to the developer too. Then the check runs, and only the Code Reviewer looks at
   whether the merge kept both sides, from what was done to merge the two. Without a Code Reviewer, QA does. The owner has to approve it again.
 - **Cards from before** there was one developer per card have several tasks, a design and reports.
@@ -229,7 +241,9 @@ cancelled jobs. A job starts when:
 - no usage pause is active,
 - the folders that the owner opened (`readPaths`, `writePaths`) are there.
 
-Answers go first, then the oldest job.
+Answers go first, then cards that somebody has started, then the rest, and the oldest job first in each. So a finished
+card gets checked before the next one takes the places that this needs. A hand-in keeps its place until the
+checkers' jobs are there.
 
 **A missing folder** may hold what the agents need to check their work, such as QA's browser. So while one
 is missing, or is empty and agents can only read it, the company's cards start no turns and no checks
@@ -279,14 +293,15 @@ catches up the same day, missed days aren't made up for, and changing the clock 
   `src/web/lib/room.ts` turns a company's state into the room: who does what, who stands at the
   owner's desk, the cards on the wall and the papers in the tray. It's pure, and so is
   `office/world.ts`, which knows who walks where.
-- **The desks stand the way a card goes** (`office/layout.ts`): the PM by the board, then the two who build, side by side on a rug
+- **The desks stand the way a card goes** (`office/layout.ts`): the PM by the board, then the three who build, side by side on a rug
   with their screens in sight, then the two who check, side by side on another, and then the owner. In a wide room the
   checkers are across from the builders, and on a phone everybody is below the last. Where there's room left, the
   theme's own things stand, off the rugs if they can.
 - **A card is sorted into tabs.** "Checks" has what everybody found, the newest round first: at once what is still
   open and what nobody could check, and folded how they know. "Report" has the developer's summary from the first
   hand-in on, and the whole report once the card is finished. Only old cards have "Tasks" and "Design". It opens at what
-  matters now (`firstTab` in `lib/checks.ts`).
+  matters now (`firstTab` in `lib/checks.ts`). Approving closes the card, unless its check has to run once more before
+  the merge: then it stays open and says so.
 - **Who comes to the desk.** For a question, whoever asked it. For an approval, the PM. After a
   failure, whoever couldn't finish, or else the PM. Somebody with several cards comes once. Three
   can stand there, and the others wait at their own desk.
@@ -305,7 +320,7 @@ companies go on working.
 
 - **A category per company, a thread per card that needs the owner.** The category has the
   company's name. Only what needs the owner, or is finished, is posted.
-- **Everybody has a channel of their own,** and posts nowhere else, through a webhook with their name
+- **Every role has a channel of its own,** which the two Developers share, and everybody posts only there, through a webhook with their name
   and face (`face.ts` draws it from the office's art). The PM has `pm`, and the UI/UX Engineer
   has `design` while they are hired. Anybody else gets one with their
   first question, such as `developer`. Channels stay when somebody goes, also those of former roles.

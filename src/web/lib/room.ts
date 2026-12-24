@@ -1,6 +1,7 @@
 // What a company's state looks like as a room: who does what, who stands at the owner's
 // desk, and what hangs on the wall. Pure, so it can be tested without a browser.
-import { isWorker, type Agent, type Card, type Company, type EngineStatus, type Message, type Role, type Worker } from "../../shared/types.ts";
+import { isWorker, type Agent, type Card, type Company, type EngineStatus, type Message, type Worker } from "../../shared/types.ts";
+import type { DeskId, PlaceId } from "../office/layout.ts";
 import { lookOf } from "../office/looks.ts";
 import type { Teammate } from "../office/room.tsx";
 import { BOARD, needsOwner, shorten, type CompanyState } from "./state.ts";
@@ -69,34 +70,45 @@ export interface RoomState {
   notes: string[][];
   /** How many cards wait for approval. */
   papers: number;
-  paperwork: Partial<Record<Role, number>>;
+  paperwork: Partial<Record<DeskId, number>>;
+}
+
+/**
+ * Who belongs where: the first developer at the first desk, and the other one at the second. Also of
+ * whoever was let go, so that what they did today stays on their desk.
+ */
+function placesOf(agents: Agent[]): Record<string, PlaceId> {
+  const workers = agents.filter(isWorker);
+  const first = workers.find(({ role }) => role === "senior_dev");
+  return Object.fromEntries(workers.map((agent) => [agent.id, agent.role === "janitor" ? "closet" : agent.role === "senior_dev" && agent !== first ? "second_dev" : agent.role]));
 }
 
 export function roomOf(state: CompanyState, now: number): RoomState {
   const asking = visits(state);
   const team = teamOf(Object.values(state.agents));
+  const places = placesOf(Object.values(state.agents));
   return {
     team: team.map((agent) => ({
-      id: agent.id, role: agent.role, name: agent.name, look: lookOf(agent), state: agent.activity.state, asking: agent.id in asking,
+      id: agent.id, role: agent.role, place: places[agent.id]!, name: agent.name, look: lookOf(agent), state: agent.activity.state, asking: agent.id in asking,
       about: `${agent.name}, ${ROLE_NAMES[agent.role]}. ${agent.id in asking ? "Waiting for you at your desk" : doing(agent, state.cards)}`,
     })),
     // The wall has room for the usual columns, so what is being deployed hangs with what was just approved.
     notes: BOARD.map((column) => [...cardsIn(state, column), ...(column === "approval" ? cardsIn(state, "deploying") : [])].map(colourOf)),
     papers: cardsIn(state, "approval").filter(isWaiting).length,
-    paperwork: paperwork(state, now),
+    paperwork: paperwork(state, places, now),
   };
 }
 
 /** Dollars of work in a day that make the next pile. */
 const PILES = [0, 1, 4];
-function paperwork({ agents, turns }: CompanyState, now: number): RoomState["paperwork"] {
+function paperwork({ turns }: CompanyState, places: Record<string, PlaceId>, now: number): RoomState["paperwork"] {
   const today = new Date(now).setHours(0, 0, 0, 0);
-  const used: Partial<Record<Role, number>> = {};
+  const used: Partial<Record<DeskId, number>> = {};
   for (const { agentId, startedAt, usage } of Object.values(turns)) {
-    const agent = agents[agentId];
-    if (agent && isWorker(agent) && startedAt >= today) used[agent.role] = (used[agent.role] ?? 0) + (usage?.estimatedUsd ?? 0);
+    const place = places[agentId];
+    if (place && place !== "closet" && startedAt >= today) used[place] = (used[place] ?? 0) + (usage?.estimatedUsd ?? 0);
   }
-  return Object.fromEntries(Object.entries(used).map(([role, usd]) => [role, PILES.filter((from) => usd > from).length]));
+  return Object.fromEntries(Object.entries(used).map(([desk, usd]) => [desk, PILES.filter((from) => usd > from).length]));
 }
 
 // ---- What just happened ----------------------------------------------------

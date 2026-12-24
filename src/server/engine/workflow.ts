@@ -2,7 +2,7 @@
 // repeated; then one transaction closes the job and moves the work on. If the
 // process dies in between, the whole step runs again after the restart.
 import { existsSync } from "node:fs";
-import type { Agent } from "../../shared/types.ts";
+import type { Agent, Company } from "../../shared/types.ts";
 import { openFindings } from "../../shared/verdicts.ts";
 import { type Checker, CHECKS, isCheck, type Job } from "../store.ts";
 import { messageOf, Refusal } from "../errors.ts";
@@ -25,10 +25,12 @@ export interface Round {
   checked: string | null;
   /** A finished card conflicted with the default branch, so it's about how the two were merged. */
   onlyMerge: boolean;
+  /** For a card that is `merging`: the owner has approved it. Otherwise it's only merged while `mergesAlone`. */
+  approved: boolean;
 }
 const roundKey = (cardId: string) => `round:${cardId}`;
 export const roundOf = (engine: Engine, cardId: string) =>
-  engine.store.get<Round>(roundKey(cardId)) ?? { number: 0, since: 1, tries: 0, next: null, checked: null, onlyMerge: false };
+  engine.store.get<Round>(roundKey(cardId)) ?? { number: 0, since: 1, tries: 0, next: null, checked: null, onlyMerge: false, approved: false };
 const updateRound = (engine: Engine, cardId: string, patch: Partial<Round>) =>
   engine.store.set(roundKey(cardId), { ...roundOf(engine, cardId), ...patch } satisfies Round);
 
@@ -79,7 +81,7 @@ export async function finishJob(engine: Engine, { id }: Job): Promise<void> {
         store.tx(() => {
           done();
           store.updateTask(cardId, { status: "qa" });
-          store.updateCard(cardId, { column: "qa" });
+          store.updateCard(cardId, { column: "qa", merging: false });
           askCheck(engine, cardId);
         });
         return;
@@ -103,11 +105,11 @@ function startWork(engine: Engine, cardId: string) {
   engine.enqueue({ kind: "dev.work", agentId: developer.id, cardId, taskId: cardId });
 }
 
-/** Gives a card back to its developer. `data` says why. Call inside a transaction, like the next two. */
+/** Gives a card back to its developer. `data` says why. Call inside a transaction, like the next three. */
 export function sendBack(engine: Engine, cardId: string, data: Job["data"]) {
   const developer = engine.developerOf(engine.card(cardId));
   engine.assign(cardId, developer, "changes_requested");
-  engine.store.updateCard(cardId, { column: "in_progress" });
+  engine.store.updateCard(cardId, { column: "in_progress", merging: false });
   engine.enqueue({ kind: "dev.fix", agentId: developer.id, cardId, taskId: cardId, data });
 }
 
@@ -117,11 +119,24 @@ export function sendBackForOwner(engine: Engine, cardId: string, messageId: stri
   sendBack(engine, cardId, { messageId });
 }
 
-/** A finished card conflicts with the default branch. `head` is the card as it was checked, so only the merge is new. */
-export function sendBackForMerge(engine: Engine, cardId: string, head: string) {
+/** A finished card doesn't go together with what is new on the default branch. `head` is the card as it was checked, so only the merge is new. */
+export function sendBackForMerge(engine: Engine, cardId: string, head: string, data: Job["data"] = { mergeFrom: "default" }) {
   const reader = engine.hired(engine.card(cardId).companyId, "reviewer") ? "reviewer" : "qa";
   updateRound(engine, cardId, { tries: 0, next: [reader], checked: head, onlyMerge: true });
-  sendBack(engine, cardId, { mergeFrom: "default" });
+  const key = `conflicts:${cardId}`;
+  engine.store.set(key, (engine.store.get<number>(key) ?? 0) + 1);
+  sendBack(engine, cardId, data);
+}
+
+/** The default branch has moved since a finished card was checked, so the check has to pass once more before it's merged. */
+export function checkBeforeMerge(engine: Engine, cardId: string, head: string, approved: boolean) {
+  const { store } = engine;
+  updateRound(engine, cardId, { checked: head, approved });
+  store.set(`note:${cardId}`, null);
+  const card = store.updateCard(cardId, { column: "qa", merging: true });
+  askCheck(engine, cardId);
+  engine.refreshNeedsYou(cardId);
+  engine.log(card, `${engine.company(card.companyId).defaultBranch} has changed since card ${card.number} was checked, so the check runs once more before it's merged.`);
 }
 
 // ---- Checking ----------------------------------------------------------------
@@ -167,10 +182,13 @@ async function finishCheck(engine: Engine, job: Job, done: () => void) {
   });
 }
 
+/** Whether finished cards are merged without asking the owner. Deploying always needs their approval. */
+export const mergesAlone = ({ settings }: Company) => settings.autoMerge && !settings.deployCommand;
+
 /** Puts the report together and brings the card to the owner, or merges it if they want that. */
 async function toApproval(engine: Engine, cardId: string, alsoInTx: () => void) {
   const { store } = engine;
-  const { settings } = engine.company(engine.card(cardId).companyId);
+  const company = engine.company(engine.card(cardId).companyId);
   const report = reportOf(engine, cardId);
   const open = openFindings(currentVerdicts(engine, cardId)).length;
   const finish = () => {
@@ -179,22 +197,32 @@ async function toApproval(engine: Engine, cardId: string, alsoInTx: () => void) 
     store.updateCard(cardId, { report });
   };
   let note = open ? `${open === 1 ? "One thing that was found is" : `${open} things that were found are`} still open. The report says what. Approve the card as it is, or ask for changes.` : null;
-  if (!note && settings.autoMerge && !settings.deployCommand) {
+  if (!note && mergesAlone(company)) {
     if ((store.get<number>(`conflicts:${cardId}`) ?? 0) >= MAX_AUTO_CONFLICTS) {
       note = "The default branch keeps changing in ways that conflict with this card, so it wasn't merged by itself. Approve it to try once more.";
     } else {
       try {
-        return await engine.mergeCard(cardId, finish);
+        return await engine.land(cardId, false, finish);
       } catch (error) {
-        if (!(error instanceof Refusal)) throw error;
-        note = `The work is finished, but couldn't be merged by itself. ${messageOf(error)}`;
+        note = notMerged(error);
       }
     }
   }
   store.tx(() => {
     finish();
-    store.set(`note:${cardId}`, note);
-    store.updateCard(cardId, { column: "approval" });
-    engine.refreshNeedsYou(cardId);
+    askOwner(engine, cardId, note);
   });
+}
+
+/** What the owner reads when their checkout is in the way of a merge. Anything else that went wrong is thrown again. */
+export function notMerged(error: unknown): string {
+  if (!(error instanceof Refusal)) throw error;
+  return `The work is finished, but couldn't be merged by itself. ${messageOf(error)}`;
+}
+
+/** Has the card wait for the owner's approval. `note`: what is special about it. Call inside a transaction. */
+export function askOwner(engine: Engine, cardId: string, note: string | null) {
+  engine.store.set(`note:${cardId}`, note);
+  engine.store.updateCard(cardId, { column: "approval", merging: false });
+  engine.refreshNeedsYou(cardId);
 }

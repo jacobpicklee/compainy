@@ -97,7 +97,7 @@ test("a mock-up can be changed first, also after a restart, and the owner's chan
   expect(card.mockup!.pictures).toEqual(shown(id)[1]!.pictures!);
   expect(card.mockup!.pictures).not.toEqual(shown(id)[0]!.pictures!);
 
-  world.engine.requestChanges(id, "Bigger text");
+  await world.engine.requestChanges(id, "Bigger text");
   await until("they build it", () => turnsOf("submit_work").length === 2);
   expect(jobs(id).filter((kind) => kind === "uiux.mockup")).toHaveLength(1);
   expect(turnsOf("submit_work")[1]!.role).toBe("uiux");
@@ -188,7 +188,7 @@ test("a hand-in replaces the pictures of the one before unless it has none, and 
   expect(task()!.pictures).toMatchObject([{ caption: "Phone again", width: 12 }]);
   expect((await world.engine.diff(id)).patch).not.toContain("compainy-pictures");
 
-  world.engine.requestChanges(id, "More");
+  await world.engine.requestChanges(id, "More");
   await until("somebody is at it", () => world.card(id).needsYou === null);
   await world.needs(id, "approval");
   expect(task()!.pictures).toMatchObject([{ caption: "Phone again" }]);
@@ -203,7 +203,7 @@ test("without a UI/UX Engineer nobody can ask for a mock-up or give them a card"
   await world.needs(id, "approval");
   expect(jobs(id)).not.toContain("uiux.mockup");
   expect(turnsOf("submit_work")).toMatchObject([{ role: "senior_dev" }]);
-  expect(Object.keys(turnsOf("pass_on")[0]!.tools[0]!.input)).toEqual(["guessed", "note", "bubble"]);
+  expect(Object.keys(turnsOf("pass_on")[0]!.tools[0]!.input)).toEqual(["guessed", "note", "after", "bubble"]);
   for (const { prompt } of world.requests) expect(prompt).not.toMatch(/uiux|mock-up/i);
 });
 
@@ -259,7 +259,7 @@ test("they can't be let go while they build a card, and once it's finished the d
   await world.restart();
   await world.needs(id, "approval");
   expect(staff(false).away).toBe(true);
-  world.engine.requestChanges(id, "Bigger text");
+  await world.engine.requestChanges(id, "Bigger text");
   await until("somebody is at it", () => world.card(id).needsYou === null);
   await world.needs(id, "approval");
   expect(turnsOf("submit_work").at(-1)).toMatchObject({ role: "senior_dev", resumeSessionId: null });

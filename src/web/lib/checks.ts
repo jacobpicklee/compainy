@@ -1,7 +1,7 @@
 // How far the checking of a card is, in words. Pure, so it can be tested without a browser.
 import type { Card, Task, Verdict } from "../../shared/types.ts";
 import { lookedAgain, openFindings } from "../../shared/verdicts.ts";
-import { needsOwner, type CompanyState } from "./state.ts";
+import { isMerging, isUnmerged, needsOwner, waitingFor, type CompanyState } from "./state.ts";
 import { count } from "./text.ts";
 
 const CHECKERS = new Set<string>(["reviewer", "qa"]);
@@ -17,13 +17,25 @@ export const roundsOf = (all: Verdict[]) =>
     return { round, verdicts, open, note };
   });
 
-/** What the owner reads before anything else. */
+/** What a card waits for while nobody works on it, or null if there's nothing to say. */
+export function pending(card: Card, state: Pick<CompanyState, "cards" | "tasks" | "company">): string | null {
+  if (needsOwner(card)) return null;
+  if (isMerging(card)) return `It's ready to be merged. ${state.company?.defaultBranch ?? "The default branch"} has changed since it was checked, so the project's check runs once more first.`;
+  if (card.checking) return "The project's check is running on it now.";
+  if (card.column === "deploying") return "You approved it, and it's going live now.";
+  const others = waitingFor(card, state);
+  if (others.length) return `It waits for ${others.map(({ number, title }) => `card ${number}, ${title},`).join(" and ")} to be finished first.`;
+  return isUnmerged(card) && !["inbox", "approval"].includes(card.column) ? "Nobody is busy with it right now." : null;
+}
+
+/** What the owner reads before anything else on the checks. */
 export function standing(card: Card, { assigneeId, verdicts = [] }: Task, { agents, turns }: Pick<CompanyState, "agents" | "turns">): string {
   const open = openFindings(verdicts).length;
   const words = [open > 0 && (open === 1 ? "One thing is still open." : `${open} things are still open.`)];
-  if (isOver(card)) {
+  if (isOver(card) || isMerging(card)) {
     if (!verdicts.length) words.push("Nobody but the developer checked it.");
     else if (!open) words.push(verdicts.some(({ findings }) => findings.length) ? "Everything that was found is settled." : "Nobody found anything wrong.");
+    if (isMerging(card) && !needsOwner(card)) words.push("The project's own check runs once more, and then the card is merged.");
   } else if (card.column === "qa") {
     const looking = Object.values(agents).filter(({ role, activity }) => CHECKERS.has(role) && activity.cardId === card.id && activity.state !== "idle").map(({ name }) => name);
     const handedIn = Math.max(0, ...Object.values(turns).filter(({ cardId, job }) => cardId === card.id && job.startsWith("dev.")).map(({ startedAt }) => startedAt));
@@ -42,7 +54,7 @@ export const outcomeOf = (again: Verdict | undefined) => (!again ? "Still open" 
 /** Which page of a card is on top when it's opened. `work` is missing on old cards. */
 export function firstTab(card: Card, { asks, report, work }: { asks: boolean; report: boolean; work?: Task }) {
   if (asks) return "needs";
-  if (["approval", "deploying", "done"].includes(card.column) && report) return "report";
+  if ((["approval", "deploying", "done"].includes(card.column) || isMerging(card)) && report) return "report";
   if (work && (card.column === "qa" || (card.column === "in_progress" && openFindings(work.verdicts ?? []).length > 0))) return "checks";
   return "request";
 }

@@ -763,3 +763,54 @@ test("what the Janitor tells is only for the website", async () => {
   await bot.idle();
   expect(discord.posts.filter(({ content, as }) => content.includes("Threw away") || as === janitor.name)).toEqual([]);
 });
+
+test("both developers ask in one channel under their own names, which says the same all the time", async () => {
+  await create();
+  let changes = 0;
+  const { updateChannel } = discord;
+  discord.updateChannel = (...args) => (changes++, updateChannel(...args));
+  const cards = [world.add("One [ask-dev]"), world.add("Two [ask-dev]")];
+  for (const { id } of cards) await world.needs(id, "question");
+  await until("both have a thread", () => threads("developer").length === 2);
+  await bot.idle();
+  const names = world.store.agents(world.company.id).filter(({ role }) => role === "senior_dev").map(({ name }) => name);
+  const asked = threads("developer").map(({ id }) => discord.posts.find((post) => post.channel === id)!.as);
+  expect(asked.toSorted()).toEqual(names.toSorted());
+  expect(discord.places.find(({ name }) => name === "developer")!.topic).toStartWith(`From ${names.join(" and ")}, Developers at Testers`);
+  expect(changes).toBe(0);
+
+  // Each answer reaches whoever asked, and the end of a card is told once.
+  const [first] = threads("developer");
+  write(first!.id, "Blue");
+  await until("somebody goes on", () => cards.some(({ id }) => world.card(id).needsYou === null));
+  for (const { id } of cards) await world.engine.cancel(id);
+  await until("both threads are put away", () => threads("developer").every(({ archived }) => archived));
+  await bot.idle();
+  for (const { id } of threads("developer")) expect(discord.posts.filter((post) => post.channel === id && post.content === "This card was cancelled.")).toHaveLength(1);
+});
+
+test("an approved card that is checked once more says so, once", async () => {
+  await create();
+  await world.engine.updateCompany(world.company.id, { settings: { checkCommand: "make check" } });
+  const [one, two] = [world.add("One").id, world.add("Two").id];
+  await Promise.all([one, two].map((id) => world.needs(id, "approval")));
+  await world.engine.approve(one);
+  await until("both have a thread", () => threads("pm").length === 2);
+  await bot.idle();
+  const pending = Promise.withResolvers<void>();
+  world.command = async () => (await pending.promise, { outcome: "passed", output: "" });
+  const place = threads("pm").find(({ name }) => name === "2 · Two")!.id;
+  const { message, id } = await until("it can be approved", () => {
+    const post = discord.posts.findLast(({ channel, buttons }) => channel === place && buttons);
+    return post && { message: post.id, id: post.buttons![0]!.id };
+  });
+  await bot.pressed(press, OWNER, message, id);
+  await posted("main has changed since this was checked");
+  pending.resolve();
+  await world.inColumn(two, "done");
+  await bot.idle();
+  expect(discord.whispers).toEqual([]);
+  const said = discord.posts.filter(({ channel }) => channel === place).map(({ content }) => content);
+  expect(said.filter((content) => content.includes("the project's check runs once more"))).toHaveLength(1);
+  expect(said.at(-1)).toBe("Merged into main.");
+});
