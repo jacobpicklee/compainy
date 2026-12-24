@@ -4,8 +4,8 @@ import type { Card } from "../../shared/types.ts";
 import { openFindings } from "../../shared/verdicts.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
-import { firstTab } from "../lib/checks.ts";
-import { COLUMN_NAMES, isUnmerged, needsOwner, type CompanyState } from "../lib/state.ts";
+import { firstTab, pending } from "../lib/checks.ts";
+import { COLUMN_NAMES, isMerging, isUnmerged, needsOwner, type CompanyState } from "../lib/state.ts";
 import { isHeld, visitorFor } from "../lib/room.ts";
 import { count, DOING } from "../lib/text.ts";
 import { Ago, Confirm, Problem, Prose, sendOnEnter, useAction, useDraft, Who } from "../ui.tsx";
@@ -40,8 +40,9 @@ export function CardSheet({ card, state, close, back, done }: {
   const reviewing = card.column === "approval";
   const passed = tasks.filter((task) => task.status === "merged").length;
   const pictures = work ? work.pictures : reviewing ? tasks.flatMap((task) => (task.status === "merged" ? (task.pictures ?? []) : [])) : [];
+  const merging = isMerging(card);
   // Until the card is finished, its own report is missing, or from the last time it was.
-  const handedIn = work && work.status !== "merged" ? work.summary : null;
+  const handedIn = work && work.status !== "merged" && !(merging && card.report) ? work.summary : null;
   const report = handedIn ?? card.report;
   const unsettled = openFindings(work?.verdicts ?? []).length;
   const asks = needsOwner(card) && card.needsYou!.reason !== "approval";
@@ -65,7 +66,7 @@ export function CardSheet({ card, state, close, back, done }: {
         <>
           {work && handedIn && (
             <p className="help">
-              <Who id={work.assigneeId} agents={state.agents} start /> handed this in{card.column === "qa" ? ", and it's being checked" : card.column === "cancelled" ? " before the card was cancelled" : ". It went back to them, so this can still change"}.
+              <Who id={work.assigneeId} agents={state.agents} start /> handed this in{merging ? "" : card.column === "qa" ? ", and it's being checked" : card.column === "cancelled" ? " before the card was cancelled" : ". It went back to them, so this can still change"}.
             </p>
           )}
           {report ? <Prose text={report} /> : reviewing && needsOwner(card) && !asks && <p>{card.needsYou!.text}</p>}
@@ -128,7 +129,7 @@ export function CardSheet({ card, state, close, back, done }: {
       head={
         <>
           <p className="help" role="status">
-            Card {card.number}, {reviewing && !asks ? "waiting for your approval" : COLUMN_NAMES[card.column].toLowerCase().replace("qa", "QA").replace("pm", "PM")}
+            Card {card.number}, {reviewing && !asks ? "waiting for your approval" : merging && !asks ? "ready to be merged" : COLUMN_NAMES[card.column].toLowerCase().replace("qa", "QA").replace("pm", "PM")}
             {asks && (asker ? ", waiting for your answer" : held ? ", on hold" : ", something went wrong")}
           </p>
           <h2>{card.title}</h2>
@@ -137,7 +138,12 @@ export function CardSheet({ card, state, close, back, done }: {
       }
       foot={
         reviewing && needsOwner(card) ? (
-          <Stamps card={card} deploys={Boolean(state.company?.settings.deployCommand)} approved={() => { done(); celebrate(); }} sentBack={done}>{rest}</Stamps>
+          <Stamps card={card} deploys={Boolean(state.company?.settings.deployCommand)} approved={(after) => {
+            // Not merged yet, so the sheet stays and says what is still to come.
+            if (isMerging(after)) return document.getElementById(`page-${open}`)?.focus({ preventScroll: true, focusVisible: false });
+            done();
+            celebrate();
+          }} sentBack={done}>{rest}</Stamps>
         ) : (isUnmerged(card) || (asks && open !== "needs")) && <div className="stamps">{rest}</div>
       }
     >
@@ -147,7 +153,7 @@ export function CardSheet({ card, state, close, back, done }: {
   );
 }
 
-/** Always one line, so that nothing below it moves when somebody starts or stops. */
+/** One line in most cases, so that nothing below it moves when somebody starts or stops. */
 function Busy({ card, state }: { card: Card; state: CompanyState }) {
   const busy = Object.values(state.agents).filter(({ activity }) => activity.cardId === card.id && activity.state !== "idle");
   if (busy.length > 0)
@@ -159,10 +165,9 @@ function Busy({ card, state }: { card: Card; state: CompanyState }) {
         })}
       </div>
     );
-  if (needsOwner(card)) return null;
-  if (card.checking) return <div className="now"><p>The project's check is running on it now.</p></div>;
-  if (card.column === "deploying") return <div className="now"><p>You approved it, and it's going live now.</p></div>;
-  return ["pm_review", "design", "in_progress", "qa"].includes(card.column) && <div className="now"><p>Nobody is busy with it right now.</p></div>;
+  const text = pending(card, state);
+  // Whole, however long the other cards' titles are.
+  return text && <div className="now whole"><p>{text}</p></div>;
 }
 
 function Tabs({ tabs, open, onOpen }: { tabs: Tab[]; open: Tab["id"]; onOpen(id: Tab["id"]): void }) {
@@ -198,7 +203,7 @@ function Page({ id, open, children }: { id: Tab["id"]; open: boolean; children: 
   return seen.current && <div className="scroll" id={`page-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} tabIndex={0} hidden={!open}>{children}</div>;
 }
 
-function Stamps({ card, deploys, approved, sentBack, children }: { card: Card; /** Approving also puts it live. */ deploys: boolean; approved(): void; sentBack(): void; /** What else is in the row. */ children: ReactNode }) {
+function Stamps({ card, deploys, approved, sentBack, children }: { card: Card; /** Approving also puts it live. */ deploys: boolean; approved(after: Card): void; sentBack(): void; /** What else is in the row. */ children: ReactNode }) {
   const { live } = useApp();
   const [text, setText] = useDraft(`changes:${card.id}`);
   const [asking, setAsking] = useState(text !== "");
@@ -235,8 +240,9 @@ function Stamps({ card, deploys, approved, sentBack, children }: { card: Card; /
         <button
           type="button" className="stamp yes" disabled={busy}
           onClick={() => run(async () => {
-            live.put({ type: "card.updated", card: await api.approve(card.id) });
-            approved();
+            const after = await api.approve(card.id);
+            live.put({ type: "card.updated", card: after });
+            approved(after);
           })}
         >
           {busy ? "Merging…" : deploys ? "Approve and deploy" : "Approve"}

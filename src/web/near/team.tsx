@@ -1,9 +1,9 @@
 // Everybody who works here, on the office's computer.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { OPTIONAL_ROLES, type Agent, type Company, type Effort, type OptionalRole, type Role, type Worker } from "../../shared/types.ts";
+import type { Agent, Company, Effort, OptionalRole, Role, Worker } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
-import { ROLE_NAMES, ROLE_ORDER, teamOf } from "../lib/text.ts";
+import { jobsOf, ROLE_NAMES } from "../lib/text.ts";
 import { Problem, useAction } from "../ui.tsx";
 import { Portrait } from "./face.tsx";
 import { SaveRow, useEdits } from "./form.tsx";
@@ -22,15 +22,14 @@ const usesClaude = (role: Role) => role !== "janitor";
 
 /** A list of every job, and the one chosen from it. On a phone it's one or the other. */
 export function Team({ company, agents, hidden }: { company: Company; agents: Record<string, Agent>; hidden: boolean }) {
-  const team = teamOf(Object.values(agents));
-  const jobs = ROLE_ORDER.map((role) => ({ role, agent: team.find((agent) => agent.role === role), optional: OPTIONAL_ROLES.find((other) => other === role) }))
-    .filter(({ agent, optional }) => agent || optional);
-  const [chosen, setChosen] = useState<Role>("pm");
+  const jobs = jobsOf(Object.values(agents));
+  /** Keys of jobs, because two people can have the same role. */
+  const [chosen, setChosen] = useState(jobs[0]?.key);
   /** Whether a phone shows who was chosen, instead of the list. */
   const [open, setOpen] = useState(false);
-  const [unsaved, setUnsaved] = useState<Role[]>([]);
+  const [unsaved, setUnsaved] = useState<string[]>([]);
   const ref = useRef<HTMLDivElement>(null);
-  const isFilled = team.some(({ role }) => role === chosen);
+  const isFilled = jobs.some(({ key, agent }) => key === chosen && agent);
   // What was pressed may be gone now, so the focus goes to what took its place. Only what can be seen takes it.
   useEffect(() => {
     const { activeElement, body } = document;
@@ -41,32 +40,32 @@ export function Team({ company, agents, hidden }: { company: Company; agents: Re
     <div className="program team" ref={ref} hidden={hidden} data-open={open || undefined}>
       <Scroll className="roster" label="Team">
         <ul>
-          {jobs.map(({ role, agent }) => (
-            <li key={role}>
-              <button type="button" className={agent ? undefined : "free"} aria-pressed={role === chosen} onClick={() => { setChosen(role); setOpen(true); }}>
+          {jobs.map(({ key, role, agent }) => (
+            <li key={key}>
+              <button type="button" className={agent ? undefined : "free"} aria-pressed={key === chosen} onClick={() => { setChosen(key); setOpen(true); }}>
                 {agent ? <Portrait agent={agent} scale={1.5} /> : <i className="nobody" />}
-                <span><b>{agent?.name ?? "Nobody yet"}</b> {ROLE_NAMES[role]}{unsaved.includes(role) && ", not saved"}</span>
+                <span><b>{agent?.name ?? "Nobody yet"}</b> {ROLE_NAMES[role]}{unsaved.includes(key) && ", not saved"}</span>
                 {agent && usesClaude(role) && <span>{MODELS[agent.model] ?? agent.model}<br />{EFFORTS[agent.effort]}</span>}
               </button>
             </li>
           ))}
         </ul>
       </Scroll>
-      {jobs.map(({ role, agent, optional }) => {
-        const page = { hidden: role !== chosen, back: () => setOpen(false) };
+      {jobs.map(({ key, role, agent, optional }) => {
+        const page = { hidden: key !== chosen, back: () => setOpen(false) };
         const job = optional && <Job role={optional} company={company} agent={agent} />;
         return agent ? (
           <AgentForm
-            key={role} agent={agent} {...page}
+            key={key} agent={agent} {...page}
             mark={() => {
-              setUnsaved((roles) => [...roles, role]);
-              return () => setUnsaved((roles) => roles.filter((other) => other !== role));
+              setUnsaved((keys) => [...keys, key]);
+              return () => setUnsaved((keys) => keys.filter((other) => other !== key));
             }}
           >
             {job}
           </AgentForm>
         ) : (
-          <Person key={role} name="Nobody yet" face={<i className="nobody" />} about={ROLE_NAMES[role]} {...page}>{job}</Person>
+          <Person key={key} name="Nobody yet" face={<i className="nobody" />} about={ROLE_NAMES[role]} {...page}>{job}</Person>
         );
       })}
     </div>

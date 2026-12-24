@@ -176,16 +176,26 @@ export interface Card {
   /** Markdown. Only on old cards: InfoSec's verdict. The others have it in the task's `verdicts`. */
   security?: string | null;
   branch: string | null;
+  /** Ids of cards that this one builds on. Nobody starts on it, not even with a mock-up, before each of them is merged or cancelled: see `isInTheWay`. */
+  waitsFor?: string[];
   /** The company's check command is running on it. */
   checking?: boolean;
+  /**
+   * Only in the column "qa": it's finished and gets merged by itself once the check has passed again, because
+   * the default branch has moved since the last time.
+   */
+  merging?: boolean;
   /** The server has put it live. Otherwise done means merged. */
   deployed?: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
+/** Whether a card in `waitsFor` still holds the other one back. */
+export const isInTheWay = ({ column }: Pick<Card, "column">) => column !== "deploying" && column !== "done" && column !== "cancelled";
+
 export type TaskStatus =
-  | "todo"
+  | "todo" // nobody has started
   | "in_progress"
   | "review" // only on old cards
   | "qa" // being checked

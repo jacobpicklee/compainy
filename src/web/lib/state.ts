@@ -1,5 +1,6 @@
 // What the browser knows about one company, and how events change it. Pure, so
 // live updates, catch-up after a lost connection and tests all share it.
+import { isInTheWay } from "../../shared/types.ts";
 import type {
   Actor, Agent, Card, Column, Company, CompanyEvent, CompanySnapshot, EventBody, Message, Task, Turn,
 } from "../../shared/types.ts";
@@ -132,6 +133,13 @@ export const isOpen = (card: Card) => card.column !== "done" && card.column !== 
 export const isUnmerged = (card: Card) => isOpen(card) && card.column !== "deploying";
 export const needsOwner = (card: Card) => card.needsYou !== null && isOpen(card);
 
+/** Finished, and merged by itself once the project's check has passed again. */
+export const isMerging = (card: Card) => card.column === "qa" && card.merging === true;
+
+/** The cards that have to be finished before anybody begins with this one, also with a mock-up. */
+export const waitingFor = ({ id, column, waitsFor = [] }: Card, { cards, tasks }: Pick<CompanyState, "cards" | "tasks">): Card[] =>
+  (column === "design" || column === "in_progress") && (tasks[id]?.status ?? "todo") === "todo" ? waitsFor.flatMap((other) => cards[other] ?? []).filter(isInTheWay).sort((a, b) => a.number - b.number) : [];
+
 /** Whoever built the card, or would now. The owner can write to them about it. */
 export function developerOf({ id }: Card, { agents, tasks }: Pick<CompanyState, "agents" | "tasks">) {
   const agent = agents[tasks[id]?.assigneeId ?? ""];
@@ -153,6 +161,7 @@ function describe(before: CompanyState, { seq, at, body }: CompanyEvent): FeedIt
       if (old.column === card.column) return null;
       if (card.column === "done") return item("system", card.deployed ? "Finished and live" : "Finished and merged", card.id, { tone: "good" });
       if (card.column === "cancelled") return item("user", "cancelled the card", card.id);
+      if (isMerging(card)) return item("system", "Ready to be merged, after one more check", card.id, { tone: "good" });
       return item("system", `Moved to ${COLUMN_NAMES[card.column]}`, card.id);
     }
     case "task.updated": {

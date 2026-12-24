@@ -69,6 +69,12 @@ describe("feed", () => {
     expect(state.feed[0]).toMatchObject({ seq: 12, text: "Moved to Design", cardId: "c1" });
   });
 
+  test("doesn't call it going back to QA when a finished card is only checked once more", () => {
+    let state = applyEvent(start, event(11, { type: "card.updated", card: card({ column: "approval" }) }));
+    state = applyEvent(state, event(12, { type: "card.updated", card: card({ column: "qa", merging: true }) }));
+    expect(state.feed[0]).toMatchObject({ tone: "good", text: "Ready to be merged, after one more check" });
+  });
+
   test("says once that a card needs the owner", () => {
     const needsYou = { reason: "question", text: "Which one?", messageId: "m1" } as const;
     let state = applyEvent(start, event(11, { type: "card.updated", card: card({ needsYou }) }));

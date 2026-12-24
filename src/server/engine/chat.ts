@@ -181,11 +181,10 @@ function chatTools(engine: Engine, run: Run, companyId: string, messages: Messag
       "request_changes",
       "Sends a card that waits for approval back to the team with what the owner wants changed.",
       { card: number, changes: text(20_000).describe("What has to change, with every detail the owner gave. Markdown.") },
-      (input) =>
-        store.tx(() => {
-          const card = engine.requestChanges(cardBy(input.card).id, input.changes);
-          return did(`Sent card ${card.number} back with the changes.`);
-        }),
+      async (input) => {
+        const card = await engine.requestChanges(cardBy(input.card).id, input.changes);
+        return store.tx(() => did(`Sent card ${card.number} back with the changes.`));
+      },
     ),
 
     tool("retry_card", "Has the team try again on a card where something failed.", { card: number }, (input) =>

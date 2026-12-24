@@ -38,7 +38,7 @@ export function reportOf(engine: Engine, cardId: string): string {
     "## How it was checked",
     [
       names.length ? `${new Intl.ListFormat("en").format(names)} checked it, in ${rounds === 1 ? "one round" : `${rounds} rounds`}.` : "Nobody but the developer checked it.",
-      verdicts.length > whole.length && `It conflicted with newer work after that, and ${nameOf(verdicts.findLast(({ onlyMerge }) => onlyMerge)!)} checked how that was sorted out.`,
+      verdicts.length > whole.length && `It didn't go together with newer work after that, and ${nameOf(verdicts.findLast(({ onlyMerge }) => onlyMerge)!)} checked how that was sorted out.`,
       command && "The project's own check passed.",
     ].filter(Boolean).join(" "),
     ...unchecked,

@@ -27,7 +27,7 @@ import type {
   UpdateCompanyRequest,
   Worker,
 } from "../../shared/types.ts";
-import { DESIGNER, isWorker } from "../../shared/types.ts";
+import { DESIGNER, isInTheWay, isWorker } from "../../shared/types.ts";
 import { messageOf, Refusal } from "../errors.ts";
 import { checkBaseBranch, hasFiles, openRepo, Repo } from "../git.ts";
 import { layOutPictures } from "../pictures.ts";
@@ -44,9 +44,9 @@ import { DEFAULT_COMPANY_SETTINGS, DEFAULT_SETTINGS, GRACE_MS, JOB_LIMITS, LOOK_
 import { cap, followUpPrompt, fullPrompt, type PromptContext, systemPrompt } from "./prompts.ts";
 import { checkPaths } from "./settings.ts";
 import { currentVerdicts } from "./report.ts";
-import { newAgent, newTeam } from "./team.ts";
+import { missingDeveloper, newAgent, newTeam } from "./team.ts";
 import { toolsFor } from "./tools.ts";
-import { finishJob, roundOf, sendBackForMerge, sendBackForOwner } from "./workflow.ts";
+import { checkBeforeMerge, finishJob, roundOf, sendBackForMerge, sendBackForOwner } from "./workflow.ts";
 
 const MINUTE = 60_000;
 
@@ -172,7 +172,15 @@ export class Engine {
         store.updateJob(job.id, { state: "queued", promptedSession: null });
       }
       this.retireFormerRoles();
-      for (const company of store.companies()) for (const agent of store.agents(company.id)) this.rest(agent.id);
+      for (const { id } of store.companies()) {
+        const developer = missingDeveloper(id, store.agents(id));
+        if (developer) store.putAgent(developer);
+      }
+      for (const company of store.companies()) {
+        for (const agent of store.agents(company.id)) this.rest(agent.id);
+        // Its check runs again, but maybe not at once.
+        for (const card of store.cards(company.id)) if (card.checking) store.updateCard(card.id, { checking: false });
+      }
     });
     for (const company of store.companies()) {
       await this.clearUp(company);
@@ -205,7 +213,8 @@ export class Engine {
         // Only former roles had work left on it, so nobody would ever go on.
         const isStranded = jobs.length > 0 && !(kept.length || skipped.length || isCheckOpen(this, cardId));
         // Whoever builds or checks a card today has its one task, which has the card's id.
-        const isOld = (column === "in_progress" || column === "qa") && !store.task(cardId);
+        // An old card has none either when it was approved and only its last check is left.
+        const isOld = (column === "in_progress" || (column === "qa" && !card.merging)) && !store.task(cardId);
         const startsAgain = isOld || (isStranded && ["pm_review", "design", "in_progress", "qa"].includes(column));
         for (const job of jobs) {
           if (startsAgain || !(kept.includes(job) || skipped.includes(job))) store.updateJob(job.id, { state: "cancelled" });
@@ -498,17 +507,37 @@ export class Engine {
       if (this.card(cardId).column !== "approval") throw new Refusal("This card isn't waiting for approval.");
       // The command builds from the folder that this would change.
       if (this.isDeploying(companyId)) throw new Refusal("Another card is being deployed right now. Approve this one once it's live. Nothing was merged.");
-      await this.mergeCard(cardId);
+      await this.land(cardId, true);
       return this.card(cardId);
+    });
+  }
+
+  /**
+   * Merges a finished card, inside the repository lock. If the default branch has moved since the check
+   * passed, the check runs once more first: two cards that each work alone can break together, even if
+   * git finds no conflict. Throws when the owner's checkout is in the way. `approved`: by the owner.
+   */
+  async land(cardId: string, approved: boolean, alsoInTx: () => void = () => {}): Promise<void> {
+    const card = this.card(cardId);
+    const { defaultBranch, settings } = this.company(card.companyId);
+    if (await this.mergeCard(cardId, alsoInTx, Boolean(settings.checkCommand))) return;
+    const repo = this.repo(card.companyId);
+    // They should hear that now, and not after the check.
+    await repo.readyForMerge(defaultBranch);
+    const head = await repo.tip(card.branch!);
+    this.store.tx(() => {
+      alsoInTx();
+      checkBeforeMerge(this, cardId, head, approved);
     });
   }
 
   /**
    * Merges a finished card into the default branch, inside the repository lock.
    * If the default branch has moved in a way that conflicts, its developer sorts
-   * that out. Throws when the owner's checkout is in the way.
+   * that out. Throws when the owner's checkout is in the way. With `needsLatest`, false means that
+   * the default branch has something the card wasn't checked with, and that nothing was changed.
    */
-  async mergeCard(cardId: string, alsoInTx: () => void = () => {}): Promise<void> {
+  async mergeCard(cardId: string, alsoInTx: () => void, needsLatest: boolean): Promise<boolean> {
     const { store } = this;
     const card = this.card(cardId);
     const company = this.company(card.companyId);
@@ -521,22 +550,49 @@ export class Engine {
       company.defaultBranch,
       card.branch!,
       `${card.title}\n\nCard ${card.number}, built by ${company.name} with compAIny.`,
+      needsLatest,
     );
+    if (result.status === "behind") {
+      store.set(`merged:${cardId}`, null);
+      return false;
+    }
     store.tx(() => {
       alsoInTx();
       if (result.status !== "conflict") {
-        store.updateCard(cardId, { column: company.settings.deployCommand ? "deploying" : "done" });
+        store.updateCard(cardId, { column: company.settings.deployCommand ? "deploying" : "done", merging: false });
         store.set(`note:${cardId}`, null);
         store.set(`cleanup:${cardId}`, true);
         this.log(card, `Card ${card.number} was merged into ${company.defaultBranch}.`);
       } else {
         store.set(`merged:${cardId}`, null);
-        store.set(`conflicts:${cardId}`, (store.get<number>(`conflicts:${cardId}`) ?? 0) + 1);
         sendBackForMerge(this, cardId, head);
         this.log(card, `Card ${card.number} conflicts with ${company.defaultBranch}, in ${result.files.join(", ")}. The developer sorts it out.`);
       }
       this.refreshNeedsYou(cardId);
     });
+    return true;
+  }
+
+  /** Everybody who can build any card, in the order they came. */
+  private developers(companyId: string): Worker[] {
+    return this.store.agents(companyId).filter(isWorker).filter(({ role, away }) => role === "senior_dev" && !away);
+  }
+
+  /** Who gets the next card: the developer with the fewest that aren't finished. */
+  nextDeveloper(companyId: string): Worker {
+    const open = this.store.cards(companyId).filter(({ column }) => ["design", "in_progress", "qa"].includes(column)).map(({ id }) => this.store.task(id)?.assigneeId);
+    const load = ({ id }: Agent) => open.filter((assigneeId) => assigneeId === id).length;
+    return this.developers(companyId).sort((a, b) => load(a) - load(b))[0]!;
+  }
+
+  /** The cards that have to be finished before anybody starts to build this one. */
+  inTheWay(card: Card): Card[] {
+    return (card.waitsFor ?? []).map((id) => this.card(id)).filter(isInTheWay);
+  }
+
+  /** Whether nobody can start to build a card before another one is finished, also by way of a third. */
+  waitsOn(card: Card, otherId: string): boolean {
+    return this.inTheWay(card).some((first) => first.id === otherId || this.waitsOn(first, otherId));
   }
 
   /** Whoever built the card, or would now. */
@@ -572,9 +628,10 @@ export class Engine {
     return task;
   }
 
-  requestChanges(cardId: string, body: string): Card {
+  async requestChanges(cardId: string, body: string): Promise<Card> {
     const { store } = this;
-    return store.tx(() => {
+    // Waits for an approval that is just being carried out, so a card is never both merged and sent back.
+    return this.repo(this.card(cardId).companyId).lock(async () => store.tx(() => {
       const card = this.card(cardId);
       if (card.column !== "approval") throw new Refusal("You can ask for changes once the card is waiting for approval.");
       const message = newMessage({ companyId: card.companyId, cardId, from: "user", to: this.developerOf(card).id, kind: "handoff", body });
@@ -583,7 +640,7 @@ export class Engine {
       store.set(`conflicts:${cardId}`, null);
       sendBackForOwner(this, cardId, message.id);
       return this.refreshNeedsYou(cardId);
-    });
+    }));
   }
 
   retry(cardId: string): Card {
@@ -639,7 +696,7 @@ export class Engine {
           if (task.status !== "merged") store.updateTask(task.id, { status: "cancelled" });
         }
         dropCheck(this, cardId);
-        store.updateCard(cardId, { column: "cancelled" });
+        store.updateCard(cardId, { column: "cancelled", merging: false });
         store.set(`cleanup:${cardId}`, true);
         for (const agent of store.agents(companyId)) if (!this.isBusy(agent.id)) this.rest(agent.id);
         return this.refreshNeedsYou(cardId);
@@ -932,9 +989,9 @@ export class Engine {
     for (const company of store.companies()) this.startDeploy(company);
     startChecks(this, (companyId) => lacksFolders.has(companyId), () => this.turnsRunning() < maxConcurrentTurns);
 
-    const queued = store.jobs("queued");
-    for (const job of [...queued.filter((job) => job.kind === "answer"), ...queued.filter((job) => job.kind !== "answer")]) {
-      if (this.isBusy(job.agentId)) continue;
+    for (const job of store.jobs("queued").sort((a, b) => this.precedence(a) - this.precedence(b))) {
+      const agent = this.whoCan(job);
+      if (!agent) continue;
       // The agent's part is done and only the last step was cut short. Nothing holds that back.
       if (job.result) {
         this.begin(job);
@@ -946,7 +1003,7 @@ export class Engine {
         wake.push(job.notBefore);
         continue;
       }
-      this.begin(job);
+      this.begin(agent.id === job.agentId ? job : this.handOver(job, agent));
     }
 
     // After the cards. One at a time, so designers don't take every place.
@@ -968,6 +1025,42 @@ export class Engine {
     this.cleanUp();
     this.wakeAt(Math.min(...wake));
     this.broadcastStatus();
+  }
+
+  /** Nobody has started to build the card. */
+  private isUnbuilt({ kind, cardId }: Job): boolean {
+    return kind === "dev.work" && this.store.task(cardId)?.status === "todo";
+  }
+
+  /** Nobody has begun to make anything for the card, not even a mock-up. */
+  private isUnbegun(job: Job): boolean {
+    return this.isUnbuilt(job) || (job.kind === "uiux.mockup" && !this.store.session(job.agentId, this.sessionScope(job)));
+  }
+
+  /** What goes first: answers, then what has been started, so that cards get finished before new ones take the places. */
+  private precedence(job: Job): number {
+    if (job.kind === "answer") return 0;
+    const isNew = this.isUnbegun(job) || (job.kind === "pm.review" && !this.store.session(job.agentId, this.sessionScope(job)));
+    return isNew ? 2 : 1;
+  }
+
+  /** Who can begin a job now, or null. A card that nobody has started goes to whichever developer is free first. */
+  private whoCan(job: Job): Agent | null {
+    const isUnbuilt = this.isUnbuilt(job);
+    if (this.isUnbegun(job) && this.inTheWay(this.card(job.cardId)).length) return null;
+    if (!this.isBusy(job.agentId)) return this.store.agent(job.agentId);
+    const developers = isUnbuilt ? this.developers(job.companyId) : [];
+    // A card for the UI/UX Engineer stays with them.
+    return (developers.some(({ id }) => id === job.agentId) && developers.find(({ id }) => !this.isBusy(id))) || null;
+  }
+
+  private handOver(job: Job, to: Agent): Job {
+    const { store } = this;
+    return store.tx(() => {
+      this.assign(job.cardId, to, "todo");
+      this.log({ ...job, agentId: to.id }, `${to.name} takes card ${this.card(job.cardId).number}, because ${store.agent(job.agentId)!.name} is still busy.`);
+      return store.updateJob(job.id, { agentId: to.id });
+    });
   }
 
   private broadcastStatus() {
@@ -1306,6 +1399,8 @@ export class Engine {
     if (job.kind === "pm.review") await repo.restart(path, company.defaultBranch);
     // Nothing of a mock-up is kept. See finishJob for afterwards.
     if (job.kind === "uiux.mockup" && !job.promptedSession) await repo.discardChanges(path);
+    // It may have waited since then, maybe for the very card it builds on.
+    if ((job.kind === "uiux.mockup" || job.kind === "dev.work") && !job.promptedSession) await repo.catchUp(path, company.defaultBranch);
     if (job.data.mergeFrom) await repo.startMerge(path, company.defaultBranch);
     if (!job.promptedSession) await layOutPictures(this.home, run.cwd, this.mockupFor(job)?.pictures ?? []);
     return { cwd: run.cwd, conflicts: job.data.mergeFrom ? await repo.conflictedFiles(path) : [] };
@@ -1415,6 +1510,7 @@ export class Engine {
       onlyMerge: roundOf(this, card.id).onlyMerge,
       vulnerabilities: job.kind === "reviewer.review" ? await this.scanCard(card, since, signal) : null,
       passedCheck: passedCheck(this, card.id),
+      open: job.kind === "pm.review" ? store.cards(card.companyId).filter((other) => other.id !== card.id && isInTheWay(other)) : [],
       conflicts,
     };
   }

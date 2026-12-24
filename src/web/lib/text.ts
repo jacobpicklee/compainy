@@ -1,4 +1,4 @@
-import { isWorker, type ActivityState, type Agent, type FormerRole, type Role, type TurnOutcome, type Worker } from "../../shared/types.ts";
+import { isWorker, OPTIONAL_ROLES, type ActivityState, type Agent, type FormerRole, type OptionalRole, type Role, type TurnOutcome, type Worker } from "../../shared/types.ts";
 
 const JOB_TITLES: Record<Role, string> = {
   pm: "Project Manager",
@@ -19,6 +19,25 @@ export const ROLE_NAMES: Record<Role | FormerRole, string> = {
 };
 /** Who works here now, in order. */
 export const teamOf = (agents: Agent[]): Worker[] => agents.filter(isWorker).filter(({ away }) => !away).sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
+
+export interface Job {
+  /** Stays the same when somebody is hired for it or let go. */
+  key: string;
+  role: Role;
+  /** Who does it now. */
+  agent?: Worker;
+  /** Set if the company can do without it. */
+  optional?: OptionalRole;
+}
+/** Everybody who works here, and the jobs that somebody can be hired for. There can be several developers. */
+export function jobsOf(agents: Agent[]): Job[] {
+  const team = teamOf(agents);
+  return ROLE_ORDER.flatMap((role): Job[] => {
+    const optional = OPTIONAL_ROLES.find((other) => other === role);
+    if (optional) return [{ key: role, role, agent: team.find((agent) => agent.role === role), optional }];
+    return team.filter((agent) => agent.role === role).map((agent) => ({ key: agent.id, role, agent }));
+  });
+}
 
 export const DOING: Record<ActivityState, string> = {
   idle: "Free right now", thinking: "Thinking", reading: "Reading", typing: "Writing", running: "Running a command", talking: "Talking", waiting: "Waiting for an answer",

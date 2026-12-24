@@ -202,7 +202,7 @@ test("changes the owner asks for go to the same developer, and everybody looks a
   await world.needs(id, "approval");
   const session = world.requests.find((request) => isTurn(request, "submit_work"))!;
   const before = world.requests.length;
-  world.engine.requestChanges(id, "Make it blue");
+  await world.engine.requestChanges(id, "Make it blue");
   expect(world.card(id)).toMatchObject({ column: "in_progress", needsYou: null });
   await world.needs(id, "approval");
   expect(world.store.tasks(id)).toHaveLength(1);
@@ -307,7 +307,7 @@ test("after three rounds the owner gets the card with what is still open, and it
   await world.quiet();
 
   // The owner's changes start again from the first round.
-  world.engine.requestChanges(id, "Then say it once");
+  await world.engine.requestChanges(id, "Then say it once");
   await until("it was checked three more times", () => world.store.task(id)!.verdicts!.length === 8);
   await world.needs(id, "approval");
   // "Fix what's open" only makes sense to somebody who sees what is.
@@ -609,7 +609,7 @@ test.each(["reviewer", "qa"] as const)("a conflict at approval is sorted out by 
   expect(await ownerGit(world.repo, "status", "--porcelain")).toBe("");
   // It isn't approved again by itself.
   const card = await world.needs(id, "approval");
-  expect(card.report).toContain("It conflicted with newer work after that");
+  expect(card.report).toContain("It didn't go together with newer work after that");
   expect(world.requests.slice(before).map(({ role }) => role)).toEqual(["senior_dev", checker]);
   const { prompt } = world.requests.at(-1)!;
   expect(prompt).toContain("## What was done to merge the two");

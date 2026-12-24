@@ -1,6 +1,6 @@
 // Everything agents read. A full prompt gives an agent the material for one job;
 // a follow-up continues a session that has already seen it.
-import { type Agent, type Card, type Company, type FormerRole, type Message, type Role, type Task, type Verdict, type Worker } from "../../shared/types.ts";
+import { type Agent, type Card, type Company, type FormerRole, isInTheWay, type Message, type Role, type Task, type Verdict, type Worker } from "../../shared/types.ts";
 import { mockupFile, PICTURES_FOLDER } from "../pictures.ts";
 import type { Access } from "../runner/types.ts";
 import { isCheck, type Job } from "../store.ts";
@@ -143,6 +143,8 @@ export interface PromptContext {
   vulnerabilities: string | null;
   /** The company's check, if it passed on everything the card has now. */
   passedCheck: string | null;
+  /** For the Project Manager: the other cards that aren't merged yet. */
+  open: Card[];
   /** Files the developer has to resolve after the server started a merge. */
   conflicts: string[];
 }
@@ -180,6 +182,10 @@ function instructionFiles(repoInstructions: PromptContext["repoInstructions"]) {
     `They describe how this codebase is worked on, so follow them for code, builds and tests. They were written for people and agents working alone. Where they differ from how this company works, the company's way wins: the server does every commit, branch, merge and push, and work is handed over only through your tools.\n\n${files.join("\n\n")}`,
   );
 }
+
+/** Enough of each to tell whether a new card builds on it. */
+const openCards = ({ open }: PromptContext) =>
+  section("Other open cards", open.map(({ number, title, column, body }) => `- Card ${number}, "${title}" (${column.replace("_", " ")})${body.trim() ? `: ${cap(body.trim().replace(/\s+/g, " "), 400)}` : ""}`).join("\n"));
 
 const note = (ctx: PromptContext) => section("What the Project Manager wrote about it", cap(ctx.card.requirements ?? "", 30_000));
 const mockup = ({ mockup }: PromptContext) => {
@@ -223,7 +229,9 @@ Write a note only if you know something that isn't on the card and isn't said be
 
 Set builder to "uiux", the UI/UX Engineer, if the card is mostly about what people see. Otherwise leave it with the developer.
 
-Set mockup to true only for a new screen or a big change to a layout: the owner then agrees to a picture of it before anything is built. Leave it out for small changes, fixes and anything without a user interface.` : ""}
+Set mockup to true only for a new screen or a big change to a layout: the owner then agrees to a picture of it before anything is built. Leave it out for small changes, fixes and anything without a user interface.` : ""}${ctx.open.length ? `
+
+Several cards are built at the same time, and whoever builds this one sees only what has reached ${ctx.company.defaultBranch}. So name in \`after\` the open cards that have to be finished first: those whose result this card needs, and those that rework the same thing so much that one of the two would have to be done again. Leave out all others, also when they touch the same files. Waiting can take days, and the server merges small overlaps by itself.` : ""}
 
 Finish by calling pass_on.`;
 
@@ -268,13 +276,13 @@ Look closest of all at build, deploy and script files, and at whatever they run:
   }
 }
 
-function reasonToFix({ job: { data }, conflicts, company: { defaultBranch } }: PromptContext): string {
+function reasonToFix({ job: { data }, conflicts, onlyMerge, company: { defaultBranch } }: PromptContext): string {
   if (conflicts.length) {
     return `This card conflicts with other work that has reached ${defaultBranch} meanwhile. The server has started the merge in your working folder. Resolve these files so both sides' intentions survive, remove every conflict marker, and check that everything still works:\n\n${bullets(conflicts.map((file) => `\`${file}\``))}`;
   }
   if (data.mergeFrom) return `The server has merged newer work from ${defaultBranch} into your working folder. Check that everything still works together, and fix what doesn't.`;
   if (data.messageId) return "The owner looked at the finished card and wants changes, which are below. Make them. Everything else stays as it is.";
-  if (data.check) return "The server ran the company's check on this card, and it failed. Fix the cause where it is, also if it was there before this card. The check and its tests stay as strict as they are. If the code is right and a test is out of date, change the test and say so in your summary.";
+  if (data.check) return `${onlyMerge ? `This card was finished, and the company's check had passed on it. Then newer work reached ${defaultBranch}, and with both together the check fails.` : "The server ran the company's check on this card, and it failed."} Fix the cause where it is, also if it was there before this card. The check and its tests stay as strict as they are. If the code is right and a test is out of date, change the test and say so in your summary.`;
   return "Colleagues checked this card and found what is below. Make each thing happen, fix its cause, and look for the same mistake in the rest of the card. If something should stay as it is, say why in your summary: whoever found it reads that, and accepts a good reason.";
 }
 
@@ -298,7 +306,7 @@ function whatToCheck(ctx: PromptContext, how: string): string {
 First find out whether each of those findings is settled. The developer's summary says what they did, and why something stays; accept a good reason. Then check what was done since, which is below, and what it touches: does it work, and does everything around it still work? The rest of the card is checked, so don't go through it again, and run only the tests that these changes could break. \`git diff ${defaultBranch}...HEAD\` shows the whole card if you need it.`;
   }
   if (ctx.onlyMerge) {
-    return `This card was checked and finished, and then it conflicted with newer work on ${defaultBranch}. The developer has merged the two. Check only whether the merge kept both sides: what the card does and what changed on ${defaultBranch} both still work, and nothing got lost or is there twice. Below is only what they did by hand. Your working folder has the result.`;
+    return `This card was checked and finished, and then it didn't go together with newer work on ${defaultBranch}. The developer has sorted that out. Check only whether the merge kept both sides: what the card does and what changed on ${defaultBranch} both still work, and nothing got lost or is there twice. Below is only what they did by hand. Your working folder has the result.`;
   }
   return `Check this card. Your working folder has the finished work, with the latest ${defaultBranch} in it. ${how}`;
 }
@@ -344,8 +352,11 @@ const PM_ADVICE = `- **They want something built, changed or fixed:** call creat
 
 /** For the Project Manager, when the owner talks to them. */
 export function chatPrompt({ company, team, messages, earlier, card, cards, todayUsd, done }: ChatContext): string {
-  const line = ({ number, title, column, needsYou }: Card) =>
-    `- Card ${number}, "${title}": ${column.replace("_", " ")}${needsYou ? `. Waits for the owner (${needsYou.reason}): ${cap(needsYou.text.replace(/\s+/g, " "), 600)}` : ""}`;
+  const line = ({ number, title, column, needsYou, waitsFor = [], merging }: Card) => {
+    const first = cards.filter((other) => waitsFor.includes(other.id) && isInTheWay(other)).map((other) => other.number);
+    const state = `${column.replace("_", " ")}${column === "qa" && merging ? ", finished. It's merged once the check has passed again" : ""}${first.length ? `. Nobody builds it before card ${first.join(" and ")} is finished` : ""}`;
+    return `- Card ${number}, "${title}": ${state}${needsYou ? `. Waits for the owner (${needsYou.reason}): ${cap(needsYou.text.replace(/\s+/g, " "), 600)}` : ""}`;
+  };
   const open = cards.filter(({ column }) => column !== "done" && column !== "cancelled");
   const finished = cards.filter(({ column }) => column === "done").sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10);
   const doing = team.filter(({ role, away }) => !away && role !== "janitor").map(({ name, role, activity }) => {
@@ -385,6 +396,7 @@ export function fullPrompt(ctx: PromptContext): string {
     section("What the check printed", job.data.check),
     job.kind === "dev.fix" && job.data.round ? findings(ctx, "What was found", ({ round }) => round === job.data.round) : null,
     cardSection(ctx),
+    openCards(ctx),
     note(ctx),
     ownersWords(ctx),
     mockup(ctx),

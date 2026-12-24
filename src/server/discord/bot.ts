@@ -19,7 +19,7 @@ interface Category {
   name: string;
 }
 
-/** The channel of somebody on the team. */
+/** The channel of somebody on the team. The developers share one. */
 interface Room {
   channel: string;
   /** Where it was put. Missing in those from when all companies shared one category. */
@@ -49,6 +49,8 @@ interface Thread {
   closed: boolean;
   /** It has said that the card was merged, and is going live. */
   merged?: boolean;
+  /** It has said that the check runs once more before the card is merged. */
+  merging?: boolean;
 }
 
 /** The category that all companies once shared, until a company takes it over. */
@@ -170,7 +172,7 @@ export class Bot {
   /** A window that asks for a text was sent. */
   async submitted(interaction: Interaction, by: string, window: string, text: string) {
     await this.act(interaction, by, window, async (_, id) => {
-      this.engine.requestChanges(id, text.trim());
+      await this.engine.requestChanges(id, text.trim());
       const thread = this.threadOf(this.engine.byRole(this.engine.card(id).companyId, "pm"), id);
       // What is typed in a window isn't seen in the thread by itself.
       if (thread) for (const piece of pieces(text.trim().replace(/^/gm, "> "), MAX_MESSAGE - 100)) await this.discord.say(thread.id, `You asked for changes:\n${piece}`);
@@ -262,7 +264,7 @@ export class Bot {
     const { store } = this;
     const threads = (await this.discord.threads()).filter((id) => store.get(placeKey(id)));
     const channels = store.companies().flatMap(({ id }) => this.roomsOf(id)).map(({ channel }) => channel);
-    for (const channel of [...channels, ...threads]) {
+    for (const channel of new Set([...channels, ...threads])) {
       for (;;) {
         const messages = await this.discord.messagesAfter(channel, store.get<string>(seenKey(channel)) ?? channel);
         for (const message of messages) await this.hear(message);
@@ -377,9 +379,13 @@ export class Bot {
     const category = await this.openCategory(company);
     const name = CHANNEL_NAMES[role] ?? role;
     const who = (of: string) => `${agent.name}, ${canChat(agent) ? `the ${ROLE_NAMES[role]} of` : `${ROLE_NAMES[role]} at`} ${of}`;
+    // It says the same whoever it's opened for, because Discord allows few changes.
+    const names = store.agents(company.id).filter((other) => roomKey(other) === key).map((other) => other.name);
     const about = canChat(agent)
       ? `Talk to ${who(company.name)}.`
-      : `From ${who(company.name)}, who only reads answers in the threads of cards. ${this.whereToTalk(company.id)}`;
+      : names.length > 1
+        ? `From ${names.join(" and ")}, ${ROLE_NAMES[role]}s at ${company.name}, who only read answers in the threads of cards. ${this.whereToTalk(company.id)}`
+        : `From ${who(company.name)}, who only reads answers in the threads of cards. ${this.whereToTalk(company.id)}`;
     const topic = about.slice(0, 1000);
     const room = store.get<Room>(key);
     if (room) {
@@ -486,11 +492,15 @@ export class Bot {
         // Somebody who hasn't written in a thread isn't told about it, so later news calls them by name.
         const mention = isLast && !isNew ? this.owner : undefined;
         const message = await this.postInThread(company, from, cardId, { ...part, content: mention ? `${part.content}\n\n<@${mention}>` : part.content, mention, buttons: isLast ? buttons : undefined });
-        if (isLast) this.changeThread(from, cardId, { shown: key, closed: false, buttons: buttons ? { agentId: from.id, message } : null });
+        if (isLast) this.changeThread(from, cardId, { shown: key, closed: false, merging: false, buttons: buttons ? { agentId: from.id, message } : null });
       }
       return;
     }
     const theirs = this.threadOf(pm, cardId);
+    if (theirs && card.column === "qa" && card.merging && !theirs.merging) {
+      await this.postInThread(company, pm, cardId, { content: `${plain(company.defaultBranch)} has changed since this was checked, so the project's check runs once more first. Then it's merged by itself.` });
+      this.changeThread(pm, cardId, { merging: true });
+    }
     if (theirs && card.column === "deploying" && !theirs.merged) {
       await this.postInThread(company, pm, cardId, { content: `Merged into ${plain(company.defaultBranch)}. It's going live now.` });
       this.changeThread(pm, cardId, { merged: true });
@@ -606,12 +616,16 @@ export class Bot {
     // One in a channel that was removed is gone too.
     return thread && thread.channel === this.roomOf(agent)?.channel ? thread : null;
   }
-  /** The threads of a card, with whose channel each is in. */
-  private threadsOf({ id, companyId }: Card): { agent: Agent; thread: Thread }[] {
-    return this.store.agents(companyId).flatMap((agent) => {
-      const thread = this.threadOf(agent, id);
-      return thread ? [{ agent, thread }] : [];
-    });
+  /** The threads of a card, with whose channel each is in. Of the developers, who share one, that's the card's. */
+  private threadsOf(card: Card): { agent: Agent; thread: Thread }[] {
+    const { id: builder } = this.engine.developerOf(card);
+    const threads = new Map<string, { agent: Agent; thread: Thread }>();
+    for (const agent of this.store.agents(card.companyId)) {
+      const key = threadKey(agent, card.id);
+      const thread = this.threadOf(agent, card.id);
+      if (thread && (!threads.has(key) || agent.id === builder)) threads.set(key, { agent, thread });
+    }
+    return [...threads.values()];
   }
   private changeThread(agent: Agent, cardId: string, patch: Partial<Thread>) {
     this.store.set(threadKey(agent, cardId), { ...this.threadOf(agent, cardId)!, ...patch });

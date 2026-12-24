@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { ActivityState, Role } from "../../shared/types.ts";
 import type { Look } from "./art/art.ts";
-import { arrange, scaleFor, type Box, type Use } from "./layout.ts";
+import { dressed } from "./christmas.ts";
+import { arrange, scaleFor, type Box, type PlaceId, type Use } from "./layout.ts";
 import { petsOf } from "./looks.ts";
 import { RoomPainter, type RoomView } from "./paint.ts";
 import { leastTarget, Notice, type Sign } from "./sign.tsx";
@@ -13,6 +14,8 @@ import { World } from "./world.ts";
 export interface Teammate {
   id: string;
   role: Role;
+  /** Their own desk, or the broom closet. */
+  place: PlaceId;
   name: string;
   look: Look;
   state: ActivityState;
@@ -93,7 +96,7 @@ export function Room(props: RoomProps) {
     world.current.tick(now);
     const target = props.liftOpen ? 2 : 0;
     lift.current += Math.sign(target - lift.current) * Math.min(0.2, Math.abs(target - lift.current));
-    const looks = Object.fromEntries(team.map(({ id, look }) => [id, look]));
+    const looks = Object.fromEntries(team.map(({ id, role, look }) => [id, christmas ? dressed(look, role) : look]));
     painter.current!.paint(pen, layout, world.current, { ...props, looks, lift: lift.current, hover, still }, now);
     for (const someone of world.current.people) {
       const { x, y } = someone.settled ? someone.spot.at : someone.at;

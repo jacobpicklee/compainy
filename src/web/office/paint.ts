@@ -1,12 +1,12 @@
 // Draws the office, one whole picture at a time, at the size of the art. The page
 // shows it enlarged. What doesn't move is drawn once and kept.
 import type { OfficeTheme } from "../../shared/theme.ts";
-import type { ActivityState, Role } from "../../shared/types.ts";
+import type { ActivityState } from "../../shared/types.ts";
 import { blank, drawn, framesOf, person as figureOf, picture, type Look, type Picture } from "./art/art.ts";
 import { closet } from "./art/janitor.ts";
-import { decoration, deskLights, dressed, isDecoration, petHat, snowOn, TWINKLE_MS, TWINKLES, wallDecorations } from "./christmas.ts";
+import { decoration, deskLights, isDecoration, petHat, snowOn, TWINKLE_MS, TWINKLES, wallDecorations } from "./christmas.ts";
 import { mix, shade } from "./colour.ts";
-import type { Box, Layout, Spot } from "./layout.ts";
+import type { Box, Desk, DeskId, Layout, PlaceId, Spot } from "./layout.ts";
 import { coatOf, paintFor, petsOf, styleOf, type Style } from "./looks.ts";
 import type { Placed } from "./place.ts";
 import { cut } from "./props.ts";
@@ -18,6 +18,7 @@ type Pen = CanvasRenderingContext2D;
 
 /** What the room shows besides the people in it. */
 export interface RoomView {
+  /** Everybody, dressed for the time of the year. */
   looks: Record<string, Look>;
   /** 0 to 24. */
   hour: number;
@@ -31,8 +32,8 @@ export interface RoomView {
   notes: string[][];
   /** Papers that wait on the owner's desk. */
   papers: number;
-  /** How much paper each person has used today, from 0 to 3. */
-  paperwork: Partial<Record<Role, number>>;
+  /** How much paper has piled up on each desk today, from 0 to 3. */
+  paperwork: Partial<Record<DeskId, number>>;
   /** How far the lift's doors are open, from 0 to 2. */
   lift: number;
   /** What the pointer is on. */
@@ -318,7 +319,7 @@ export class RoomPainter {
       });
     }
 
-    const hasJanitor = world.people.some(({ role }) => role === "janitor");
+    const hasJanitor = world.people.some(({ place }) => place === "closet");
     for (const { art, x, y, w, z, use } of layout.things) {
       const drawing = isDecoration(art) ? decoration(art) : art === "closet" ? cut(closet) : null;
       if (drawing) {
@@ -336,20 +337,20 @@ export class RoomPainter {
       });
     }
 
-    const sitting = (role: string, seat: Spot) => world.people.find((person) => person.role === role && person.settled && person.spot === seat);
+    const sitting = (place: PlaceId, seat: Spot) => world.people.find((person) => person.place === place && person.settled && person.spot === seat);
     const screen = (sitter: Person | undefined) => (sitter && isWorking(sitter.state) && SCREEN[sitter.state]) || null;
-    for (const [role, desk] of Object.entries(layout.desks)) {
-      const there = sitting(role, desk.seat);
+    for (const [id, desk] of Object.entries(layout.desks) as [DeskId, Desk][]) {
+      const there = sitting(id, desk.seat);
       const colour = screen(there);
-      const placed = layout.props.find((prop) => prop.desk === role);
-      const paper = view.paperwork[role as Role] ?? 0;
+      const placed = layout.props.find((prop) => prop.desk === id);
+      const paper = view.paperwork[id] ?? 0;
       // It stands on the papers if there are any.
       const onDesk = placed && (() => propAt(placed, placed.x, paper ? desk.y + (desk.facing === "south" ? 1 : 8) - placed.h : placed.y));
       this.desk(desk, colour, paper, Boolean(there), { pen, add, lights, beat, stamp, view, onDesk });
     }
     // The Janitor's broom waits where they left it.
     const { seat } = layout.closet;
-    const janitor = sitting("janitor", seat);
+    const janitor = sitting("closet", seat);
     if (hasJanitor) add(seat.z + 1, () => broom(pen, seat.at.x + 11, seat.at.y, janitor?.state === "running" ? beat(220) : 0));
     // The owner's.
     const { owner } = layout;
@@ -439,7 +440,7 @@ export class RoomPainter {
   private person(pen: Pen, person: Person, world: World, view: RoomView, stamp: (drawing: Picture, x: number, y: number, id?: string) => void) {
     const at = person.settled ? person.spot.at : person.at;
     const look = view.looks[person.id]!;
-    const figure = figureOf(view.christmas ? dressed(look, person.role) : look, person.pose, world.frameOf(person));
+    const figure = figureOf(look, person.pose, world.frameOf(person));
     const onFeet = /walking|standing|holding/.test(person.pose);
     if (onFeet) shadow(pen, at.x, at.y, 20);
     stamp(figure.picture, at.x - figure.x, at.y - figure.y, person.id);

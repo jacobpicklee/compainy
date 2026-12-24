@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { PROP_SIZES, type OfficeProp, type OfficeTheme } from "../../shared/theme.ts";
 import { THEMES } from "../dev/themes.ts";
 import { decorations } from "./art/christmas.ts";
-import { arrange, spotsOf, type Box, type Layout } from "./layout.ts";
+import { arrange, spotsOf, type Box, type Layout, type Spot } from "./layout.ts";
 import { Floor } from "./path.ts";
 import { footprint, overlap, type Placed } from "./place.ts";
 import { cut, propsOf, steady } from "./props.ts";
 
 /** The room at its smallest, on phones, laptops and screens that are wider than anyone needs. */
-const SIZES: [number, number][] = [[100, 100], [470, 270], [480, 300], [514, 301], [640, 360], [634, 334], [853, 386], [1100, 300], [700, 434], [250, 470], [293, 585], [290, 480], [320, 700], [374, 560], [260, 800]];
+const SIZES: [number, number][] = [[100, 100], [480, 270], [480, 300], [514, 301], [560, 315], [599, 300], [600, 290], [638, 289], [640, 308], [640, 360], [634, 334], [853, 386], [1100, 300], [700, 434], [250, 470], [250, 541], [260, 563], [293, 585], [293, 633], [290, 480], [320, 700], [374, 560], [260, 800]];
 
 const block = (place: OfficeProp["place"], share: number, name: string): OfficeProp => {
   const [w, h] = PROP_SIZES[place].map((side) => Math.max(2, Math.round(side * share))) as [number, number];
@@ -72,14 +72,28 @@ describe("the office", () => {
 
   test("the desks stand the way a card goes, and nobody has one who can't be hired", () => {
     for (const { name, layout: { w, h, desks, owner } } of rooms) {
-      const { pm, senior_dev, uiux, qa, reviewer, ...others } = desks;
+      const { pm, senior_dev, second_dev, uiux, qa, reviewer, ...others } = desks;
       expect(others, name).toEqual({});
       // Whoever does the same kind of work sits side by side.
-      expect([senior_dev.y, qa.y], name).toEqual([uiux.y, reviewer.y]);
-      expect([pm, senior_dev, uiux, qa, reviewer].map(({ facing }) => facing), name).toEqual(["south", "north", "north", "south", "south"]);
+      expect([senior_dev.y, second_dev.y, qa.y], name).toEqual([uiux.y, uiux.y, reviewer.y]);
+      expect(senior_dev.x < second_dev.x && second_dev.x < uiux.x, name).toBe(true);
+      expect([pm, senior_dev, second_dev, uiux, qa, reviewer].map(({ facing }) => facing), name).toEqual(["south", "north", "north", "north", "south", "south"]);
       expect(pm.y < uiux.y && qa.y < owner.y, name).toBe(true);
       if (w > h) expect(pm.x < qa.x && uiux.x < reviewer.x && uiux.x < owner.x, name).toBe(true);
       else expect(uiux.y, name).toBeLessThan(qa.y);
+    }
+  });
+
+  test("whoever waits for the owner or talks to a colleague covers nobody at work", () => {
+    for (const { name, layout: { desks, owner, w } } of rooms) {
+      const figure = ({ at }: Spot) => ({ x: at.x - 12, y: at.y - 46, w: 24, h: 46 });
+      const seats = Object.values(desks).map(({ seat }) => figure(seat));
+      for (const { id, at, z } of [...owner.visits, ...Object.values(desks).map(({ visit }) => visit)]) {
+        const box = figure({ at } as Spot);
+        expect(box.x >= 0 && box.x + box.w <= w, `${name}: ${id}`).toBe(true);
+        // Seen from behind, they sit lower than whoever stands there, so the side counts.
+        for (const [i, seat] of Object.values(desks).entries()) if (seat.facing === "north" && z > seat.y) expect(overlap(box, seats[i]!), `${name}: ${id} and ${seat.seat.id}`).toBe(false);
+      }
     }
   });
 

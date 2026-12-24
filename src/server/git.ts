@@ -260,7 +260,8 @@ const SECRET_TEXT: [RegExp, string][] = [
 
 const list = (names: string[]) => names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
 
-export type MergeResult = { status: "merged" | "up_to_date" } | { status: "conflict"; files: string[] };
+/** "behind" means that `target` has something `source` lacks, when that isn't wanted. */
+export type MergeResult = { status: "merged" | "up_to_date" | "behind" } | { status: "conflict"; files: string[] };
 
 // ---- One company's repository ---------------------------------------------
 
@@ -329,7 +330,7 @@ export class Repo {
     return out.trim();
   }
 
-  private async isAncestor(ancestor: string, commit: string): Promise<boolean> {
+  async isAncestor(ancestor: string, commit: string): Promise<boolean> {
     return (await this.git(["merge-base", "--is-ancestor", ancestor, commit], { ok: [0, 1] })).code === 0;
   }
 
@@ -594,15 +595,8 @@ export class Repo {
     if (!(await this.isMerging(path))) throw new Error(`Couldn't start merging ${source}.`);
   }
 
-  /**
-   * Merges one branch into another. The merge is worked out in git's object store
-   * first, so a conflict leaves every branch and folder as it was. Safe to repeat.
-   */
-  async merge(target: string, source: string, message: string, who?: string): Promise<MergeResult> {
-    const into = await this.tip(target);
-    const from = await this.tip(source);
-    if (await this.isAncestor(from, into)) return { status: "up_to_date" };
-
+  /** The folder that has `target` checked out, if any. Throws when that is the owner's and has uncommitted changes. */
+  async readyForMerge(target: string): Promise<{ holder: string | null; ours: boolean }> {
     const holder = await this.checkoutOf(target);
     const ours = holder?.startsWith(this.worktreeRoot + sep) ?? false;
     if (holder && !ours) {
@@ -614,6 +608,21 @@ export class Repo {
         );
       }
     }
+    return { holder, ours };
+  }
+
+  /**
+   * Merges one branch into another. The merge is worked out in git's object store
+   * first, so a conflict leaves every branch and folder as it was. Safe to repeat.
+   * With `needsLatest` it only merges a `source` that has everything on `target`.
+   */
+  async merge(target: string, source: string, message: string, needsLatest = false): Promise<MergeResult> {
+    const into = await this.tip(target);
+    const from = await this.tip(source);
+    if (await this.isAncestor(from, into)) return { status: "up_to_date" };
+    if (needsLatest && !(await this.isAncestor(into, from))) return { status: "behind" };
+
+    const { holder, ours } = await this.readyForMerge(target);
 
     const tried = await this.git(["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", into, from], {
       ok: [0, 1],
@@ -621,7 +630,7 @@ export class Repo {
     const [tree, ...files] = splitZ(tried.out);
     if (tried.code === 1) return { status: "conflict", files };
     const commit = (
-      await this.git(["commit-tree", tree!.trim(), "-p", into, "-p", from, "-m", message], { who })
+      await this.git(["commit-tree", tree!.trim(), "-p", into, "-p", from, "-m", message])
     ).out.trim();
 
     if (!holder) {
@@ -653,6 +662,14 @@ export class Repo {
   async restart(path: string, base: string): Promise<void> {
     await this.inWorktree(path, ["reset", "--quiet", "--hard", await this.tip(base)]);
     await this.inWorktree(path, ["clean", "--quiet", "-ffd"]);
+  }
+
+  /** Brings a worktree up to the newest `base` if nothing has been done in it, neither committed nor in its files. */
+  async catchUp(path: string, base: string): Promise<void> {
+    const tip = await this.tip(base);
+    const head = (await this.inWorktree(path, ["rev-parse", "HEAD"])).out.trim();
+    if ((await this.inWorktree(path, ["status", "--porcelain"])).out.trim() || !(await this.isAncestor(head, tip))) return;
+    await this.inWorktree(path, ["merge", "--quiet", "--ff-only", tip]);
   }
 
   /** The folder that has a branch checked out, or null. */

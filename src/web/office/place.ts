@@ -1,7 +1,7 @@
 // Finds room for what a theme brings: on the wall between the windows, and on the floor
 // where it's in nobody's way. What doesn't fit stays out, the last ones first.
 import type { OfficeProp } from "../../shared/theme.ts";
-import type { Box, DeskRole, Layout, Point, Spot } from "./layout.ts";
+import type { Box, DeskId, Layout, Point, Spot } from "./layout.ts";
 import { Floor } from "./path.ts";
 import { cut } from "./props.ts";
 
@@ -10,7 +10,7 @@ export interface Placed extends Box {
   /** Like people and furniture: what stands lower is drawn over what stands higher. */
   z: number;
   /** Whose desk it's on. */
-  desk?: DeskRole;
+  desk?: DeskId;
 }
 
 export const overlap = (a: Box, b: Box, gap = 0) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
@@ -137,15 +137,15 @@ export function stand(room: Room, props: OfficeProp[]): Placed[] {
 }
 
 /** Who gets something on their desk first. */
-const DESKS: DeskRole[] = ["senior_dev", "uiux", "pm", "qa", "reviewer"];
+const DESKS: DeskId[] = ["senior_dev", "uiux", "pm", "second_dev", "qa", "reviewer"];
 
 export function onDesks(desks: Layout["desks"], props: OfficeProp[]): Placed[] {
   return props.slice(0, DESKS.length).flatMap((prop, i) => {
-    const role = DESKS[i]!;
-    const { x, y, facing } = desks[role];
+    const desk = DESKS[i]!;
+    const { x, y, facing } = desks[desk];
     const { w, h } = cut(prop);
     const south = facing === "south";
     const [middle, base] = south ? [x + 50, y + 20] : [x + 6, y + 21];
-    return w ? [{ prop, desk: role, x: middle - Math.round(w / 2), y: base - h, w, h, z: south ? y + 36 : y + 42 }] : [];
+    return w ? [{ prop, desk, x: middle - Math.round(w / 2), y: base - h, w, h, z: south ? y + 36 : y + 42 }] : [];
   });
 }
