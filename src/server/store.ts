@@ -61,6 +61,8 @@ export interface Job {
     check?: string;
     /** dev.fix: the round whose findings to settle. For a checker: the round they are part of. */
     round?: number;
+    /** For a checker: the card's commit that was checked before, so only what was done since is new. Null: the whole card is. */
+    since?: string | null;
   };
   result: JobResult | null;
   waitingOn: string | null;

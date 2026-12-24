@@ -222,7 +222,7 @@ export function toolsFor(engine: Engine, run: Run, start: Job): OfficeTool[] {
       },
       inTx(({ findings, looked, unchecked = null, bubble: line }, job) => {
         const { verdicts = [], assigneeId } = store.task(start.cardId)!;
-        const onlyMerge = roundOf(engine, start.cardId).mergedOnto !== null;
+        const { onlyMerge } = roundOf(engine, start.cardId);
         const verdict: Verdict = { agentId: me.id, role: me.role, round: job.data.round!, ...(onlyMerge && { onlyMerge }), findings, looked, unchecked, at: Date.now() };
         store.updateTask(start.cardId, { verdicts: [...verdicts, verdict] });
         say(assigneeId, "report", verdictText(verdict), line);

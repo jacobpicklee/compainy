@@ -88,6 +88,38 @@ test("only one finds something: the developer gets it, and only they look again,
   expect(report).toContain("in 2 rounds");
 });
 
+test("the next round is only about what was done since the last one, and a change by the owner is about everything again", async () => {
+  await create();
+  let part = 0;
+  world.script = (request) => {
+    if (request.role === "reviewer") return call(request, "submit_review", { findings: part < 3 ? [finding] : [], looked: "l", bubble: "b" }).then(() => ok());
+    return writes(request, `part-${part}.txt`)?.finally(() => part++);
+  };
+  const { id } = world.add("Add a thing");
+  await world.needs(id, "approval");
+  const seen = (request: RunRequest) => [0, 1, 2, 3].filter((part) => request.prompt.includes(`b/part-${part}.txt`));
+  const [first, second, third] = turnsOf("reviewer");
+  expect([first, second, third].map((request) => seen(request!))).toEqual([[0], [1], [2]]);
+  expect(first!.prompt).toContain("## All changes on this card");
+  for (const request of [second!, third!]) expect(request.prompt).toContain("## What was done since it was checked");
+
+  world.engine.requestChanges(id, "Make it blue.");
+  await world.needs(id, "approval");
+  const last = turnsOf("reviewer").at(-1)!;
+  expect(last.prompt).toContain("## All changes on this card");
+  expect(seen(last)).toEqual([0, 1, 2, 3]);
+});
+
+test("whoever starts late in the first round still checks the whole card, whatever a colleague has found", async () => {
+  await create();
+  world.engine.updateSettings({ maxConcurrentTurns: 1 });
+  await world.needs(world.add("Add a thing [fail-review] [fail-qa]").id, "approval");
+  for (const role of ["reviewer", "qa"] as const) {
+    expect(turnsOf(role)[0]!.prompt).toContain("## All changes on this card");
+    expect(turnsOf(role)[0]!.prompt).not.toContain("was checked before");
+  }
+});
+
 test("the developer gets what everybody found at once, and those who found something hear of each other", async () => {
   await create();
   const { id } = world.add("Add a thing [fail-review] [fail-qa]");

@@ -168,9 +168,11 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
 - **A round of checking** is one job for everybody who checks: the Code Reviewer reads, QA uses the result, and InfoSec looks for ways
   to misuse it. They work side by side, don't see what the others find, and each hand in a verdict with `submit_review`:
   what they found (what, where, how they know, what instead), what they looked at, and what they couldn't check. If nobody found anything, the
-  card goes to the owner. Otherwise the developer gets everything at once, and fixes it or says why not. In the
-  next round only those who found something look again, with what all found before and the developer's
-  answer. If only Markdown changed, only the Code Reviewer looks.
+  card goes to the owner. Otherwise the developer gets everything at once, and fixes it or says why not.
+  If only Markdown changed, only the Code Reviewer looks.
+- **The next round is short.** Only those who found something look again, with what all found before and the
+  developer's answer. They see whether that is settled, and check what was done since the last round and what it
+  touches. On the first real card, looking at everything again took the Code Reviewer longer than the first time.
 - **Something found is settled** once the same checker has looked again and doesn't bring it up. A look at only a
   merge settles nothing of the whole card.
 - **After three rounds** the card goes to the owner with what is still open, and `autoMerge` leaves it alone.

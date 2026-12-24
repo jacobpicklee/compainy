@@ -20,12 +20,14 @@ export interface Round {
   tries: number;
   /** Who looks next. Null: everybody who checks. */
   next: Checker[] | null;
-  /** Set after a finished card conflicted with the default branch: the card's commit before that merge. Only the merge is checked then. */
-  mergedOnto: string | null;
+  /** The card's commit that was checked last. The next round only looks at what was done since. Null: at the whole card. */
+  checked: string | null;
+  /** A finished card conflicted with the default branch, so it's about how the two were merged. */
+  onlyMerge: boolean;
 }
 const roundKey = (cardId: string) => `round:${cardId}`;
 export const roundOf = (engine: Engine, cardId: string) =>
-  engine.store.get<Round>(roundKey(cardId)) ?? { number: 0, since: 1, tries: 0, next: null, mergedOnto: null };
+  engine.store.get<Round>(roundKey(cardId)) ?? { number: 0, since: 1, tries: 0, next: null, checked: null, onlyMerge: false };
 const updateRound = (engine: Engine, cardId: string, patch: Partial<Round>) =>
   engine.store.set(roundKey(cardId), { ...roundOf(engine, cardId), ...patch } satisfies Round);
 
@@ -110,14 +112,14 @@ export function sendBack(engine: Engine, cardId: string, data: Job["data"]) {
 
 /** The owner wants something else, so everybody looks at the whole card again. */
 export function sendBackForOwner(engine: Engine, cardId: string, messageId: string) {
-  updateRound(engine, cardId, { since: roundOf(engine, cardId).number + 1, tries: 0, next: null, mergedOnto: null });
+  updateRound(engine, cardId, { since: roundOf(engine, cardId).number + 1, tries: 0, next: null, checked: null, onlyMerge: false });
   sendBack(engine, cardId, { messageId });
 }
 
 /** A finished card conflicts with the default branch. `head` is the card as it was checked, so only the merge is new. */
 export function sendBackForMerge(engine: Engine, cardId: string, head: string) {
   const reader = engine.hired(engine.card(cardId).companyId, "reviewer") ? "reviewer" : "qa";
-  updateRound(engine, cardId, { tries: 0, next: [reader], mergedOnto: head });
+  updateRound(engine, cardId, { tries: 0, next: [reader], checked: head, onlyMerge: true });
   sendBack(engine, cardId, { mergeFrom: "default" });
 }
 
@@ -131,16 +133,17 @@ export async function startRound(engine: Engine, cardId: string, alsoInTx: () =>
   const { store } = engine;
   const card = engine.card(cardId);
   const hasCode = await engine.changesCode(card);
+  const { head } = await engine.changesOf(card);
   const isStarted = store.tx(() => {
-    const { number, tries, next } = roundOf(engine, cardId);
+    const { number, tries, next, checked } = roundOf(engine, cardId);
     const wanted = hasCode ? (next ?? (Object.keys(CHECKS) as Checker[])) : ["reviewer" as const];
     const checkers = wanted.filter((role) => engine.hired(card.companyId, role));
     if (!checkers.length) return false;
     alsoInTx();
     const round = number + 1;
-    updateRound(engine, cardId, { number: round, tries: tries + 1 });
+    updateRound(engine, cardId, { number: round, tries: tries + 1, checked: head });
     for (const role of checkers) {
-      engine.enqueue({ kind: CHECKS[role], agentId: engine.byRole(card.companyId, role).id, cardId, taskId: cardId, data: { round } });
+      engine.enqueue({ kind: CHECKS[role], agentId: engine.byRole(card.companyId, role).id, cardId, taskId: cardId, data: { round, since: checked } });
     }
     return true;
   });

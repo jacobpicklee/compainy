@@ -1457,20 +1457,19 @@ export class Engine {
       messages: store.cardMessages(card.id),
       mockup: this.mockupFor(job),
       repoInstructions: await this.repoInstructions(cwd),
-      diff: isCheck(job.kind) ? await this.promptDiff(card) : null,
-      onlyMerge: roundOf(this, card.id).mergedOnto !== null,
+      diff: isCheck(job.kind) ? await this.promptDiff(card, job.data.since ?? null) : null,
+      onlyMerge: roundOf(this, card.id).onlyMerge,
       vulnerabilities: job.kind === "infosec.check" ? await this.scanCard(card, signal) : null,
       passedCheck: passedCheck(this, card.id),
       conflicts,
     };
   }
 
-  /** The whole card, or what was done to merge the default branch into it. */
-  private async promptDiff(card: Card): Promise<string> {
+  /** The whole card, or what its developer did since the commit that was checked before. */
+  private async promptDiff(card: Card, since: string | null): Promise<string> {
     const repo = this.repo(card.companyId);
     const { base, head } = await this.changesOf(card);
-    const { mergedOnto } = roundOf(this, card.id);
-    const { patch, truncated } = mergedOnto ? await repo.mergeDiff(mergedOnto, head, 60_000) : await repo.diff(base, head, 60_000);
+    const { patch, truncated } = since ? await repo.mergeDiff(since, head, 60_000) : await repo.diff(base, head, 60_000);
     return truncated ? `${patch}\n[Cut here. Look at the files for the rest.]` : patch;
   }
 
