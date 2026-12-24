@@ -164,6 +164,7 @@ ordinary code, so they cost nothing, nobody can write to them, and no prompt nam
   developer gets the end of its output. After two such fixes in a row, or if it can't run at all, the
   card needs the owner (`failed`), and trying again starts over. The output is then in `checks/` in the data folder. It takes a place among the
   `maxConcurrentTurns` but uses nothing of the plan, so only pausing the company or a missing folder (see Jobs) holds it back.
+  The developer and QA are told not to run all of it themselves. On the first real cards, whole test suites took about half of QA's time.
   The command and the tests are the card's own, so the Code Reviewer and the owner are who notice when a card weakens them.
 - **A round of checking** is one job for everybody who checks: the Code Reviewer reads, QA uses the result, and InfoSec looks for ways
   to misuse it. They work side by side, don't see what the others find, and each hand in a verdict with `submit_review`:

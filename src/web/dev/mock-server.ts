@@ -596,7 +596,7 @@ function addChecked(company: Company) {
   const first = [looked(1, "reviewer", [LONG_FINDING, FOUND.reviewer], null), looked(1, "qa", [BUTTON, FOUND.qa, LONG_FINDING], phone)];
   act(team(company.id, "infosec"), "reading", "Reading src/import/spreadsheet.ts", add("Import plants from a photo of a list", "qa", first, {}, "qa"));
   add("Sort plants by thirst", "approval", [...first, looked(2, "reviewer", [], null), looked(2, "qa", [LONG_FINDING], phone), looked(3, "qa", [BUTTON], phone)], {
-    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 3 rounds.\n\n**Juno (QA)** couldn't check: ${phone}\n\n## Still open\n\n### 1. **${BUTTON.where}**\n\n${BUTTON.what}`,
+    report: `${SUMMARY}\n\n## How it was checked\n\nOdile (Code Reviewer) and Juno (QA) checked it, in 3 rounds.\n\n**Juno (QA)** couldn't check:\n\n${phone}\n\n## Still open\n\n### 1. **${BUTTON.where}**\n\n${BUTTON.what}`,
     ...approval("One thing that was found is still open. The report says what. Approve the card as it is, or ask for changes."),
   });
   add("Remember which list was open", "approval", [looked(1, "reviewer", [FOUND.reviewer], null), looked(1, "qa", [], null), looked(2, "reviewer", [], null), looked(3, "reviewer", [], null, { onlyMerge: true })], {

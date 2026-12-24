@@ -123,7 +123,7 @@ function sandboxSection(company: Company, access: Access): string {
 - In a browser test, Chromium starts only as Playwright's headless shell with \`--no-sandbox --single-process --no-zygote\`, and with one browser context per launch. If a suite opens more, launch a browser for each context and close it together with its context, and run a few test files at a time. Use Read to look at a PNG screenshot.
 - Commands that together use too much memory, too many processes or too much disk are stopped, and you are told why. Fix the cause before you run them again.
 - Programs that macOS runs with extra rights, such as \`ps\` and \`top\`, don't start, so a test that uses them fails here and not for the owner.
-${access === "code" && company.settings.checkCommand ? `- Whenever a card is handed in, the server runs \`${company.settings.checkCommand}\` in the same sandbox, and the card goes on only if it passes. Run it, or the parts of it that your work touches, before you finish.
+${access === "code" && company.settings.checkCommand ? `- Whenever a card is handed in, the server runs \`${company.settings.checkCommand}\` in the same sandbox, and the card goes on only if it passes. If it fails, you get what it prints and fix that. So don't run all of it yourself, only the parts that your work touches.
 ` : ""}- If the sandbox keeps you from running a check, check another way and say so when you hand in; nobody can run a command for you. Don't change the project's config or tests to suit the sandbox.`;
 }
 
@@ -281,7 +281,7 @@ The summary is what the owner reads at the end, before they approve the work: wh
 If the card changes what people see, take screenshots of the result at a phone and a desktop size, and hand them in too. ${SCREENSHOTS} If no browser is available, hand in without pictures and say so.`;
 
     case "qa.test":
-      return checkerJob(ctx, "Use the result, and run the repository's tests. If the card fixes a bug, go through the steps that caused it.");
+      return checkerJob(ctx, `Use the result the way its users will. If the card fixes a bug, go through the steps that caused it. ${ctx.passedCheck ? "The company's check has just passed on this work, so don't run again what it runs. Of the other tests, run those that this card could break." : "Run the repository's tests that this card could break."}`);
     case "reviewer.review":
       return checkerJob(ctx, "Read the changes below and the code around them, and run what you doubt.");
     case "infosec.check":

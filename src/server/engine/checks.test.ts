@@ -67,7 +67,7 @@ test("everybody looks at the same time, each in a folder of their own, and what 
   const names = (["reviewer", "qa", "infosec"] as const).map((role) => world.agent(role).name);
   for (const name of names) expect(report).toContain(name);
   expect(report).toContain("in one round");
-  expect(report).toContain(`**${world.agent("qa").name} (QA Tester)** couldn't check: A real phone.`);
+  expect(report).toContain(`**${world.agent("qa").name} (QA Tester)** couldn't check:\n\nA real phone.`);
   expect(report).not.toContain("Still open");
 });
 

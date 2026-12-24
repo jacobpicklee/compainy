@@ -32,14 +32,14 @@ export function reportOf(engine: Engine, cardId: string): string {
   const rounds = new Set(whole.map(({ round }) => round)).size;
   const command = passedCheck(engine, cardId);
   const open = openFindings(verdicts);
-  const unchecked = lastWords(verdicts).flatMap((verdict) => (verdict.unchecked ? [`**${nameOf(verdict)}** couldn't check: ${verdict.unchecked}`] : []));
+  const unchecked = lastWords(verdicts).flatMap((verdict) => (verdict.unchecked ? [`**${nameOf(verdict)}** couldn't check:\n\n${verdict.unchecked}`] : []));
   return [
     store.task(cardId)!.summary,
     "## How it was checked",
     [
       names.length ? `${new Intl.ListFormat("en").format(names)} checked it, in ${rounds === 1 ? "one round" : `${rounds} rounds`}.` : "Nobody but the developer checked it.",
       verdicts.length > whole.length && `It conflicted with newer work after that, and ${nameOf(verdicts.findLast(({ onlyMerge }) => onlyMerge)!)} checked how that was sorted out.`,
-      command && `\`${command}\` passed.`,
+      command && "The project's own check passed.",
     ].filter(Boolean).join(" "),
     ...unchecked,
     ...(open.length ? ["## Still open", ...open.map((finding, i) => `### ${i + 1}. ${findingText(finding)}`)] : []),

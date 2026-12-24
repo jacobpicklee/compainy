@@ -38,7 +38,7 @@ test("the check runs before anybody looks at the work, and what it leaves behind
   expect((await world.engine.diff(id)).patch).not.toContain("coverage.txt");
 
   for (const { prompt } of turnsWith("submit_review")) expect(prompt).toContain(`The server ran \`${CHECK}\` on this work, and it passed.`);
-  expect(world.card(id).report).toContain(`\`${CHECK}\` passed.`);
+  expect(world.card(id).report).toContain("The project's own check passed.");
   expect(turnsWith("submit_work")[0]!.systemPrompt).toContain(`the server runs \`${CHECK}\``);
 });
 
