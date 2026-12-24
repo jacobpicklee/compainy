@@ -1,7 +1,7 @@
 // One company's office, filling the window. Everything in it that does something is
 // a button, laid over its drawing, so it also works with a keyboard or a screen reader.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { ActivityState, Role } from "../../shared/types.ts";
+import type { ActivityState, Hireable } from "../../shared/types.ts";
 import type { Look } from "./art/art.ts";
 import { arrange, scaleFor, type Box, type Use } from "./layout.ts";
 import { petsOf } from "./looks.ts";
@@ -12,7 +12,7 @@ import { World } from "./world.ts";
 
 export interface Teammate {
   id: string;
-  role: Role;
+  role: Hireable;
   name: string;
   look: Look;
   state: ActivityState;

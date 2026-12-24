@@ -1,7 +1,4 @@
-import type { Agent, Effort, Role } from "../../shared/types.ts";
-
-/** Everybody who can be hired. */
-type Hireable = Exclude<Role, "architect" | "junior_dev">;
+import type { Agent, Effort, Hireable } from "../../shared/types.ts";
 
 const DEFAULTS: Record<Hireable, { model: string; effort: Effort }> = {
   pm: { model: "claude-sonnet-5-5", effort: "medium" },

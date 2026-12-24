@@ -286,30 +286,6 @@ button.frame { cursor: zoom-in; }
 .job { display: grid; gap: 12px; margin-top: 4px; padding-top: 18px; border-top: 2px solid var(--hair); }
 .to-list { display: none; justify-self: start; }
 
-/* Whiteboard --------------------------------------------------------------- */
-
-.white { --sunk: #e9edf1; --hair: #c8cfd8; --thumb: #a7adb5; width: 1200px; height: 900px; background: #f7f9fa; box-shadow: 0 0 0 10px #a7adb5, 0 0 0 14px var(--line); }
-.white > .head { padding: 16px 14px 12px 36px; border-bottom: 3px solid var(--hair); }
-.white > .head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; min-height: 44px; }
-.white > .head h2 { flex: 1 1 250px; color: #2459b0; }
-.white > .head a { color: inherit; text-decoration: none; }
-.white > .head a:hover { text-decoration: underline; text-decoration-thickness: 3px; }
-.white > .head select { width: 260px; max-width: 100%; margin: 0; }
-.white > .split { grid-template-columns: minmax(230px, 330px) minmax(0, 1fr); }
-.white > .scroll { padding: 24px 36px; }
-.plan { padding: 24px 20px 24px 36px; border-right: 3px solid var(--hair); }
-.plan ol { display: grid; gap: 26px; }
-.plan li { position: relative; padding: 9px 13px; border: 3px solid #2b2d38; font-size: 15.5px; line-height: 1.35; }
-.plan li[data-busy] { border-color: #b8371a; }
-.plan li > span { display: block; color: var(--soft); font-size: 14px; }
-.plan li + li::before { content: ""; position: absolute; left: 30px; top: -29px; width: 3px; height: 26px; background: #2b2d38; }
-.plan [data-passed]::after { content: ""; position: absolute; right: -9px; top: -13px; width: 11px; height: 20px; border: solid #2c8a3c; border-width: 0 5px 5px 0; rotate: 40deg; }
-.design { padding: 24px 34px 30px; }
-.design:only-child { grid-column: 1 / -1; }
-.design .prose { max-width: none; }
-.design pre { white-space: pre-wrap; }
-.design pre code { overflow-wrap: anywhere; }
-
 /* Bookshelf ---------------------------------------------------------------- */
 
 .shelf { --track: #3c2413; --thumb: #8a5a34; width: 640px; height: 736px; padding: 8px 24px 24px; background: #6b4426; color: #ffeccb; box-shadow: 0 0 0 4px var(--line), inset 0 0 0 8px #8a5a34; }
@@ -360,11 +336,6 @@ button.frame { cursor: zoom-in; }
   .program .roster { padding: 0; border: 0; }
   .to-list { display: block; margin-top: -8px; }
   .programs button { padding-inline: 4px; }
-  .white > .head, .white > .scroll { padding-inline: 18px 12px; }
-  /* One column, which scrolls as a whole. */
-  .white > .split { display: block; overflow: auto; overscroll-behavior: contain; }
-  .white > .split > .scroll { padding: 24px 18px; border: 0; overscroll-behavior: auto; }
-  .white > .split > .plan { padding-bottom: 0; }
   .paper > .head { margin-inline: 18px; }
   .paper > .body { padding-inline: 18px; }
   .masthead, .paper h2 { font-size: 20px; }
