@@ -134,7 +134,7 @@ test("a card that waits for approval doesn't, and keeps its worktree, but an ans
 
   world.script = untilAborted;
   world.engine.sendMessage(card.id, { to: world.agent("senior_dev").id, body: "Why?" });
-  await until("the Architect is at work", () => world.engine.isBusy(world.agent("senior_dev").id));
+  await until("the Developer is at work", () => world.engine.isBusy(world.agent("senior_dev").id));
   at(four());
   await Bun.sleep(50);
   expect((await cleaning(world.engine, id())).blocked).toBe("Somebody is working on card 1.");
