@@ -202,9 +202,11 @@ export class Engine {
         const jobs = store.cardJobs(cardId).filter(({ state }) => state !== "done" && state !== "cancelled");
         const kept = jobs.filter(({ kind, agentId }) => kind in JOB_LIMITS && !former.some(({ id }) => id === agentId));
         const skipped = jobs.filter(({ kind, data }) => !(kind in JOB_LIMITS) && isCheck(kind) && data.round);
+        // Only former roles had work left on it, so nobody would ever go on.
+        const isStranded = jobs.length > 0 && !(kept.length || skipped.length || isCheckOpen(this, cardId));
         // Whoever builds or checks a card today has its one task, which has the card's id.
-        const isBuilding = column === "in_progress" || column === "qa";
-        const startsAgain = isBuilding ? !store.task(cardId) || !(kept.length || skipped.length || isCheckOpen(this, cardId)) : (column === "pm_review" || column === "design") && !kept.length;
+        const isOld = (column === "in_progress" || column === "qa") && !store.task(cardId);
+        const startsAgain = isOld || (isStranded && ["pm_review", "design", "in_progress", "qa"].includes(column));
         for (const job of jobs) {
           if (startsAgain || !(kept.includes(job) || skipped.includes(job))) store.updateJob(job.id, { state: "cancelled" });
           else if (skipped.includes(job)) store.updateJob(job.id, { state: "queued", result: { type: "skipped" }, waitingOn: null });
