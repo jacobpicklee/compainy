@@ -452,11 +452,22 @@ there, and aren't here.
   this order: forbidden (T3) is refused, protected is refused, then the mode and the rules say
   whether it runs or waits for the owner. The tech can propose, never decide: what needs the
   owner becomes a work order, and the server runs exactly what was approved, after checking
-  again that it is still the same process or file.
+  again that it is still the same process or file. The policy (`src/server/basement/policy/`) is
+  pure: whoever calls it looks up the Mac, the clock and the settings, and passes them in.
+- **Modes.** In Observe nothing runs by itself; in Assist only what a rule allows; on autopilot
+  also what is T1, with a notice and an undo. Autopilot is turned on only in the room. The red
+  button stops everything, but saying no to a work order always works.
+- **Rules** allow, ask or forbid one kind of action. Forbidding beats asking, which beats
+  allowing. One that allows has to name its app, label or storage exactly, and can never be about
+  something that needs the admin password, is local-only or is protected. "Always allow" makes one
+  for exactly the same thing, for 30 days from the room and 7 from Discord. The tech can propose
+  a rule; the owner turns it on in the room. Triggers are stored, but nothing fires them yet.
 - **The protected set** is worked out by the server: everything under `~/.t3/` and the data
   folder, the processes started from there and what they started, compAIny itself, and macOS's
   own. Nothing in it is quit, cleaned or turned off; the owner can override it in the room, one
-  action at a time.
+  action at a time. Not for everything: compAIny's own data, cage and service, keys, passwords,
+  mail and browser profiles are forbidden outright, and nothing with the admin password can be
+  overridden.
 - **Local-only.** Some work orders can be answered only in the room, never on Discord: anything
   that needs the admin password, removing more than 20 GB in a day, turning off a startup item
   the basement didn't make, and overriding the protected set. The admin password is typed for one
