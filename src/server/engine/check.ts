@@ -14,7 +14,7 @@ import type { CommandResult } from "../runner/types.ts";
 import { lastLineOf } from "./deploy.ts";
 import type { Engine, Run } from "./index.ts";
 import { MAX_CHECK_ROUNDS } from "./limits.ts";
-import { cap } from "./prompts.ts";
+import { cap, printed } from "./prompts.ts";
 import { askOwner, mergesAlone, notMerged, roundOf, sendBack, sendBackForMerge, startRound } from "./workflow.ts";
 
 interface Check {
@@ -210,9 +210,7 @@ async function settle(engine: Engine, card: Card, command: string, result: Comma
     if (rounds > MAX_CHECK_ROUNDS) return hold(engine, card, command, stillFails(engine, card, output));
     dropCheck(engine, card.id);
     store.set(roundsKey(card.id), rounds);
-    // Longer than any row of backticks in the output, which could otherwise end the block early.
-    const fence = "`".repeat(Math.max(3, ...[...output.matchAll(/`+/g)].map(([ticks]) => ticks.length + 1)));
-    giveBack(engine, card, { check: `The end of what \`${command}\` printed:\n\n${fence}\n${output || "(nothing)"}\n${fence}` });
+    giveBack(engine, card, { check: printed(command, output) });
     engine.log(card, `The check failed on card ${card.number}, so it goes back to the developer.`, "warn");
   });
 }

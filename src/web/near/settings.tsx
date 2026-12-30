@@ -69,7 +69,7 @@ export function CompanyForm({ company, hidden }: { company: Company; hidden: boo
             Deploy command
             <input value={values.deployCommand} maxLength={2000} placeholder="scripts/deploy.sh" autoComplete="off" autoCapitalize="off" spellCheck={false} aria-describedby="deploy-help" onChange={(event) => set({ deployCommand: event.target.value })} />
           </label>
-          <p className="help" id="deploy-help">Runs in the project folder after you approve a card, to put it live. It isn't held back by the sandbox. Leave it empty if approving should only merge.</p>
+          <p className="help" id="deploy-help">Runs in the project folder after you approve a card, to put it live. It isn't held back by the sandbox. If it ends with exit code 65, the merged code is broken and goes back to the developer; after any other failure it's up to you. Leave it empty if approving should only merge.</p>
         </div>
         <div className="fields">
           <label>

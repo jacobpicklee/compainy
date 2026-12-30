@@ -59,6 +59,8 @@ export interface Job {
     mergeFrom?: "default";
     /** dev.fix: the end of what the company's check printed. */
     check?: string;
+    /** dev.fix: the end of what the deploy command printed when the merged code was broken. */
+    deploy?: string;
     /** dev.fix: the round whose findings to settle. For a checker: the round they are part of. */
     round?: number;
     /** For a checker: the card's commit that was checked before, so only what was done since is new. Null: the whole card is. */

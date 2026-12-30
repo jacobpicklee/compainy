@@ -129,7 +129,7 @@ export function CardSheet({ card, state, close, back, done }: {
       head={
         <>
           <p className="help" role="status">
-            Card {card.number}, {reviewing && !asks ? "waiting for your approval" : merging && !asks ? "ready to be merged" : COLUMN_NAMES[card.column].toLowerCase().replace("qa", "QA").replace("pm", "PM")}
+            Card {card.number}, {card.fixingDeploy && "merged but not live yet, "}{reviewing && !asks ? "waiting for your approval" : merging && !asks ? "ready to be merged" : COLUMN_NAMES[card.column].toLowerCase().replace("qa", "QA").replace("pm", "PM")}
             {asks && (asker ? ", waiting for your answer" : held ? ", on hold" : ", something went wrong")}
           </p>
           <h2>{card.title}</h2>
@@ -258,14 +258,15 @@ function CancelButton({ card, branch }: { card: Card; branch: string | undefined
   const { live } = useApp();
   const [asking, setAsking] = useState(false);
   const { busy, error, run } = useAction();
+  const fixing = card.fixingDeploy === true;
   return (
     <>
-      <button type="button" className="quiet danger" onClick={() => setAsking(true)}>Cancel card</button>
+      <button type="button" className="quiet danger" onClick={() => setAsking(true)}>{fixing ? "Stop the fix" : "Cancel card"}</button>
       <Confirm
         open={asking}
-        title="Cancel this card?"
-        yes={busy ? "Cancelling…" : "Cancel the card"}
-        no="Keep it"
+        title={fixing ? "Stop the fix?" : "Cancel this card?"}
+        yes={fixing ? (busy ? "Stopping…" : "Stop the fix") : busy ? "Cancelling…" : "Cancel the card"}
+        no={fixing ? "Keep going" : "Keep it"}
         busy={busy}
         error={error}
         onClose={() => setAsking(false)}
@@ -276,7 +277,7 @@ function CancelButton({ card, branch }: { card: Card; branch: string | undefined
           })
         }
       >
-        <p>The team stops working on it and its branch is deleted. {branch ? <code>{branch}</code> : "Your own branch"} isn't touched. This can't be undone.</p>
+        {fixing ? <p>The team stops working on it and what they did for the fix is deleted. The card itself is already merged, so it stays, but isn't live. This can't be undone.</p> : <p>The team stops working on it and its branch is deleted. {branch ? <code>{branch}</code> : "Your own branch"} isn't touched. This can't be undone.</p>}
       </Confirm>
     </>
   );

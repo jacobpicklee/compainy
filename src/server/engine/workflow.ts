@@ -105,7 +105,7 @@ function startWork(engine: Engine, cardId: string) {
   engine.enqueue({ kind: "dev.work", agentId: developer.id, cardId, taskId: cardId });
 }
 
-/** Gives a card back to its developer. `data` says why. Call inside a transaction, like the next three. */
+/** Gives a card back to its developer. `data` says why. Call inside a transaction, like the next four. */
 export function sendBack(engine: Engine, cardId: string, data: Job["data"]) {
   const developer = engine.developerOf(engine.card(cardId));
   engine.assign(cardId, developer, "changes_requested");
@@ -117,6 +117,14 @@ export function sendBack(engine: Engine, cardId: string, data: Job["data"]) {
 export function sendBackForOwner(engine: Engine, cardId: string, messageId: string) {
   updateRound(engine, cardId, { since: roundOf(engine, cardId).number + 1, tries: 0, next: null, checked: null, onlyMerge: false });
   sendBack(engine, cardId, { messageId });
+}
+
+/** It was merged, but the code turned out to be broken when it was to go live. Only the fix is new, and everybody looks at that. */
+export function sendBackForDeploy(engine: Engine, cardId: string, output: string) {
+  updateRound(engine, cardId, { since: roundOf(engine, cardId).number + 1, tries: 0, next: null, checked: null, onlyMerge: false, approved: false });
+  engine.store.set(`conflicts:${cardId}`, null);
+  engine.store.updateCard(cardId, { fixingDeploy: true });
+  sendBack(engine, cardId, { deploy: output });
 }
 
 /** A finished card doesn't go together with what is new on the default branch. `head` is the card as it was checked, so only the merge is new. */
