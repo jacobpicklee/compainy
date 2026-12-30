@@ -189,9 +189,17 @@ this Mac. So the server does it, with the company's `deployCommand`, say `script
 - **One deploy is for every card merged by then.** It takes a place among the
   `maxConcurrentTurns`, because it builds too, but a paused company, the budget and plan limits
   don't hold it back.
-- **When it fails,** the card stays in Deploying and needs the owner (`failed`), with the last
+- **When it fails otherwise,** the card stays in Deploying and needs the owner (`failed`), with the last
   line of the output. All of it is in `~/.compainy/deploys/<company id>.log`. Trying again runs the
   command again. Taking the command away from the company ends the wait.
+- **When the merged code is broken,** the developer gets it, not the owner. The command says so with exit code
+  65 (`CODE_IS_BROKEN`): the code doesn't build or pass its tests, and nothing was put live. `cicd ship` does. That
+  happens when it runs more than the check, such as tests in a browser that can't start in the sandbox. The
+  card merged last goes back to In Progress (`fixingDeploy`) with the end of the output, on its branch as new from the
+  default branch. The fix takes the usual way: the check, a look at only the fix, and the owner's approval, because
+  that is what may lead to a deploy. Until it's merged nothing is deployed, since that would only fail again, and other merged
+  cards wait in Deploying. If the cause isn't in the repository, the developer hands in without changes and says so; approving then deploys again.
+  Cancelling stops only the fix: the card is in Deploying again and needs the owner.
 - **The command has to be safe to repeat.** A deploy that the server's own stop cut off gets
   SIGTERM and runs again at the next start. It's in a process group of its own, so one that is
   in the middle of swapping versions can ignore the signal and finish. After an hour it's

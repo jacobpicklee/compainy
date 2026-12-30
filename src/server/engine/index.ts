@@ -36,7 +36,7 @@ import { type Checker, CHECKS, isCheck, type Job, type Store } from "../store.ts
 import { chatDue, say, startChat } from "./chat.ts";
 import { checkProblem, dropCheck, isCheckOpen, passedCheck, retryCheck, startChecks } from "./check.ts";
 import { isLockfile, scanDependencies } from "./dependencies.ts";
-import { deploy, deployDue, deployFailed, deployProblem, retryDeploy, settleDeploy } from "./deploy.ts";
+import { deploy, deployDue, deployFailed, deployProblem, isLanded, retryDeploy, settleDeploy, stopDeployFix } from "./deploy.ts";
 import { askDesigner, designerDue, recoverDesigner, startDesigner } from "./designer.ts";
 import { folderHold, needsFolders } from "./folders.ts";
 import { dismissJanitor, giveWay, janitorDue, startCleaning } from "./janitor.ts";
@@ -561,7 +561,8 @@ export class Engine {
     store.tx(() => {
       alsoInTx();
       if (result.status !== "conflict") {
-        store.updateCard(cardId, { column: company.settings.deployCommand ? "deploying" : "done", merging: false });
+        store.updateCard(cardId, { column: company.settings.deployCommand ? "deploying" : "done", merging: false, fixingDeploy: false });
+        isLanded(this, cardId);
         store.set(`note:${cardId}`, null);
         store.set(`cleanup:${cardId}`, true);
         this.log(card, `Card ${card.number} was merged into ${company.defaultBranch}.`);
@@ -698,7 +699,9 @@ export class Engine {
           if (task.status !== "merged") store.updateTask(task.id, { status: "cancelled" });
         }
         dropCheck(this, cardId);
-        store.updateCard(cardId, { column: "cancelled", merging: false });
+        // What was merged before stays, so then only the fix is cancelled.
+        if (this.card(cardId).fixingDeploy) stopDeployFix(this, cardId);
+        else store.updateCard(cardId, { column: "cancelled", merging: false });
         store.set(`cleanup:${cardId}`, true);
         for (const agent of store.agents(companyId)) if (!this.isBusy(agent.id)) this.rest(agent.id);
         return this.refreshNeedsYou(cardId);
@@ -1409,7 +1412,8 @@ export class Engine {
     // Nothing of a mock-up is kept. See finishJob for afterwards.
     if (job.kind === "uiux.mockup" && !job.promptedSession) await repo.discardChanges(path);
     // It may have waited since then, maybe for the very card it builds on.
-    if ((job.kind === "uiux.mockup" || job.kind === "dev.work") && !job.promptedSession) await repo.catchUp(path, company.defaultBranch);
+    // And after a merge the branch may still be there, without what came later.
+    if ((job.kind === "uiux.mockup" || job.kind === "dev.work" || job.data.deploy) && !job.promptedSession) await repo.catchUp(path, company.defaultBranch);
     if (job.data.mergeFrom) await repo.startMerge(path, company.defaultBranch);
     if (!job.promptedSession) await layOutPictures(this.home, run.cwd, this.mockupFor(job)?.pictures ?? []);
     return { cwd: run.cwd, conflicts: job.data.mergeFrom ? await repo.conflictedFiles(path) : [] };

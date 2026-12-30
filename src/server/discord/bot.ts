@@ -537,6 +537,10 @@ export class Bot {
       await this.postInThread(company, pm, cardId, { content: `${plain(company.defaultBranch)} has changed since this was checked, so the project's check runs once more first. Then it's merged by itself.` });
       this.changeThread(pm, cardId, { merging: true });
     }
+    if (theirs?.merged && card.fixingDeploy) {
+      await this.postInThread(company, pm, cardId, { content: `It couldn't go live, because ${plain(company.defaultBranch)} doesn't build or pass its tests. The developer fixes that, and then you can approve it again.` });
+      this.changeThread(pm, cardId, { merged: false });
+    }
     if (theirs && card.column === "deploying" && !theirs.merged) {
       await this.postInThread(company, pm, cardId, { content: `Merged into ${plain(company.defaultBranch)}. It's going live now.` });
       this.changeThread(pm, cardId, { merged: true });

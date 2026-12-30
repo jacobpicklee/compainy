@@ -149,6 +149,12 @@ export interface PromptContext {
   conflicts: string[];
 }
 
+/** The end of what a command printed, in a block that nothing in it can end early. */
+export function printed(command: string, output: string): string {
+  const fence = "`".repeat(Math.max(3, ...[...output.matchAll(/`+/g)].map(([ticks]) => ticks.length + 1)));
+  return `The end of what \`${command}\` printed:\n\n${fence}\n${output || "(nothing)"}\n${fence}`;
+}
+
 const section = (title: string, body: string | null | undefined) => (body?.trim() ? `## ${title}\n\n${body.trim()}` : null);
 const bullets = (items: string[]) => items.map((item) => `- ${item}`).join("\n");
 
@@ -283,6 +289,7 @@ function reasonToFix({ job: { data }, conflicts, onlyMerge, company: { defaultBr
   if (data.mergeFrom) return `The server has merged newer work from ${defaultBranch} into your working folder. Check that everything still works together, and fix what doesn't.`;
   if (data.messageId) return "The owner looked at the finished card and wants changes, which are below. Make them. Everything else stays as it is.";
   if (data.check) return `${onlyMerge ? `This card was finished, and the company's check had passed on it. Then newer work reached ${defaultBranch}, and with both together the check fails.` : "The server ran the company's check on this card, and it failed."} Fix the cause where it is, also if it was there before this card. The check and its tests stay as strict as they are. If the code is right and a test is out of date, change the test and say so in your summary.`;
+  if (data.deploy) return `This card was approved and merged into ${defaultBranch}. Then the deploy command built and tested ${defaultBranch} once more, and that failed, so nothing went live. Your working folder has the latest ${defaultBranch}. Find the cause in what is printed below and fix it where it is, also if it came from another card. Run the step that failed, if the sandbox lets you. The tests and checks stay as strict as they are. If the code is right and a test is out of date, change the test and say so in your summary. If nothing in the repository is wrong, change nothing, hand in, and say in your summary what the owner has to do: once they approve, the deploy runs again.`;
   return "Colleagues checked this card and found what is below. Make each thing happen, fix its cause, and look for the same mistake in the rest of the card. If something should stay as it is, say why in your summary: whoever found it reads that, and accepts a good reason.";
 }
 
@@ -307,6 +314,9 @@ First find out whether each of those findings is settled. The developer's summar
   }
   if (ctx.onlyMerge) {
     return `This card was checked and finished, and then it didn't go together with newer work on ${defaultBranch}. The developer has sorted that out. Check only whether the merge kept both sides: what the card does and what changed on ${defaultBranch} both still work, and nothing got lost or is there twice. Below is only what they did by hand. Your working folder has the result.`;
+  }
+  if (ctx.card.fixingDeploy) {
+    return `This card was checked, approved and merged into ${defaultBranch}, but then it couldn't go live, because the deploy command found that the code there doesn't build or pass its tests. The developer has worked on that. Check only this fix, which is below: whether it removes the cause instead of hiding it, whether a test or check became weaker, and whether what it touches still works. ${how}`;
   }
   return `Check this card. Your working folder has the finished work, with the latest ${defaultBranch} in it. ${how}`;
 }
@@ -352,9 +362,9 @@ const PM_ADVICE = `- **They want something built, changed or fixed:** call creat
 
 /** For the Project Manager, when the owner talks to them. */
 export function chatPrompt({ company, team, messages, earlier, card, cards, todayUsd, done }: ChatContext): string {
-  const line = ({ number, title, column, needsYou, waitsFor = [], merging }: Card) => {
+  const line = ({ number, title, column, needsYou, waitsFor = [], merging, fixingDeploy }: Card) => {
     const first = cards.filter((other) => waitsFor.includes(other.id) && isInTheWay(other)).map((other) => other.number);
-    const state = `${column.replace("_", " ")}${column === "qa" && merging ? ", finished. It's merged once the check has passed again" : ""}${first.length ? `. Nobody builds it before card ${first.join(" and ")} is finished` : ""}`;
+    const state = `${column.replace("_", " ")}${column === "qa" && merging ? ", finished. It's merged once the check has passed again" : ""}${fixingDeploy ? ". It was merged, but couldn't go live, so the developer fixes that" : ""}${first.length ? `. Nobody builds it before card ${first.join(" and ")} is finished` : ""}`;
     return `- Card ${number}, "${title}": ${state}${needsYou ? `. Waits for the owner (${needsYou.reason}): ${cap(needsYou.text.replace(/\s+/g, " "), 600)}` : ""}`;
   };
   const open = cards.filter(({ column }) => column !== "done" && column !== "cancelled");
@@ -394,6 +404,7 @@ export function fullPrompt(ctx: PromptContext): string {
     `# Your job\n\n${instructions(ctx)}`,
     section("What the owner wants changed", wish?.body),
     section("What the check printed", job.data.check),
+    section("What the deploy printed", job.data.deploy),
     job.kind === "dev.fix" && job.data.round ? findings(ctx, "What was found", ({ round }) => round === job.data.round) : null,
     cardSection(ctx),
     openCards(ctx),

@@ -22,7 +22,11 @@ export function pending(card: Card, state: Pick<CompanyState, "cards" | "tasks" 
   if (needsOwner(card)) return null;
   if (isMerging(card)) return `It's ready to be merged. ${state.company?.defaultBranch ?? "The default branch"} has changed since it was checked, so the project's check runs once more first.`;
   if (card.checking) return "The project's check is running on it now.";
-  if (card.column === "deploying") return "You approved it, and it's going live now.";
+  if (card.column === "deploying") {
+    const fixed = Object.values(state.cards).find(({ fixingDeploy }) => fixingDeploy);
+    if (fixed) return `You approved it. It goes live together with card ${fixed.number}, ${fixed.title}, which has to be fixed first.`;
+    return "You approved it, and it's going live now.";
+  }
   const others = waitingFor(card, state);
   if (others.length) return `It waits for ${others.map(({ number, title }) => `card ${number}, ${title},`).join(" and ")} to be finished first.`;
   return isUnmerged(card) && !["inbox", "approval"].includes(card.column) ? "Nobody is busy with it right now." : null;

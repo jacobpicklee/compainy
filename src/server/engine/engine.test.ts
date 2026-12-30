@@ -88,7 +88,7 @@ async function createDeploying(options?: Partial<EngineOptions>) {
   await create(options);
   await writeFile(
     join(world.root, "deploy.sh"),
-    `echo x >> "$1/runs"; if [ -e "$1/broken" ]; then echo "Warming up"; printf '\\033[31mThe oven is cold.\\033[0m\\n'; exit 3; fi; while [ -e "$1/slow" ]; do sleep 0.05; done; rm -rf "$1/live"; mkdir "$1/live"; cp -R ./* "$1/live"\n`,
+    `echo x >> "$1/runs"; if [ -e "$1/broken" ]; then echo "Warming up"; printf '\\033[31mThe oven is cold.\\033[0m\\n'; exit 3; fi; if grep -rq "$(cat "$1/bug" 2>/dev/null || echo no-such-bug)" fake-work; then echo "app: the page is blank"; exit 65; fi; while [ -e "$1/slow" ]; do sleep 0.05; done; rm -rf "$1/live"; mkdir "$1/live"; cp -R ./* "$1/live"\n`,
   );
   await world.engine.updateCompany(world.company.id, { settings: { deployCommand: `sh '${world.root}/deploy.sh' '${world.root}'` } });
 }
@@ -130,6 +130,80 @@ test("a deploy that fails comes to the owner with its last line, through a resta
   expect(world.engine.retry(id).needsYou).toBeNull();
   expect(await world.inColumn(id, "done")).toMatchObject({ deployed: true });
   expect(() => world.engine.retry(id)).toThrow("Nothing on this card has failed");
+});
+
+/** A deploy finds `bug` in the merged code, and the developer's fix, once `mayFix`, takes it out. */
+async function breakDeploy() {
+  await createDeploying();
+  await writeFile(at("bug"), "BUG");
+  let mayFix = () => {};
+  const fixed = new Promise<void>((resolve) => (mayFix = resolve));
+  const isFix = ({ prompt }: RunRequest) => prompt.includes("## What the deploy printed");
+  world.script = (request) => {
+    if (!request.tools.some(({ name }) => name === "submit_work") || !(isFix(request) || request.prompt.includes("Break it"))) return;
+    return (async () => {
+      const file = join(request.cwd, "fake-work/page.txt");
+      if (isFix(request)) {
+        await Promise.race([fixed, new Promise((resolve) => request.signal.addEventListener("abort", resolve))]);
+        if (request.signal.aborted) return ok("aborted");
+        // It starts from what is merged now, with other cards in it.
+        expect(await readFile(file, "utf8")).toBe("BUG\n");
+        await writeFile(file, "fine\n");
+      } else {
+        await mkdir(join(request.cwd, "fake-work"), { recursive: true });
+        await writeFile(file, "BUG\n");
+      }
+      await call(request, "submit_work", { summary: "s", bubble: "b" });
+      return ok();
+    })();
+  };
+  const { id } = world.add("Break it");
+  await world.needs(id, "approval");
+  await world.engine.approve(id);
+  await until("it's back with the developer", () => world.card(id).fixingDeploy);
+  return { id, mayFix, fixes: () => world.requests.filter(isFix) };
+}
+
+test("merged code that is broken goes back to its developer, and goes live after another approval", async () => {
+  const { id, mayFix, fixes } = await breakDeploy();
+  expect(world.card(id)).toMatchObject({ column: "in_progress", needsYou: null });
+  await until("somebody fixes it", () => fixes().length);
+  expect(fixes()[0]!.prompt).toContain("app: the page is blank");
+
+  // What is approved meanwhile waits for it, also through a restart.
+  const two = world.add("Two").id;
+  await world.needs(two, "approval");
+  expect((await world.engine.approve(two)).column).toBe("deploying");
+  await world.restart();
+  await Bun.sleep(150);
+  expect(await deploysRun()).toBe(1);
+
+  mayFix();
+  await world.needs(id, "approval");
+  const { patch } = await world.engine.diff(id);
+  expect(patch).toContain("+fine");
+  expect(patch.match(/^diff /gm)).toHaveLength(1);
+  expect(world.requests.filter(({ role, prompt }) => role === "reviewer" && prompt.includes("Check only this fix"))).toHaveLength(1);
+  expect(await deploysRun()).toBe(1);
+  expect((await world.engine.approve(id)).column).toBe("deploying");
+  expect(await world.inColumn(id, "done")).toMatchObject({ deployed: true, fixingDeploy: false });
+  expect(await world.inColumn(two, "done")).toMatchObject({ deployed: true });
+  expect(await deploysRun()).toBe(2);
+  await world.quiet();
+  expect(await branches()).toBe("main");
+});
+
+test("stopping such a fix leaves the card merged, and the owner decides when to deploy again", async () => {
+  const { id, fixes } = await breakDeploy();
+  await until("somebody fixes it", () => fixes().length);
+  const card = await world.engine.cancel(id);
+  expect(card).toMatchObject({ column: "deploying", fixingDeploy: false, needsYou: { reason: "failed" } });
+  expect(card.needsYou!.text).toContain("you stopped the fix");
+  await world.quiet();
+  expect(await deploysRun()).toBe(1);
+  await rm(at("bug"));
+  world.engine.retry(id);
+  expect(await world.inColumn(id, "done")).toMatchObject({ deployed: true });
 });
 
 test("a deploy needs the merged code in the owner's folder, and without the command the card is just done", async () => {

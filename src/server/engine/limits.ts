@@ -40,6 +40,11 @@ export const UNKNOWN_RESET_MS = 30 * MINUTE;
 /** How long a deploy may take before it's told to stop, and then how long until it's made to. */
 export const DEPLOY_MS = 60 * MINUTE;
 export const DEPLOY_KILL_MS = 10 * MINUTE;
+/**
+ * A deploy command ends with this when the merged code doesn't build or pass its tests, and nothing was put
+ * live. 65 is EX_DATAERR in sysexits.h, which shells and common tools don't use by themselves. `cicd ship` does this.
+ */
+export const CODE_IS_BROKEN = 65;
 
 /** Rounds of checking, one after the other, before the owner decides about what is still open. */
 export const MAX_REVIEW_ROUNDS = 3;
