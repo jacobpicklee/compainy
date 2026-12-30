@@ -1,5 +1,5 @@
-// The front of the building. Every floor is a company, and a button to go there. So is the
-// basement, which you see cut open under the pavement.
+// The front of the building. Every floor is a company, or the suite on top, and a button to go there.
+// So is the basement, which you see cut open under the pavement.
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { CellarPainter, cellarRoom, DEPTH } from "../basement/cellar.ts";
 import type { BasementState } from "../lib/basement.ts";
@@ -36,7 +36,7 @@ export function Building({ storeys, hour, christmas, entering, labelOf, onFloor,
   cellar.current ??= new CellarPainter();
 
   const ids = storeys.map(({ id }) => id).join(" ");
-  const least = streetHeight(storeys.length + 1) + DEPTH;
+  const least = streetHeight(storeys.length) + DEPTH;
   const density = devicePixelRatio;
   // As large as fits, but never so small that you can't see who's in. Then it scrolls.
   const across = size ? size.width / NARROWEST : 1;

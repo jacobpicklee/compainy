@@ -4,6 +4,7 @@ A local website for running small companies of Claude agents. The owner puts
 cards on a company's board; a Project Manager passes each to one of two developers, who builds all of it, and
 a Code Reviewer and a QA tester check the result side by side. If the company has them, a UI/UX Engineer
 takes care of what people see, and the Janitor throws away old build leftovers. The website is a pixel-art office building where you see them at work.
+On its top floor is the owner's own suite, from where cards go down to every company.
 In its basement, a tech support agent looks after the Mac itself.
 
 It runs only on the owner's Mac, for one person, on their Claude plan.
@@ -287,8 +288,8 @@ catches up the same day, missed days aren't made up for, and changing the clock 
 
 ## The office
 
-- **The address says where you are.** `/` is the street, `/companies/<id>` an office, `/basement`
-  the basement, and anything after that is something held close over it: a card, the board, a
+- **The address says where you are.** `/` is the street, `/companies/<id>` an office, `/suite` the
+  owner's suite, `/basement` the basement, and anything after that is something held close over it: a card, the board, a
   person, the computer. So links, reloading and the back button work. The lift's doors stay shut until
   the next place has loaded.
 - **The room shows everything the owner needs.** There are no bars or counters around it.
@@ -314,6 +315,22 @@ catches up the same day, missed days aren't made up for, and changing the clock 
   acted out.
 - **Pictures are canvases in the art's own pixels,** shown enlarged. Everything that does
   something is a real button over its drawing, so keyboards and screen readers work.
+
+## The suite
+
+The top floor is the owner's (`src/web/suite/`), and its cats'. It's a website of its own over the same API: the server
+knows nothing of it but what the owner looks like (`owner` in the settings), picked at the mirror.
+
+- **A card for several companies is a card in each of them.** They aren't linked, and every team works on its own.
+  `suite/deliver.ts` sends them side by side. If one company can't take it, the others have theirs, and only
+  the ones without stay picked, so that trying again sends nobody a second one.
+- **The wall has a slot for every company,** in the order of the building, with the sign it has on the street and
+  a mark where somebody waits. If there are more companies than fit, the last slot stands for the rest.
+- **The tray has what waits for the owner in every company.** That's the same list that lights the lift's buttons.
+- **The first cat carries the mail:** from the desk to the pipe in the wall, once the cards are really sent. The cats
+  have places they like (`suite/layout.ts`), one for each, and change them one at a time (`suite/cats.ts`).
+- **A new company** starts at the model of the building, or from the front desk. As long as there is none, the
+  street also shows an empty floor for rent.
 
 ## Discord
 

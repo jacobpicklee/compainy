@@ -20,7 +20,7 @@ const garment = (name: Decoration, dye?: string): Drawing => {
   return worn({ frames, palette: Object.fromEntries(Object.entries(palette).map(([key, colour]) => [key, colours[colour] ?? colour])) });
 };
 
-const santa = garment("santa"), elf = garment("elf");
+export const santa = garment("santa"), elf = garment("elf");
 const OUTFITS: Record<Role, Outfit> = {
   pm: { name: "santa", hat: santa },
   senior_dev: { name: "gold scarf", scarf: garment("scarf", "#e0a12c") },
@@ -87,7 +87,7 @@ export function fir(pen: Pen, x: number, y: number) {
 const isOn = (i: number, phase: number) => (i * 2 + phase) % TWINKLES !== 0;
 
 /** What hangs on the wall: first what's always the same, then the lights at each moment. */
-export function wallDecorations({ w, floor, board, clock }: Layout, accent: string, shirts: string[]): { still: Picture; lights: Picture[] } {
+export function wallDecorations({ w, floor, board, clock }: Pick<Layout, "w" | "floor" | "board" | "clock">, accent: string, shirts: string[]): { still: Picture; lights: Picture[] } {
   const [still, pen] = blank(w, floor);
   const lights = Array.from({ length: TWINKLES }, () => blank(w, 24));
   const colours = bulbsFor(accent);

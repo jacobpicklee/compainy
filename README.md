@@ -12,6 +12,7 @@ The website is an office building. Every floor is a company, and you watch its p
 at work. Click on things to use them: the board has the cards, your computer the
 settings, and the light switch pauses work. When somebody needs you, they come and stand
 at your desk. The elevator goes to the other companies and the street.
+On the top floor is your own suite, with cats. From there you send cards down to any company, or to all of them.
 
 ## Run it
 

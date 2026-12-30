@@ -21,6 +21,8 @@ export interface Storey {
   lights: boolean;
   theme: OfficeTheme | null;
   people: { role: Role; look: Look; state: ActivityState; asking: boolean }[];
+  /** Draws who's behind the windows, when they aren't a team. */
+  inside?(pen: Pen, room: Box, now: number, christmas: boolean): void;
 }
 
 const STOREY = 74;
@@ -33,15 +35,16 @@ export interface Street {
   w: number;
   h: number;
   building: Box;
-  /** From the top: an empty floor, then the companies, the newest first. */
+  /** From the top. */
   floors: { id: string; box: Box }[];
   entrance: Box;
 }
 
+/** `ids` go up from the lowest floor. */
 export function planStreet(w: number, h: number, ids: string[]): Street {
   const width = Math.min(w - 12, 330);
   const x = Math.round((w - width) / 2);
-  const all = ["new", ...[...ids].reverse()];
+  const all = [...ids].reverse();
   const height = all.length * STOREY + LOBBY;
   const y = h - STREET - height;
   return {
@@ -160,7 +163,7 @@ export class StreetPainter {
       }
     };
     const companies = floors.map(({ id }) => storeys.find((storey) => storey.id === id));
-    along(building.y - 2, "#ff9ad0");
+    along(building.y - 6, "#ff9ad0", companies[0]);
     floors.forEach(({ box }, i) => along(box.y + 68, styleOf(companies[i]?.theme ?? null).accent, companies[i + 1]));
     pictures.forEach(([, light], phase) => {
       light.drawImage(branches, 0, 0);
@@ -173,7 +176,7 @@ export class StreetPainter {
   private drawInside(pen: Pen, box: Box, storey: Storey | undefined, now: number, christmas: boolean) {
     const top = box.y + 18, height = 46;
     const lit = storey?.lights ?? false;
-    if (!storey) {
+    if (!storey || isEmpty(storey)) {
       pen.fillStyle = "#3a3d4a";
       pen.fillRect(box.x, top, box.w, height);
       pen.fillStyle = shade("#3a3d4a", -2);
@@ -181,6 +184,7 @@ export class StreetPainter {
       return;
     }
     pen.drawImage(this.walls.get(storey.id)!, box.x, top);
+    storey.inside?.(pen, { x: box.x, y: top, w: box.w, h: height }, now, christmas);
     const { woodPaint } = styleOf(storey.theme);
     const own = box.w / windowsOf(storey);
     storey.people.forEach((person, i) => {
@@ -225,18 +229,32 @@ export class StreetPainter {
     const brick = tone(BRICK), trim = tone(TRIM), line = "#16121a";
     const { x, y, w: width, h: height } = building;
 
-    // Roof: a water tank, a parapet and the name of the building.
-    const tank = x + width - 52;
+    // Roof: ears, because the cats on the top floor asked for them, a water tank, a parapet and the name of the building.
+    for (const left of [x + 8, x + width - 42])
+      for (let i = 0; i < 24; i++) {
+        const half = Math.round(i * 0.7);
+        pen.fillStyle = line;
+        pen.fillRect(left + 16 - half, y - 31 + i, half * 2 + 2, 1);
+        if (i < 2) continue;
+        pen.fillStyle = brick;
+        pen.fillRect(left + 17 - half, y - 31 + i, half * 2, 1);
+        if (i < 9) continue;
+        pen.fillStyle = tone("#e8a0b4");
+        pen.fillRect(left + 22 - half, y - 31 + i, half * 2 - 10, 1);
+      }
+    const roomy = width > 300;
+    const tank = x + width - 88;
     const planks = tone("#7d5a46");
     for (const [dx, dy, w, h, colour] of [
       [2, -18, 3, 12, line], [25, -18, 3, 12, line], [13, -18, 3, 12, line], [-1, -39, 32, 22, line], [4, -44, 22, 6, line], [10, -47, 10, 4, line],
       [0, -38, 30, 20, planks], [5, -43, 20, 5, shade(planks, -2)], [11, -46, 8, 3, shade(planks, -2)], [0, -32, 30, 1, shade(planks, -3)], [0, -24, 30, 1, shade(planks, -3)],
     ] as const) {
+      if (!roomy) break;
       pen.fillStyle = colour;
       pen.fillRect(tank + dx, y + dy, w, h);
     }
     pen.fillStyle = shade(planks, -1);
-    for (let i = 4; i < 30; i += 5) pen.fillRect(tank + i, y - 38, 1, 20);
+    if (roomy) for (let i = 4; i < 30; i += 5) pen.fillRect(tank + i, y - 38, 1, 20);
     pen.fillStyle = line;
     pen.fillRect(x - 5, y - 8, width + 10, 9);
     pen.fillStyle = trim;
@@ -296,7 +314,7 @@ export class StreetPainter {
         pen.fillRect(left, box.y + 18, half * 2, christmas ? 43 : 46);
         pen.fillStyle = "#e6f1ff30";
         for (let j = 0; j < 14; j++) pen.fillRect(left + 4 + j, box.y + 18 + 14 - j, 3, 1);
-        if (!storey && i === 2) {
+        if (storey && isEmpty(storey) && i === 2) {
           pen.fillStyle = line;
           pen.fillRect(left + 5, box.y + 28, half * 2 - 10, 26);
           pen.fillStyle = "#f5f1e2";
@@ -305,7 +323,7 @@ export class StreetPainter {
           write(pen, "rent", left + half, box.y + 46, 10, "#a12c12");
         }
       }
-      if (storey) neon(pen, storey.name, x + width / 2, box.y + 8, 10, style.sign, "#1a1620");
+      if (storey && !isEmpty(storey)) neon(pen, storey.name, x + width / 2, box.y + 8, 10, style.sign, "#1a1620");
     }
 
     // The ground floor.
@@ -378,7 +396,7 @@ export class StreetPainter {
     }
     if (christmas) {
       snowOn(pen, x - 5, y - 8, width + 10, 6);
-      snowOn(pen, tank + 4, y - 44, 22, 4);
+      if (roomy) snowOn(pen, tank + 4, y - 44, 22, 4);
       snowOn(pen, ex - 5, ey + 1, ew + 10, 5);
       const wreath = drawn(decoration("wreath"));
       pen.drawImage(wreath, Math.round(ex + ew / 2 - wreath.width / 2), ey + 14);
@@ -436,6 +454,8 @@ function drawFronts(pen: Pen, box: Box, { name, theme }: Storey, christmas: bool
   });
 }
 
+/** Nobody has moved in yet. */
+const isEmpty = ({ id }: Storey) => id === "new";
 /** How many windows a floor has: one for everybody. */
 const windowsOf = (storey: Storey | undefined) => Math.max(5, storey?.people.length ?? 0);
 /** The middle of one of a floor's windows. */
@@ -459,11 +479,11 @@ export function write(pen: Pen, text: string, middle: number, y: number, size: n
 }
 
 /** As much of a name as fits, and how wide that is. */
-function fitted(text: string, size: number): [string, number] {
+export function fitted(text: string, size: number, most = 200): [string, number] {
   const ruler = (letters ??= blank(1, 1)[1]);
   ruler.font = `${size}px Nook`;
   let shown = text;
-  while (ruler.measureText(shown).width > 200 && shown.length > 4) shown = `${shown.slice(0, -2).trimEnd()}…`;
+  while (ruler.measureText(shown).width > most && shown.length > 4) shown = `${shown.slice(0, -2).trimEnd()}…`;
   return [shown, Math.ceil(ruler.measureText(shown).width)];
 }
 let letters: Pen | null = null;

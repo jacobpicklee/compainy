@@ -1,5 +1,5 @@
 // The building. The address says where the owner is: on the street, in a company's
-// office or in the basement, with or without something held close. The lift's doors shut on the way.
+// office, in the suite on top or in the basement, with or without something held close. The lift's doors shut on the way.
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Card, CompanySummary, EngineStatus } from "../shared/types.ts";
 import { Confetti } from "./confetti.tsx";
@@ -18,6 +18,7 @@ import { count } from "./lib/text.ts";
 import { Locked, useLocked } from "./locked.tsx";
 import { useStill } from "./office/stage.ts";
 import { Office } from "./office.tsx";
+import { Suite } from "./suite/suite.tsx";
 import { formatWhen } from "./ui.tsx";
 
 // ---- What everything can use -----------------------------------------------
@@ -29,14 +30,15 @@ interface AppData {
   /** Who waits for the owner in each company, by company id. */
   waiting: Record<string, Waiting>;
   live: Live;
-  /** Known on the street and down there, once it has loaded. */
+  /** Known everywhere but in an office, once it has loaded. */
   basement: BasementState | null;
   /** Signs that hang everywhere. */
   notices: Notice[];
   celebrate: () => void;
 }
-interface Waiting {
-  cards: number;
+export interface Waiting {
+  /** Oldest first. */
+  cards: Card[];
   agentIds: string[];
 }
 
@@ -44,8 +46,8 @@ const AppContext = createContext<AppData | null>(null);
 export const useApp = () => useContext(AppContext)!;
 
 function waitingIn(state: Pick<CompanyState, "cards" | "agents" | "messages" | "turns">): Waiting {
-  const cards = Object.values(state.cards).filter(isWaiting);
-  return { cards: cards.length, agentIds: cards.flatMap((card: Card) => visitorFor(card, state)?.id ?? []) };
+  const cards = Object.values(state.cards).filter(isWaiting).sort((a, b) => a.number - b.number);
+  return { cards, agentIds: cards.flatMap((card: Card) => visitorFor(card, state)?.id ?? []) };
 }
 
 const POLL = 5_000;
@@ -116,6 +118,7 @@ export function App() {
   const view = useSyncExternalStore(live.subscribe, live.getView);
   // The street shows the basement too, so it's the same connection on the way down.
   const inBasement = route.page === "basement";
+  const inSuite = route.page === "suite";
   const outside = companyId === null && route.page !== "missing";
   const cellar = useMemo(() => (outside ? new BasementConnection({ ...connecting, isMissing: () => false, fetchSnapshot: basementApi.snapshot }) : null), [outside]);
   const below = useSyncExternalStore(cellar?.subscribe ?? nothing.subscribe, cellar?.getView ?? nothing.view);
@@ -171,7 +174,7 @@ export function App() {
   const reloadCompanies = () => void reload();
   const data: AppData = { status, companies, reloadCompanies, waiting, live, basement: below?.state ?? null, notices, celebrate: () => setParty((n) => n + 1) };
 
-  const people = Object.values(waiting).reduce((sum, { cards }) => sum + cards, 0);
+  const people = Object.values(waiting).reduce((sum, { cards }) => sum + cards.length, 0);
   const orders = below?.state ? pendingOrders(below.state).length : 0;
   const title = titleOf(route, view);
   useEffect(() => {
@@ -188,7 +191,7 @@ export function App() {
   return (
     <AppContext value={data}>
       <Journey
-        to={route.page === "missing" ? "nowhere" : (companyId ?? (inBasement ? "basement" : "street"))}
+        to={route.page === "missing" ? "nowhere" : (companyId ?? (inBasement ? "basement" : inSuite ? "suite" : "street"))}
         ready={companyId ? view.state !== null : inBasement ? below?.state != null : companies !== null}
         trouble={trouble}
         route={route} state={view.state} basement={cellar && below?.state ? { state: below.state, live: cellar } : null}
@@ -209,13 +212,14 @@ function titleOf(route: Route, { state }: LiveView): string {
   if (route.page === "new-company") return "New company";
   if (route.page === "missing") return "Not found";
   if (route.page === "basement") return "The basement";
+  if (route.page === "suite") return "The CEO suite";
   const card = route.page === "card" && Object.values(state?.cards ?? {}).find(({ number }) => number === route.number);
   return [card && card.title, state?.company?.name].filter(Boolean).join(" · ");
 }
 
 // ---- Going from one place to another ---------------------------------------
 
-/** "street", "basement", "nowhere" or a company's id. */
+/** "street", "suite", "basement", "nowhere" or a company's id. */
 type Place = string;
 interface Trouble {
   title: string;
@@ -261,6 +265,7 @@ function Journey({ to, ready, trouble, route, state, basement }: {
   return (
     <>
       {shown === "street" ? <Front route={here} entering={there ? null : to} />
+        : shown === "suite" ? <Suite route={here} />
         : shown === "basement" ? last.current.basement && <Basement route={here} {...last.current.basement} />
         : last.current.state?.company && <Office key={shown} route={here} state={last.current.state} />}
       <Doors shut={shut || (there && (trouble !== null || (!ready && to !== "street")))} trouble={there ? trouble : null} waiting={there && !ready} onStreet={to === "street"} />

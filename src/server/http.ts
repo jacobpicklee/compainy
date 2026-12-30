@@ -5,7 +5,7 @@ import type { HTMLBundle, Server, ServerWebSocket } from "bun";
 import { z } from "zod";
 import { SOCKET_PROTOCOL } from "../shared/auth.ts";
 import { type ActionRequest, type ActRequest, type AnswerRequest, BASEMENT, type BasementSettings, type GuardRequest, type ModeRequest, type SayRequest } from "../shared/basement.ts";
-import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatus, OPTIONAL_ROLES, type ServerMessage } from "../shared/types.ts";
+import { type Addresses, type ClientMessage, type CompanyEvent, type EngineStatus, HAIRSTYLES, OPTIONAL_ROLES, type ServerMessage } from "../shared/types.ts";
 import type { Basement } from "./basement/index.ts";
 import { RANGE_IDS, SERIES } from "./basement/observe/history.ts";
 import type { Engine } from "./engine/index.ts";
@@ -41,6 +41,7 @@ const companySettings = z
   .partial();
 
 const modelName = z.string().regex(/^[\w.:@/[\]-]{1,200}$/, "That isn't a model name.");
+const colour = z.string().regex(/^#[0-9a-f]{6}$/i, "That isn't a colour. Write it like #34436e.");
 const itemIds = z.array(z.string().min(1).max(100)).min(1).max(25);
 
 const schemas = {
@@ -58,7 +59,7 @@ const schemas = {
   tell: z.object({ body }),
   requestChanges: z.object({ body }),
   settings: z
-    .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable(), christmas: z.enum(["auto", "on", "off"]) })
+    .object({ maxConcurrentTurns: z.number().int().min(1).max(20), usagePauseAt: z.number().gt(0).max(1), turnMemoryGb: z.number().min(1).max(1024).nullable(), christmas: z.enum(["auto", "on", "off"]), owner: z.object({ hair: z.enum(HAIRSTYLES), hairColour: colour, skin: colour, suit: colour }) })
     .partial(),
   // How long a message may be is the tech's to say.
   say: z.object({ text: z.string().max(100_000) }) satisfies z.ZodType<SayRequest>,

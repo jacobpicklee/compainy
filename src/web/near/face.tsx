@@ -14,7 +14,7 @@ interface Crop {
   h: number;
 }
 
-function Drawing({ look, crop, scale }: { look: Look; crop?: Crop; scale: number }) {
+export function Drawing({ look, crop, scale }: { look: Look; crop?: Crop; scale: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { picture } = person(look, "standing");
   const { x, y, w, h } = crop ?? { x: 0, y: 0, w: picture.width, h: picture.height };

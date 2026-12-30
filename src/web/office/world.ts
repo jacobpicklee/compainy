@@ -234,7 +234,7 @@ export class World {
 }
 
 /** Moves along a path, and returns how far. */
-function walk(mover: { at: Point; path: Point[] }, distance: number): number {
+export function walk(mover: { at: Point; path: Point[] }, distance: number): number {
   let left = distance;
   while (left > 0 && mover.path.length) {
     const next = mover.path[0]!;

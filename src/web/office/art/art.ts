@@ -1,4 +1,5 @@
 // The office's drawings, as canvases of one pixel per pixel. art.json is made by build.ts.
+import type { HAIRSTYLES } from "../../../shared/types.ts";
 import { follow, shade } from "../colour.ts";
 import type { Drawing } from "../props.ts";
 import data from "./art.json";
@@ -107,7 +108,7 @@ export function repaint(keys: string, colour: string): Paint {
 // ---- People ----------------------------------------------------------------
 
 export interface Look {
-  hair: "bun" | "crop" | "curls" | "long" | "messy" | "mop" | "ponytail" | "shaggy" | "side_part";
+  hair: (typeof HAIRSTYLES)[number];
   /** Shirt, hair, skin and trousers. */
   paint: Paint;
   wears?: Outfit;

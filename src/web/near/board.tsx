@@ -5,7 +5,7 @@ import { api } from "../lib/api.ts";
 import { Link, urls } from "../lib/router.tsx";
 import { cardsIn, colourOf } from "../lib/room.ts";
 import { BOARD, COLUMN_NAMES, isMerging, needsOwner, waitingFor, type CompanyState } from "../lib/state.ts";
-import { count, teamOf } from "../lib/text.ts";
+import { count, listed, teamOf } from "../lib/text.ts";
 import type { Close } from "../office.tsx";
 import { Problem, sendOnEnter, TASK_STATUS, useAction, useDraft } from "../ui.tsx";
 import { Portrait } from "./face.tsx";
@@ -81,7 +81,7 @@ function CardNote({ card, state }: { card: Card; state: CompanyState }) {
     >
       {card.title}
       {needs && <b>Waiting for you</b>}
-      {!needs && waits.length > 0 && <span className="later">Waits for {waits.length > 1 ? "cards" : "card"} {new Intl.ListFormat("en").format(waits.map(({ number }) => `${number}`))}</span>}
+      {!needs && waits.length > 0 && <span className="later">Waits for {waits.length > 1 ? "cards" : "card"} {listed(waits.map(({ number }) => `${number}`))}</span>}
       {!needs && isMerging(card) && <span className="later">Ready to be merged</span>}
       {live.length > 0 && (
         <span className="pips" role="img" aria-label={`${passed} of ${count(live.length, "task")} passed`}>
