@@ -11,6 +11,10 @@ const CELLAR_THINGS = [
 ] as const;
 export type CellarThing = (typeof CELLAR_THINGS)[number];
 
+/** And in the suite on the top floor. Sending a card is one too, but it may name a company. */
+const SUITE_THINGS = ["tray", "mirror", "lease", "lift"] as const;
+export type SuiteThing = (typeof SUITE_THINGS)[number];
+
 export type Route =
   | { page: "companies" }
   | { page: "new-company" }
@@ -21,6 +25,7 @@ export type Route =
   | { page: "card"; companyId: string; number: number }
   | { page: "settings" }
   | { page: "basement"; thing: CellarThing | null }
+  | { page: "suite"; thing: SuiteThing | "send" | null; to?: string }
   | { page: "missing" };
 
 export function parsePath(path: string): Route {
@@ -38,6 +43,12 @@ export function parsePath(path: string): Route {
     const thing = CELLAR_THINGS.find((thing) => thing === parts[1]);
     if (thing || parts.length === 1) return { page: "basement", thing: thing ?? null };
   }
+  if (a === "suite") {
+    if (parts.length === 1) return { page: "suite", thing: null };
+    const thing = SUITE_THINGS.find((thing) => thing === parts[1]);
+    if (thing && parts.length === 2) return { page: "suite", thing };
+    if (parts[1] === "send" && parts.length <= 3) return { page: "suite", thing: "send", ...(c !== undefined && { to: c }) };
+  }
   if (a === "companies" && companyId) {
     const thing = THINGS.find((thing) => thing === c);
     if (parts.length === 3 && thing) return { page: "thing", companyId, thing };
@@ -51,6 +62,9 @@ export function parsePath(path: string): Route {
 
 export const urls = {
   basement: (thing?: CellarThing) => (thing ? `/basement/${thing}` : "/basement"),
+  suite: (thing?: SuiteThing) => (thing ? `/suite/${thing}` : "/suite"),
+  /** A card for this company, or for whichever the owner picks. */
+  send: (id?: string) => (id ? `/suite/send/${encodeURIComponent(id)}` : "/suite/send"),
   company: (id: string) => `/companies/${encodeURIComponent(id)}`,
   companySettings: (id: string) => `/companies/${encodeURIComponent(id)}/settings`,
   thing: (id: string, thing: Thing) => `/companies/${encodeURIComponent(id)}/${thing}`,

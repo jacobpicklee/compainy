@@ -6,7 +6,7 @@ import { Problem, useAction } from "../ui.tsx";
 import { Near } from "./near.tsx";
 
 /** Signing for the empty floor starts a company. */
-export function Lease({ first, close }: { first: boolean; close(): void }) {
+export function Lease({ first, close, back = "Back to the street" }: { first: boolean; close(): void; back?: string }) {
   const { reloadCompanies } = useApp();
   const [name, setName] = useState("");
   const [repoPath, setRepoPath] = useState("");
@@ -14,8 +14,8 @@ export function Lease({ first, close }: { first: boolean; close(): void }) {
   const [branch, setBranch] = useState("");
   const { busy, error, run } = useAction();
   return (
-    <Near kind="sheet slim" label="Start a company" close={close} back="Back to the street" head={<h2>{first ? "Start your first company" : "Start a company"}</h2>}>
-      <p>This floor is empty. Give it a name and a project to work on, and a team of eight moves in.</p>
+    <Near kind="sheet slim" label="Start a company" close={close} back={back} head={<h2>{first ? "Start your first company" : "Start a company"}</h2>}>
+      <p>There's an empty floor. Give it a name and a project to work on, and a team of eight moves in.</p>
       {first && (
         <ol className="steps">
           <li>You write what you want on cards. A sentence or two is enough.</li>

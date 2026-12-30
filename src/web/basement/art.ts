@@ -20,12 +20,12 @@ export const LED = { green: "#62f28f", amber: "#ffc24a", red: "#ff5a4a", blue: "
 
 // ---- Little helpers --------------------------------------------------------
 
-const fill = (pen: Pen, x: number, y: number, w: number, h: number, colour: string) => {
+export const fill = (pen: Pen, x: number, y: number, w: number, h: number, colour: string) => {
   pen.fillStyle = colour;
   pen.fillRect(Math.round(x), Math.round(y), w, h);
 };
 /** A box with a line around it, lit from the top left. */
-function block(pen: Pen, x: number, y: number, w: number, h: number, tones: { hi: string; mid: string; lo: string }) {
+export function block(pen: Pen, x: number, y: number, w: number, h: number, tones: { hi: string; mid: string; lo: string }) {
   fill(pen, x, y, w, h, LINE);
   fill(pen, x + 1, y + 1, w - 2, h - 2, tones.mid);
   fill(pen, x + 1, y + 1, w - 2, 1, tones.hi);

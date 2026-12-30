@@ -3,6 +3,7 @@ import type { ChristmasSetting } from "../../shared/theme.ts";
 import type { EngineStatus } from "../../shared/types.ts";
 import { useApp } from "../app.tsx";
 import { api } from "../lib/api.ts";
+import { Link } from "../lib/router.tsx";
 import { count } from "../lib/text.ts";
 import { OtherDevices } from "./devices.tsx";
 import { SaveRow, useEdits } from "./form.tsx";
@@ -29,7 +30,7 @@ export function FrontDesk({ close }: { close(): void }) {
         <p className="help" role="status">Looking for the papers…</p>
       )}
       <OtherDevices />
-      <p className="help">A company's own settings are on the computer in its office.</p>
+      <p className="help">A company's own settings are on the computer in its office. For another company, <Link to="/new" replace>rent a floor</Link>.</p>
     </Near>
   );
 }

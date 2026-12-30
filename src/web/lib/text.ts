@@ -90,3 +90,6 @@ export const OUTCOMES: Record<TurnOutcome, string> = {
   aborted: "was stopped",
   error: "failed",
 };
+
+/** "Pocket Garden, Tiny Tools, and Lanternfish". */
+export const listed = (names: string[]) => new Intl.ListFormat("en").format(names);

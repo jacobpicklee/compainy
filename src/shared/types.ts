@@ -334,6 +334,15 @@ export interface Turn {
   usage: TurnUsage | null;
 }
 
+export const HAIRSTYLES = ["bun", "long", "side_part", "crop", "curls", "shaggy", "messy", "mop", "ponytail"] as const;
+/** What the owner looks like in their suite. Colours are "#rrggbb". */
+export interface OwnerLook {
+  hair: (typeof HAIRSTYLES)[number];
+  hairColour: string;
+  skin: string;
+  suit: string;
+}
+
 export interface Settings {
   /** Turns running at once across all companies. Default 2. */
   maxConcurrentTurns: number;
@@ -343,6 +352,8 @@ export interface Settings {
   turnMemoryGb: number | null;
   /** Christmas decorations in the whole building. Default "auto": in December and until January 6. */
   christmas?: ChristmasSetting;
+  /** Picked at the mirror in the suite. Missing until then. */
+  owner?: OwnerLook;
 }
 
 export interface EngineStatus {

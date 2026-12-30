@@ -23,9 +23,13 @@ test("every address leads back to its screen", () => {
   expect(parsePath("/new")).toEqual({ page: "new-company" });
   expect(parsePath(urls.basement())).toEqual({ page: "basement", thing: null });
   expect(parsePath(urls.basement("cage"))).toEqual({ page: "basement", thing: "cage" });
+  expect(parsePath(urls.suite())).toEqual({ page: "suite", thing: null });
+  expect(parsePath(urls.suite("mirror"))).toEqual({ page: "suite", thing: "mirror" });
+  expect(parsePath(urls.send())).toEqual({ page: "suite", thing: "send" });
+  expect(parsePath(urls.send("a/b"))).toEqual({ page: "suite", thing: "send", to: "a/b" });
   expect(parsePath(urls.thing("co", "tray"))).toEqual({ page: "thing", companyId: "co", thing: "tray" });
   expect(parsePath(urls.person("co", "a/1"))).toEqual({ page: "person", companyId: "co", agentId: "a/1" });
-  for (const path of ["/nope", "/new/one", "/companies/co/people", "/companies/co/cellar", "/companies/co/ideas", "/companies", "/companies/co/cards/x", "/companies/co/cards/1/2", "/companies/%zz"])
+  for (const path of ["/nope", "/suite/nope", "/suite/tray/1", "/suite/send/co/1", "/new/one", "/companies/co/people", "/companies/co/cellar", "/companies/co/ideas", "/companies", "/companies/co/cards/x", "/companies/co/cards/1/2", "/companies/%zz"])
     expect(parsePath(path)).toEqual({ page: "missing" });
 });
 

@@ -1,0 +1,22 @@
+/* What's held close in the suite. The sizes are those of paper in near/near.css. */
+
+/* Every company with the sign it has on the street. */
+.floors { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; min-width: 0; border: 0; }
+.floors legend { margin-bottom: 8px; }
+.floors label { position: relative; max-width: 100%; cursor: pointer; }
+.floors input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.floors span { display: block; padding: 9px 12px 7px; border: 3px solid var(--line); background: #1f1a28; color: color-mix(in srgb, var(--neon) 62%, #1f1a28); font: 20px/1.1 var(--nook); -webkit-font-smoothing: none; }
+.floors :checked + span { border-color: var(--neon); color: var(--neon); box-shadow: 0 0 0 3px var(--line); }
+.floors :checked + span::before { content: "✓ "; }
+.floors :focus-visible + span { outline: 3px solid var(--link); outline-offset: 4px; }
+.floors small { font: 600 12px/1 system-ui, sans-serif; }
+
+.from-floor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.from-floor + .from-floor { margin-top: 14px; }
+.brief { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+.reflection { display: grid; place-items: center; padding: 10px 0 0; border: 4px solid #dcae48; outline: 4px solid var(--line); outline-offset: -8px; background: #b9dbe8; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; border: 0; }
+.swatches legend { margin-bottom: 6px; }
+.swatches input[type=radio] { appearance: none; width: 34px; height: 34px; margin: 0; border: 3px solid var(--line); background: var(--swatch); cursor: pointer; }
+.swatches input[type=radio]:checked { box-shadow: inset 0 0 0 4px #fffdf3; }

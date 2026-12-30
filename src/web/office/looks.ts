@@ -1,14 +1,13 @@
 // What each person looks like. Their shirt says what they do, and the rest is their own.
 import type { OfficeTheme } from "../../shared/theme.ts";
-import { isWorker, type Agent, type Role } from "../../shared/types.ts";
+import { HAIRSTYLES, isWorker, type Agent, type Role } from "../../shared/types.ts";
 import { repaint, type Look, type Outfit, type Paint } from "./art/art.ts";
 import { cap, overalls } from "./art/janitor.ts";
 import { lightness, mix, shade, tame } from "./colour.ts";
 import { worn } from "./props.ts";
 
-const HAIRSTYLES: Look["hair"][] = ["bun", "long", "side_part", "crop", "curls", "shaggy", "messy", "mop", "ponytail"];
-const HAIR = ["#8a3b1c", "#2b2730", "#1d120c", "#c8642e", "#a8a8b0", "#c7a34a", "#5b3a29", "#523210"];
-const SKIN = ["#f1c7a3", "#e3ad84", "#8a5a3c", "#f4c79a", "#c98d62"];
+export const HAIR = ["#8a3b1c", "#2b2730", "#1d120c", "#c8642e", "#a8a8b0", "#c7a34a", "#5b3a29", "#523210"];
+export const SKIN = ["#f1c7a3", "#e3ad84", "#8a5a3c", "#f4c79a", "#c98d62"];
 /** `place` picks the hair and the skin, so a role that has one keeps it. */
 const ROLES: Record<Role, { place: number; shirt: string; trousers: string }> = {
   pm: { place: 0, shirt: "#b8436f", trousers: "#3a2b3d" },

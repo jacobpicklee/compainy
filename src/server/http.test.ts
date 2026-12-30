@@ -244,6 +244,14 @@ test("Christmas follows the calendar until the owner decides otherwise", async (
   expect(world.engine.settings()).toMatchObject({ christmas: "off", maxConcurrentTurns: 4 });
 });
 
+test("the owner's looks are kept, and only real ones", async () => {
+  const owner = { hair: "bun", hairColour: "#5b3a29", skin: "#e3ad84", suit: "#34436e" };
+  const set = (look: unknown) => fetch(`${base}/api/settings`, { method: "PATCH", body: JSON.stringify({ owner: look }), headers: signedIn });
+  expect(((await (await set(owner)).json()) as EngineStatus).settings.owner).toEqual(owner as never);
+  for (const change of [{ hair: "wig" }, { suit: "red" }, { skin: undefined }]) expect((await set({ ...owner, ...change })).status).toBe(400);
+  expect(world.engine.settings().owner).toEqual(owner as never);
+});
+
 test("a company from before there were themes works as it did", async () => {
   const { theme: _theme, decorating: _decorating, ...old } = world.engine.company(world.company.id);
   world.store.putCompany(old as Company);
