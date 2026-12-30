@@ -196,11 +196,11 @@ function chatTools(engine: Engine, run: Run, companyId: string, messages: Messag
 
     tool(
       "cancel_card",
-      "Stops a card for good and throws its unfinished work away. Only when the owner clearly asks for that.",
+      "Stops a card for good and throws its unfinished work away. What is already merged stays. Only when the owner clearly asks for that.",
       { card: number },
       async (input) => {
         const card = await engine.cancel(cardBy(input.card).id);
-        return store.tx(() => did(`Cancelled card ${card.number}.`));
+        return store.tx(() => did(card.column === "cancelled" ? `Cancelled card ${card.number}.` : `Stopped the fix on card ${card.number}. The card itself is merged, but not live.`));
       },
     ),
 

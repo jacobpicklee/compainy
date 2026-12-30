@@ -37,8 +37,9 @@ export interface CompanySettings {
   localPorts?: number[];
   /**
    * Run by the server in `repoPath` after the owner approved a card and it was merged, e.g.
-   * "scripts/deploy.sh". Exit code 0 means it's live; otherwise the owner gets the last line it
-   * printed. Not together with autoMerge, because it runs the team's code outside the sandbox.
+   * "scripts/deploy.sh". Exit code 0 means it's live. `CODE_IS_BROKEN` means that nothing was put live,
+   * because the merged code doesn't build or pass its tests: its developer gets the end of the output.
+   * After any other, the owner gets the last line it printed. Not together with autoMerge, because it runs the team's code outside the sandbox.
    * Default "": merging is the end.
    */
   deployCommand?: string;
@@ -186,6 +187,11 @@ export interface Card {
    * the default branch has moved since the last time.
    */
   merging?: boolean;
+  /**
+   * It was merged, but the deploy command found the code broken, so it's back with its developer. Set until
+   * the fix is merged. Meanwhile nothing else of the company is deployed.
+   */
+  fixingDeploy?: boolean;
   /** The server has put it live. Otherwise done means merged. */
   deployed?: boolean;
   createdAt: number;

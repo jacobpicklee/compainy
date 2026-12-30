@@ -90,6 +90,15 @@ describe("what a card waits for", () => {
     expect(build({ waitsFor: ["a"], column: "pm_review" })).toBe(nobody);
   });
 
+  test("is a card that has to be fixed before anything goes live", () => {
+    const say = (fixingDeploy: boolean) => {
+      const mine = card({ id: "c9", number: 9, column: "deploying" });
+      return pending(mine, fromSnapshot(snapshot({ company, cards: [mine, card({ id: "a", number: 12, title: "Add a thing", column: "in_progress", fixingDeploy })] })));
+    };
+    expect(say(true)).toBe("You approved it. It goes live together with card 12, Add a thing, which has to be fixed first.");
+    expect(say(false)).toBe("You approved it, and it's going live now.");
+  });
+
   test("is the check before it's merged, but only in QA and while nothing is wrong", () => {
     expect(build({ column: "qa", merging: true, checking: true })).toBe("It's ready to be merged. trunk has changed since it was checked, so the project's check runs once more first.");
     expect(build({ column: "in_progress", merging: true })).toBe(nobody);

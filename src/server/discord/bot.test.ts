@@ -208,6 +208,22 @@ test("a card that goes live after approval says so, and a failed deploy can be t
   expect(discord.posts.filter(({ content }) => content.includes("going live now"))).toHaveLength(1);
 });
 
+test("a card that can't go live because the code is broken says that it's being fixed", async () => {
+  await create();
+  const flag = `${world.root}/ready`;
+  await world.engine.updateCompany(world.company.id, { settings: { deployCommand: `test -e '${flag}' || { touch '${flag}'; exit 65; }` } });
+  const { id } = world.add("Add a thing");
+  const ready = () => discord.posts.filter(({ buttons }) => buttons?.[0]?.label === "Approve and deploy");
+  const first = await until("it can be approved", () => ready()[0]);
+  await bot.pressed(press, OWNER, first.id, `approve:${id}`);
+  const second = await until("it can be approved again", () => ready().find((post) => post.id !== first.id));
+  await bot.pressed(press, OWNER, second.id, `approve:${id}`);
+  await posted("It's live.");
+  await bot.idle();
+  const said = discord.posts.map(({ content }) => content).filter((content) => /going live now|couldn't go live/.test(content));
+  expect(said.map((content) => content.includes("couldn't"))).toEqual([false, true, false]);
+});
+
 test("what happened while the line was down is told later, once, and missed messages are read", async () => {
   await create();
   discord.offline = true;
